@@ -1,199 +1,218 @@
 <img src="assets/slidesync.png" width="64" height="64" alt="">
 
-# SlideSync: narrated training videos from PowerPoint
+# SlideSync: narrated training videos from HTML lessons
 
-SlideSync turns a PowerPoint deck and a narration script into a finished training video. It
-speaks the narration with [Kokoro TTS](https://github.com/hexgrad/kokoro), makes every element
-appear exactly when the narration mentions it, and has PowerPoint export the MP4. No manual
-timing, no video editing.
+SlideSync turns one HTML file into a finished training video. It voices the narration with
+[Kokoro](https://github.com/hexgrad/kokoro), makes every element appear exactly when the narration
+reaches it, and renders an MP4 with subtitles. A timeline shows every animation and every word, so
+you can drag a cue to another word or add a pause, without touching the HTML.
 
-A Microsoft 365 Copilot agent writes both input files for you, in your company's PowerPoint
-template.
+![SlideSync Studio](docs/studio.png)
 
 ```
- Copilot agent ──────────► deck.pptx + deck_script.md ──────► SlideSync app ──────► video.mp4
- (plans the slides with     (your company template,           (voice, timing,       + subtitles.srt
-  you, builds both files)    elements named click1, click2)    PowerPoint export)   + timed.pptx
+ Copilot agent ─────────► lesson.html ─────────► SlideSync Studio ─────────► video.mp4
+ (plans the lesson,        slides + design +      (voice, timeline,           + subtitles.srt/.vtt
+  writes and checks it)    narration in one file   render)                   + narration.mp3
 ```
 
-**Contents:** [What you need](#what-you-need) ·
-[1. Install SlideSync](#1-install-slidesync-on-windows) ·
-[2. Set up the Copilot agent](#2-set-up-the-copilot-agent-once) ·
-[3. Create a deck and script](#3-create-a-deck-and-a-script-with-the-agent) ·
-[4. Make the video](#4-make-the-video) ·
-[Without Copilot](#writing-decks-and-scripts-without-copilot) ·
-[How the timing works](#how-the-timing-works) ·
-[Troubleshooting](#troubleshooting) ·
-[Command line](#command-line) ·
-[Development](#development)
+Everything runs on your computer, in one Docker container, without internet after setup and
+without any AI service: the lesson comes finished from you or from Copilot.
 
-## What you need
+**Contents:** [Install](#install) · [Copilot agent](#the-copilot-agent) ·
+[Make a video](#make-a-video) · [The timeline](#the-timeline) · [Lesson format](#lesson-format) ·
+[How it works](#how-it-works) · [Command line](#command-line) ·
+[Troubleshooting](#troubleshooting) · [Development](#development)
 
-- A Windows laptop with the **PowerPoint desktop app** (2010 or later; Microsoft 365 is
-  ideal). The web version of PowerPoint can't export videos.
-- For the Copilot agent: **Microsoft 365 Copilot** with **Agent Builder**. Copilot Studio is
-  not needed.
-- Your company's PowerPoint **template** (.pptx or .potx).
-- A few GB of disk space and an internet connection for the one-time setup. After that,
-  SlideSync runs offline.
+## Install
 
-## 1. Install SlideSync on Windows
+You need **Docker** with **WSL 2** on Windows (Docker Desktop, or Docker Engine inside WSL), or
+Docker on Linux or a Mac. No GPU: SlideSync runs on the CPU.
 
-1. Download this repository (**Code → Download ZIP**) and unpack it somewhere permanent, e.g.
-   `Documents\SlideSync`. Or `git clone` it.
-2. Double-click **`Install SlideSync.bat`**. It takes about 10 minutes and needs no admin
-   rights. It:
-   - installs [uv](https://docs.astral.sh/uv/), which sets up a private Python 3.12 inside the
-     folder (other Python installs are not touched),
-   - installs PyTorch (the GPU build if you have an NVIDIA card, otherwise the CPU build),
-     SlideSync and the Kokoro voice engine,
-   - downloads the voice model and all 28 English voices (about 340 MB),
-   - puts a **SlideSync** shortcut on your desktop and in the Start menu.
-3. Start **SlideSync** from the shortcut.
+1. Get this repository into WSL, e.g. `git clone https://github.com/nilsDOTexe/traings-video-creation.git slidesync`.
+2. Start it:
 
-To update later: replace the folder's files with the new version and run
-`Install SlideSync.bat` again. It keeps what is already installed.
+   ```bash
+   cd slidesync
+   docker compose up -d
+   ```
 
-**Try it right away** with the example: in SlideSync, pick `examples\sample.pptx` (the script
-`examples\sample_script.md` is picked up automatically when you choose it) and press
-**Create video**.
+   The first start downloads the image (about 3 GB: voice model, browser, FFmpeg). To build it
+   yourself instead, run `docker compose up -d --build`.
+3. Open **<http://localhost:8080>** in your Windows browser. Double-click `SlideSync.url` for a
+   shortcut; copy it to your desktop.
 
-## 2. Set up the Copilot agent (once)
+SlideSync keeps running in the background and starts again with Docker
+(`restart: unless-stopped`). It is reachable only from your computer.
 
-The agent is built in **Agent Builder** from a prompt plus two **skills**: zip packages with
-instructions and Python scripts that run in Copilot's code interpreter. Copilot only plans the
-slides with you. A fixed, tested script in the skill builds the deck and the script from the
-same plan and checks them with SlideSync's own checker, so they always match.
+**Where your files are:** lessons, videos and settings are in the `data` folder next to
+`compose.yaml` (in Explorer: `\\wsl$\<distro>\...\slidesync\data`). To keep them in your Windows
+user folder instead, start it with `SLIDESYNC_DATA=/mnt/c/Users/<you>/SlideSync docker compose up -d`.
 
-1. **Put your company template into the skill.** Either:
-   - drag your template onto **`copilot\Add company template.bat`**. It checks the template,
-     puts it into `copilot\upload\training-video-builder.zip` (a .potx is saved as .pptx) and
-     opens a test deck so you can see how slides will look; or
-   - open `copilot\upload\training-video-builder.zip` in Explorer and drag your template (as
-     .pptx) into its `templates` folder.
-2. **Create the agent.** In Microsoft 365 Copilot, go to **Agents & Skills** → **New agent**
-   and paste the prompt from [copilot/agent-builder-prompt.md](copilot/agent-builder-prompt.md)
-   into the **Message Agent Builder** box.
-3. **Add the skills.** On the **Configure** tab, expand **Skills** → **Add** and upload
-   `copilot\upload\training-video-builder.zip`, then `copilot\upload\slidesync-check.zip`.
-4. **Test it** in the **Try it** pane: ask *"Which templates do you have?"*. The agent should
-   name your template. Then select **Create**.
+**Update:** `git pull && docker compose pull && docker compose up -d`. Your lessons stay.
 
-Details, limits and what makes a template work well:
-[copilot/README.md](copilot/README.md).
+## The Copilot agent
 
-## 3. Create a deck and a script with the agent
+A Microsoft 365 Copilot agent (built in Agent Builder, no Copilot Studio needed) plans a lesson with
+you and writes the HTML: from a topic, a document or an existing PowerPoint, in your company's
+design if you give it one. It checks the lesson with SlideSync's own checker before it hands it to
+you. Setup takes about five minutes: [copilot/README.md](copilot/README.md).
 
-1. Open the agent and describe the video: topic, audience, length, and attach source
-   material if you have any. Example: *"Create a 5-minute training video on ladder safety
-   for warehouse staff."*
-2. The agent shows a **slide plan** as a table. Change it until it's right, then approve it.
-3. The agent builds and checks both files and offers two downloads: `<topic>.pptx` and
-   `<topic>_script.md`. **Download them right away**, because Copilot keeps generated files only
-   for the current chat session.
-4. Save both files in the same folder.
+## Make a video
 
-To change something, ask in the same chat ("make slide 3 shorter", "add a slide about X").
-The agent rebuilds both files.
+1. **Import:** drop the lesson (`.html`, or a `.zip` with the HTML and its images) into the
+   library. Kokoro starts speaking it right away (about a third of real time on a laptop CPU;
+   everything it has spoken is cached).
+2. **Check:** the **Check** tab lists anything that would go wrong: a step without its
+   `[click]`, a missing image, a file from the internet, text that doesn't fit the slide, narration
+   that's too fast. Click an entry to jump there.
+3. **Watch and tune:** press <kbd>Space</kbd> to play. Fix the timing on the timeline (below) and
+   the narration text in the **Edit** tab. After **Apply**, Kokoro speaks every passage whose text
+   changed again, in full (a passage runs up to the next `[pause]`), so the voice flows naturally.
+   That takes a few seconds; the title bar, the preview and the narration panel show it with a
+   running timer, and everything updates when it's done. Moving cues or changing pauses needs no
+   new speech and is instant.
+4. **Render:** **Render** → choose 720p, 1080p or 4K → **Render video**. You get:
 
-## 4. Make the video
+   | File | What it is |
+   |---|---|
+   | `<lesson>.mp4` | The video (H.264, AAC, loudness-normalized narration, a chapter per slide) |
+   | `<lesson>.srt`, `<lesson>.vtt` | Subtitles, timed to the word |
+   | `<lesson>-narration.mp3`, `.wav` | The narration alone |
+   | `<lesson>.png` | A thumbnail |
 
-![SlideSync window](docs/screenshot.png)
-<sub>Screenshot from a test machine without PowerPoint (hence the red dot). On Windows the
-window uses the native look and shows the PowerPoint version it found.</sub>
+   After a change, only the slides that changed are rendered again.
 
-1. **Setup**: shows whether PowerPoint was found and whether the voice engine is ready. If
-   something is missing, a **Download** or **Repair** button appears.
-2. **Files**: pick the deck. The script next to it (`<deck>_script.md`) is picked
-   automatically. The output folder defaults to `<deck>_video`.
-3. **Voice and timing**: choose a voice and press **Listen** to hear it. The default pauses
-   work well. You can also choose how the elements appear (Fade, Appear, Wipe or Fly in).
-4. **Slides**: shows every slide with its click steps and `[click]` markers. Red rows say
-   exactly what doesn't match.
-5. **Create video**: SlideSync creates the narration, times the deck and has PowerPoint
-   export `video.mp4`. PowerPoint takes about as long as the video itself. Also available:
-   **Timed deck only** (to check it in PowerPoint first) and **Audio only**.
+**Bigger changes:** click **HTML** to download the lesson with all your timeline changes, change
+it (by hand, or attach it in the Copilot chat), and **Upload** it again. Studio shows what changed
+(slides, narration, files) before it applies the new version. Every version is kept in
+**History**, where you can restore or download it.
 
-The output folder contains:
+## The timeline
 
-| File | What it is |
+| Track | What you can do |
 |---|---|
-| `video.mp4` | The finished video |
-| `timed.pptx` | The deck with timings and narration; also plays as a self-running slideshow |
-| `subtitles.srt` | Subtitles |
-| `narration.wav`, `audio\` | The narration, as one file and per slide |
+| **Slides** | Click a slide for its settings. Drag the hatched start or end to change the silence before or after its narration. Double-click to jump to it. |
+| **Voice** | The narration waveform. Pauses are hatched blocks: drag their end to change the length, click them to change or remove them. |
+| **Words** | Every word at the moment it's spoken. Click a word to insert a pause before it, fix its pronunciation, or (with an element selected in the preview) show, hide or zoom to that element there. Shift-click a second word to change the speed of a passage. |
+| **Cues** | One ◆ per `[click]`, `[show]`, `[hide]`, `[focus]`. Drag it onto another word; hold <kbd>Alt</kbd> to place it freely in time. Right-click to shift it in seconds or remove it. |
+| **Animations** | One bar per element and animation. Drag the right end for its duration, drag the bar to delay it after its cue, right-click to choose another effect or when it leaves. Your own CSS animations are shown too. |
+| **Camera** | `[focus]` zooms. |
 
-Synthesized speech is cached: after you edit one sentence, only that part is generated again.
+Click an element in the preview to select it. Every change is saved in the HTML right away and can
+be undone.
 
-## Writing decks and scripts without Copilot
+| Key | Does |
+|---|---|
+| <kbd>Space</kbd> | Play / pause |
+| <kbd>←</kbd> <kbd>→</kbd> | One frame back / forward (with <kbd>Shift</kbd>: one second) |
+| <kbd>Page Up</kbd> <kbd>Page Down</kbd> | Previous / next slide |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo, redo |
+| <kbd>Delete</kbd> | Remove the selected pause or cue |
+| <kbd>Ctrl</kbd>+wheel | Zoom the timeline |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Apply the narration text |
 
-Any tool works, as long as the two files follow the format in
-[docs/FORMAT.md](docs/FORMAT.md). In short, the script has one section per slide, and
-`[click]` marks where the next element appears:
+**Pronunciation:** click a word → **Pronunciation…**, and write how it sounds (`sequel` for SQL)
+or give Kokoro phonemes (`/kˈOkəɹO/`), for this lesson or for all lessons. The list for all
+lessons is in **Settings**, together with the default voice and speed.
 
-```markdown
-# Slide 2: Three things to check
-Before you drive, check three things. [click] First, the brakes. [click] Second, the forks.
+## Lesson format
+
+A lesson is plain HTML with your own CSS. SlideSync needs three things:
+
+```html
+<section data-slide>
+  <h2>Three things to check</h2>
+  <ul>
+    <li data-step="1">Brakes</li>
+    <li data-step="2" data-enter="wipe">Forks and chains</li>
+    <li data-step="3">Warning lights</li>
+  </ul>
+  <aside data-narration>
+    Before you drive, check three things. [click] First, the brakes.
+    [click] Second, the forks and chains. [pause 1] [click] And third, the warning lights.
+  </aside>
+</section>
 ```
 
-On slide 2 of the deck, the elements are two shapes named `click1_brakes` and `click2_forks`
-(Home → Arrange → Selection Pane), or two normal On-Click animations. SlideSync checks that
-the counts match before it does anything.
+- `<section data-slide>` is one slide on a 1920 × 1080 stage;
+- `<aside data-narration>` is what Kokoro says;
+- `data-step`, `data-enter`, `[click]`, `[show id]`, `[focus id]`, `[pause]` and friends say
+  what appears when.
 
-## How the timing works
+The complete reference, for people and for Copilot: [docs/FORMAT.md](docs/FORMAT.md). A full
+example with every effect: [examples/forklift-safety/lesson.html](examples/forklift-safety/lesson.html).
 
-1. Kokoro speaks each slide's narration and reports **when each word starts**. A `[click]`
-   fires at the start of the next word (0.2 s early, adjustable). So the timing is exact,
-   even mid-sentence, without cutting the speech into choppy pieces.
-2. PowerPoint itself, controlled by SlideSync, changes a copy of the deck. It adds entrance
-   animations to the `clickN` shapes, sets every animation to start automatically at its exact
-   time, embeds each slide's narration, and sets the slide to advance when the narration
-   ends. Effects within one click step keep their relative timing.
-3. Audio and animations run on the same slide timeline, so they **cannot drift apart**, even
-   in a long video. PowerPoint's own *Create a Video* renders the MP4, so effects look exactly
-   like in the slideshow.
+## How it works
+
+1. **Narration:** Kokoro speaks each slide and reports when every word starts. A cue fires at the
+   start of the word after it (0.2 s early, plus its own shift). Pauses, lead-in and tail are
+   silence. Every cue is tied to a word, so when a sentence or a pause changes, everything after it
+   moves along.
+2. **One timeline:** from the cues and the `data-` attributes SlideSync computes when every
+   animation starts and how long it takes. The preview in Studio and the renderer use exactly
+   this timeline and the same small runtime (`slidesync/runtime/runtime.js`), which can put the
+   page into the state of any moment: what you see in the preview is what the video shows.
+3. **Render:** headless Chromium shows each frame and takes a screenshot. Frames where nothing
+   moves are captured once. Each slide becomes its own video segment (several in parallel),
+   cached by a hash of everything that affects it. FFmpeg joins the segments and adds the
+   narration and chapters.
+4. **Your file stays yours:** timeline edits rewrite only the attribute or the narration text they
+   touch; the rest of the HTML stays byte for byte as you uploaded it. The lesson's own scripts
+   never run (a Content Security Policy blocks them), and nothing is loaded from the internet.
+
+## Command line
+
+The image contains the `slidesync` command, which works on any lesson folder:
+
+```bash
+docker compose exec slidesync slidesync check  /data/lessons/<id>/lesson.html
+docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /work/lesson.html --height 1080 -o /work/out
+```
+
+| Command | Does |
+|---|---|
+| `slidesync check lesson.html` | Check the lesson (exit code 1 on errors) |
+| `slidesync narrate lesson.html` | Speak it and print the cue times |
+| `slidesync render lesson.html -o out [--height 720\|1080\|2160]` | Narrate if needed, render MP4, subtitles and audio |
+| `slidesync serve [--port 8080] [--data DIR]` | Run Studio |
+| `slidesync voices` | List the 28 English voices |
+| `slidesync models [--download]` | Check (or download) the voice model |
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| Installer can't download (company network or proxy) | Ask IT to allow `astral.sh`, `github.com`, `pypi.org`, `download.pytorch.org` and `huggingface.co`, or run the installer once on another network. If you need a proxy, set `HTTPS_PROXY` first. |
-| "Windows protected your PC" on a .bat file | Click *More info*, then *Run anyway*. The scripts are plain text; you can read them first. |
-| "PowerPoint not found" | Install the PowerPoint desktop app. |
-| Video export fails or hangs | Close other PowerPoint windows and try again. Use **Timed deck only** and open `timed.pptx` to see what PowerPoint does. Ticking **Show PowerPoint while exporting** can help. |
-| Red rows in the slide list | Ask the agent to "check my files" and upload both, or fix the `[click]` markers by hand: one per click step. |
-| A word is mispronounced | Write it the way it's spoken, or use Kokoro's syntax: `[Kokoro](/kˈOkəɹO/)`. |
-| Agent problems (no skills, wrong template, ...) | See [copilot/README.md](copilot/README.md#if-something-goes-wrong). |
-| Something else | The log at the bottom of the SlideSync window has the details. |
-
-## Command line
-
-The app is a front end for the `slidesync` command. In a terminal in the SlideSync folder:
-
-```powershell
-.venv\Scripts\slidesync check deck.pptx deck_script.md
-.venv\Scripts\slidesync make  deck.pptx deck_script.md -o out --voice am_michael
-.venv\Scripts\slidesync build deck.pptx deck_script.md -o out    # audio + timeline only
-.venv\Scripts\slidesync render out --no-video                    # timed.pptx only
-```
+| <http://localhost:8080> doesn't open | `docker compose ps` should show the container as running (healthy). `docker compose logs` shows why it isn't. Port taken? Change the left `8080` in `compose.yaml`. |
+| Red errors in the Check tab | They say what to fix and where. Narration errors you can fix in the Edit tab; others in the HTML (download it, fix it, upload it). |
+| A picture or font is missing in the video | Rendering is offline: files must be in the lesson zip with relative paths (`media/x.png`), not links to the internet. The Check tab lists such links. |
+| Text is cut off or reaches outside the slide | The Check tab lists it after the preview loads. Make the text shorter or smaller in the HTML. |
+| A word is mispronounced | Click it in the timeline → **Pronunciation…** |
+| An animation from a library (GSAP, …) doesn't play | Scripts don't run. Use `data-enter` effects or CSS `@keyframes`. |
+| Render is slow | Most time goes into slides with moving content. Static slides render in seconds. Only changed slides render again. |
+| Disk fills up | **Settings → Storage** clears the voice and slide caches; delete old videos in each lesson's **Videos** tab. |
 
 ## Development
 
 | Folder | Contents |
 |---|---|
-| `slidesync/` | The app: script parser, deck reader, checker, Kokoro, timing, PowerPoint layer, GUI |
-| `copilot/` | The Agent Builder prompt, the skill sources (`skills/`) and the packaged skills (`upload/`) |
-| `scripts/install.ps1` | The Windows installer behind `Install SlideSync.bat` |
-| `examples/` | Sample deck and script |
-| `docs/` | Input format and screenshot |
-| `tests/` | Tests |
+| `slidesync/` | Python package: lesson parser and editor (`lesson.py`, `edit.py`), narration syntax (`narration.py`), Kokoro (`tts.py`), timeline (`timeline.py`), checker (`check.py`), runtime (`runtime/`), renderer (`render.py`), Studio API (`server/`) |
+| `studio/` | Studio web app (React + TypeScript + Vite); `npm run build` writes into `slidesync/server/static` |
+| `copilot/` | The Agent Builder prompt, the skill source (`skills/`) and the packaged skill (`upload/`) |
+| `examples/` | Example lesson |
+| `docs/` | Lesson format, plan, screenshot |
+| `tests/` | Python tests (fake voice, real Chromium); `studio/src/*.test.ts` for the timeline math |
 
 ```bash
-uv venv --python 3.12 && uv pip install -e ".[dev]"
-pytest
-python examples/make_sample_deck.py   # regenerates examples/sample.pptx
-python copilot/make_skills.py         # rebuilds copilot/upload/*.zip after changing a skill or the checker
+python -m venv .venv && . .venv/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch
+pip install -e ".[dev]" && python -m playwright install chromium
+slidesync models --download                       # Kokoro model and voices (~340 MB)
+(cd studio && npm ci && npm run build)            # or `npm run dev` on :5173 next to `slidesync serve`
+SLIDESYNC_FAKE_TTS=1 slidesync serve --data ./data   # a fast fake voice for UI work
+pytest                                            # and: (cd studio && npm test)
+python copilot/make_skills.py                     # rebuild the Copilot skill after changing it, docs/FORMAT.md or the checker
 ```
 
-The PowerPoint layer (`slidesync/powerpoint.py`) is tested against a fake PowerPoint object
-model; everything else runs on any OS. A test fails if the skill zips are out of date.
+CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to
+`ghcr.io/<owner>/slidesync` from `main` and `v*` tags, and renders the example inside it. A test
+fails if `copilot/upload/slidesync-lesson.zip` is out of date.

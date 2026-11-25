@@ -1,3 +1,3 @@
-"""slidesync: time PowerPoint click animations to TTS narration and export the video."""
+"""SlideSync: narrated training videos from HTML lessons, voiced by Kokoro."""
 
-__version__ = "0.1.0"
+__version__ = "2.0.0"

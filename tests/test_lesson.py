@@ -1,0 +1,55 @@
+from slidesync.lesson import is_external, is_local_ref, parse_lesson, read_lesson, set_attr
+
+from conftest import EXAMPLE, lesson_html
+
+
+def test_example_structure():
+    L = read_lesson(EXAMPLE / "lesson.html")
+    assert L.title == "Forklift safety basics"
+    assert len(L.slides) == 5
+    assert L.size == (1920, 1080)
+    s2 = L.slides[1]
+    assert s2.title == "Check three things before you drive"
+    steps = [e for e in s2.elements if e.attr("data-step")]
+    assert [e.attr("data-step") for e in steps] == ["1", "2", "3"]
+    assert steps[0].label.startswith("1 Brakes")
+    assert "[click]" in L.narration_raw(s2)
+    assert L.slides[2].by_id("truck").tag == "svg"
+    assert L.setting(s2, "voice") == "af_heart"
+
+
+def test_spans_point_at_the_source():
+    src = lesson_html('<h2>Hi</h2><p data-step="1" class="x">A</p><aside data-narration> Say [click] it. </aside>')
+    L = parse_lesson(src)
+    s = L.slides[0]
+    p = next(e for e in s.elements if e.tag == "p")
+    assert src[p.start:p.end] == '<p data-step="1" class="x">'
+    assert src[s.start:s.end] == "<section data-slide>"
+    assert L.narration_raw(s) == " Say [click] it. "
+    assert src[s.close:s.close + 10] == "</section>"
+
+
+def test_nested_sections_and_void_tags():
+    src = lesson_html('<section><img src="a.png"><br/><p>x</p></section><aside data-narration>Hi.</aside>', "<p>y</p>")
+    L = parse_lesson(src)
+    assert len(L.slides) == 2
+    assert L.narration_raw(L.slides[0]) == "Hi."
+    assert [r.url for r in L.resources] == ["a.png"]
+
+
+def test_set_attr_preserves_everything_else():
+    assert set_attr('<p class="a" data-step="1">', "data-duration", "0.8") == '<p class="a" data-step="1" data-duration="0.8">'
+    assert set_attr('<p data-duration=1 class="a">', "data-duration", "2") == '<p data-duration="2" class="a">'
+    assert set_attr('<p class="a" data-duration="1">', "data-duration", None) == '<p class="a">'
+    assert set_attr('<img src="a.png" />', "id", "pic") == '<img src="a.png" id="pic" />'
+    assert set_attr('<p title="x &amp; y">', "id", 'a"b') == '<p title="x &amp; y" id="a&quot;b">'
+
+
+def test_resources_and_urls():
+    src = lesson_html('<img src="https://x.org/a.png"><div style="background:url(media/b.png)"></div>',
+                      head='<style>@font-face{src:url("fonts/f.woff2")}</style><link rel="stylesheet" href="s.css">')
+    L = parse_lesson(src)
+    urls = sorted(r.url for r in L.resources)
+    assert urls == ["fonts/f.woff2", "https://x.org/a.png", "media/b.png", "s.css"]
+    assert is_external("https://x.org/a.png") and is_external("//cdn/x.js")
+    assert is_local_ref("media/b.png") and not is_local_ref("data:image/png;base64,xx") and not is_local_ref("#x")

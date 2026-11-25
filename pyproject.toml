@@ -4,25 +4,33 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slidesync"
-version = "0.1.0"
-description = "Time PowerPoint click animations to Kokoro TTS narration and export the video"
-requires-python = ">=3.10,<3.13"
+version = "2.0.0"
+description = "Narrated training videos from HTML lessons: Kokoro voice, timeline editor, MP4 render"
+readme = "README.md"
+requires-python = ">=3.10"
 dependencies = [
     "numpy",
-    "kokoro>=0.9.4",
+    "kokoro==0.9.4",
     "huggingface_hub",
-    "pywin32; sys_platform == 'win32'",
-    "python-pptx",  # copilot\Add company template.bat: test deck and skill packaging
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "python-multipart",
+    "playwright>=1.49",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+# Tests, and FFmpeg from a wheel for development outside Docker.
+dev = ["pytest", "httpx", "imageio-ffmpeg"]
 
 [project.scripts]
 slidesync = "slidesync.cli:main"
 
-[project.gui-scripts]
-slidesync-gui = "slidesync.gui:main"
+[tool.setuptools.packages.find]
+include = ["slidesync*"]  # also finds the data folders runtime/ and server/static/
 
-[tool.setuptools]
-packages = ["slidesync"]
+[tool.setuptools.package-data]
+"slidesync.runtime" = ["*.js", "*.css"]
+"slidesync.server.static" = ["*", "**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

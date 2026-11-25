@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en" data-voice="af_heart" data-speed="1.0">
+<head>
+<meta charset="utf-8">
+<title>Forklift safety basics</title>
+<style>
+  :root {
+    --ink: #0f1b2d;
+    --muted: #5a6b82;
+    --accent: #f5a524;
+    --accent-ink: #4a2f00;
+    --paper: #f7f5f0;
+    --card: #ffffff;
+    --line: #e3ddd2;
+  }
+  body { background: var(--paper); font-family: "Liberation Sans", "Helvetica Neue", Arial, sans-serif; color: var(--ink); }
+  section[data-slide] { padding: 110px 140px; background: var(--paper); }
+  h1 { font-size: 104px; line-height: 1.02; letter-spacing: -2px; margin: 0 0 28px; }
+  h2 { font-size: 68px; letter-spacing: -1px; margin: 0 0 56px; }
+  p.kicker { font-size: 28px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--accent); margin: 0 0 24px; }
+  p.lead { font-size: 38px; color: var(--muted); max-width: 1100px; line-height: 1.4; margin: 0; }
+
+  section[data-slide].title { display: flex; flex-direction: column; justify-content: center; background: var(--ink); color: #fff; }
+  section[data-slide].title p.lead { color: #b9c6d8; }
+  .title .stripe { position: absolute; right: 0; top: 0; bottom: 0; width: 520px; background:
+      repeating-linear-gradient(135deg, var(--accent) 0 60px, var(--ink) 60px 120px); opacity: .9; }
+
+  .steps { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 40px; margin-top: 20px; }
+  .step { background: var(--card); border: 2px solid var(--line); border-radius: 28px; padding: 48px 44px; min-height: 330px; }
+  .step .num { width: 84px; height: 84px; border-radius: 50%; background: var(--accent); color: var(--accent-ink);
+               font-size: 44px; font-weight: 800; display: grid; place-items: center; margin-bottom: 36px; }
+  .step h3 { font-size: 44px; margin: 0 0 14px; }
+  .step p { font-size: 28px; color: var(--muted); line-height: 1.4; margin: 0; }
+
+  .split { display: grid; grid-template-columns: 1fr 760px; gap: 80px; align-items: center; height: 100%; }
+  .rules { list-style: none; padding: 0; margin: 0; }
+  .rules li { font-size: 40px; padding: 26px 0 26px 72px; border-bottom: 2px solid var(--line); position: relative; }
+  .rules li::before { content: ""; position: absolute; left: 0; top: 34px; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); }
+  .callout { margin-top: 48px; padding: 28px 36px; border-radius: 20px; background: var(--ink); color: #fff; font-size: 32px; display: inline-block; }
+
+  .stat { display: flex; align-items: baseline; gap: 36px; }
+  .stat .big { font-size: 260px; font-weight: 800; letter-spacing: -8px; color: var(--accent); line-height: 1; }
+  .stat .unit { font-size: 48px; color: var(--muted); max-width: 640px; }
+  .bars { display: flex; gap: 28px; align-items: flex-end; height: 300px; margin-top: 60px; }
+  .bar { width: 120px; background: var(--ink); border-radius: 14px 14px 0 0; position: relative; }
+  .bar span { position: absolute; bottom: -48px; left: 0; right: 0; text-align: center; font-size: 26px; color: var(--muted); }
+  .bar.hi { background: var(--accent); }
+
+  .pulse { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+
+  section[data-slide].closing { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+  .closing h1 { font-size: 120px; }
+</style>
+</head>
+<body>
+
+<section data-slide class="title">
+  <div class="stripe"></div>
+  <p class="kicker" data-enter="slide-up">Warehouse onboarding</p>
+  <h1 data-enter="slide-up" data-delay="0.15">Forklift safety<br>basics</h1>
+  <p class="lead" data-enter="fade" data-delay="0.5">Three checks, four rules, and one habit that prevents most accidents.</p>
+  <aside data-narration>
+    Welcome to forklift safety basics. In the next few minutes, you'll learn the checks to do before
+    every shift, and the rules that keep you and your colleagues safe.
+  </aside>
+</section>
+
+<section data-slide>
+  <h2>Check three things before you drive</h2>
+  <div class="steps">
+    <div class="step" data-step="1" data-enter="slide-up">
+      <div class="num">1</div>
+      <h3>Brakes</h3>
+      <p>Press the pedal: it should feel firm and stop the truck smoothly.</p>
+    </div>
+    <div class="step" data-step="2" data-enter="slide-up">
+      <div class="num">2</div>
+      <h3>Forks &amp; chains</h3>
+      <p>Look for cracks, bends and worn or loose chain links.</p>
+    </div>
+    <div class="step" data-step="3" data-enter="slide-up">
+      <div class="num">3</div>
+      <h3>Warning lights</h3>
+      <p>Lights and horn must work before you move a single pallet.</p>
+    </div>
+  </div>
+  <aside data-narration>
+    Before you drive, check three things. [click] First, the brakes. Press the pedal: it should feel firm.
+    [click] Second, the forks and chains. Look for cracks, bends and worn links. [pause 0.5]
+    [click] And third, the warning lights and the horn.
+  </aside>
+</section>
+
+<section data-slide>
+  <div class="split">
+    <div>
+      <h2>Four rules on the floor</h2>
+      <ul class="rules">
+        <li data-step="1" data-enter="slide-left">Keep the load low while driving</li>
+        <li data-step="2" data-enter="slide-left">Never carry passengers</li>
+        <li data-step="3" data-enter="slide-left">Slow down at corners and doors</li>
+        <li data-step="4" data-enter="slide-left">Look in the direction of travel</li>
+      </ul>
+      <div class="callout" id="tip" data-enter="pop">Tip: if the load blocks your view, drive in reverse.</div>
+    </div>
+    <svg id="truck" viewBox="0 0 400 300" width="760" height="570" data-enter="draw" data-duration="1.6">
+      <g fill="none" stroke="#0f1b2d" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M60 210 L60 120 L150 120 L190 60 L250 60 L250 210 Z" fill="#f5a524" />
+        <path d="M250 210 L250 30" />
+        <path d="M250 200 L360 200" />
+        <path d="M250 150 L340 150" />
+        <rect x="270" y="110" width="80" height="40" fill="#ffffff" />
+        <circle cx="105" cy="230" r="34" fill="#ffffff" />
+        <circle cx="215" cy="230" r="34" fill="#ffffff" />
+        <path d="M160 60 L160 30 L240 30" />
+      </g>
+    </svg>
+  </div>
+  <aside data-narration>
+    On the floor, four rules apply. [click] Keep the load low while driving. [click] Never carry passengers.
+    [click] Slow down at corners and doors. [click] And always look in the direction of travel.
+    [show tip] If the load blocks your view, [focus truck] drive in reverse. [pause 1] [unfocus]
+  </aside>
+</section>
+
+<section data-slide>
+  <div class="stat">
+    <div class="big" data-enter="zoom">1 in 4</div>
+    <div class="unit" data-enter="fade" data-delay="0.3">forklift accidents happen while reversing or turning.</div>
+  </div>
+  <div class="bars">
+    <div class="bar" style="height: 120px" data-step="1" data-enter="slide-up"><span>Loading</span></div>
+    <div class="bar" style="height: 170px" data-step="1" data-enter="slide-up" data-delay="0.1"><span>Driving</span></div>
+    <div class="bar hi pulse" style="height: 260px" data-step="1" data-enter="slide-up" data-delay="0.2"><span>Turning</span></div>
+    <div class="bar" style="height: 90px" data-step="1" data-enter="slide-up" data-delay="0.3"><span>Parking</span></div>
+  </div>
+  <aside data-narration>
+    Here is why this matters. One in four forklift accidents happens while reversing or turning.
+    [click] Turning is the riskiest moment of all, [pause 0.4] so take corners slowly.
+  </aside>
+</section>
+
+<section data-slide class="closing">
+  <p class="kicker" data-enter="fade">Remember</p>
+  <h1 data-enter="type" data-duration="1.4">Check. Slow down. Look.</h1>
+  <aside data-narration>
+    To sum up: check your truck before every shift, slow down at corners, and look where you're going.
+    Thanks for watching, and drive safely.
+  </aside>
+</section>
+
+</body>
+</html>

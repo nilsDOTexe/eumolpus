@@ -1,103 +1,165 @@
-# Input format
+# Lesson format
 
-slidesync takes two files: a **deck** (`.pptx`) and a **narration script** (`.md`). Both are
-usually AI-generated, so this page ends with instructions you can paste into those AI tools.
+A SlideSync lesson is **one HTML file**: the slides, their styling and the narration. You write it
+yourself or have the Copilot agent write it. SlideSync never changes how a slide looks; it only
+decides **when** things appear, and voices the narration with Kokoro.
 
-## The narration script
+This page is the complete reference. It is also part of the Copilot skill, so Copilot follows
+exactly these rules.
 
-```markdown
----
-voice: af_heart
-speed: 1.0
----
+## A complete example
 
-<!-- Comments like this are ignored. -->
+```html
+<!DOCTYPE html>
+<html lang="en" data-voice="af_heart" data-speed="1.0">
+<head>
+<meta charset="utf-8">
+<title>Forklift safety basics</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; background: #f7f5f0; }
+  section[data-slide] { padding: 110px 140px; }
+  h2 { font-size: 68px; }
+  li { font-size: 40px; }
+</style>
+</head>
+<body>
 
-# Slide 1: Welcome
-Welcome to forklift safety basics.
+<section data-slide>
+  <h1>Forklift safety basics</h1>
+  <aside data-narration>Welcome to forklift safety basics.</aside>
+</section>
 
-# Slide 2: Three things to check
-Before you drive, check three things. [click] First, the brakes.
-[click] Second, the forks and chains. [pause 1]
-[click] And third, the warning lights.
+<section data-slide>
+  <h2>Three things to check</h2>
+  <ul>
+    <li data-step="1">Brakes</li>
+    <li data-step="2" data-enter="wipe">Forks and chains</li>
+    <li data-step="3">Warning lights</li>
+  </ul>
+  <p id="tip" class="callout" data-enter="pop">Never skip the check.</p>
+  <aside data-narration>
+    Before you drive, check three things. [click] First, the brakes.
+    [click] Second, the forks and chains. [pause 1]
+    [click] And third, the warning lights. [show tip] Never skip this check.
+  </aside>
+</section>
+
+</body>
+</html>
 ```
 
-| Element | Meaning |
+`examples/forklift-safety/lesson.html` is a longer example with every feature.
+
+## Slides
+
+| Markup | Meaning |
 |---|---|
-| `# Slide N` or `# Slide N: Title` | Starts the narration for slide N (its position in the deck, as PowerPoint numbers it). The title is only for readability. |
-| `[click]` | The slide's next **On-Click animation step** starts here: at the start of the next spoken word (minus `click_lead`). It can go between sentences or mid-sentence ("Start with a [click] walk around the truck"). |
-| `[pause]`, `[pause 1.5]` | Silence, in seconds (default 1). Markers right after a pause fire after it. |
-| Blank line | Paragraph break (a natural pause in the speech). |
-| `<!-- ... -->` | Comment; not spoken. |
-| `[word](/phonemes/)` | Kokoro's pronunciation override, passed through, e.g. `[Kokoro](/kˈOkəɹO/)`. |
-| Front matter | Optional defaults: `voice`, `speed`, `lead_in`, `tail`, `click_lead`. Command-line flags win. |
+| `<section data-slide>` | One slide. Slides play in document order. |
+| `<aside data-narration>` | What Kokoro says on this slide (one per slide). It never shows in the video. |
 
-Rules:
+- Each slide is shown on a **1920 × 1080** stage (16:9). SlideSync positions the `<section>` at
+  the top left of the stage and gives it exactly that size; style everything inside it.
+  `<html data-size="1280x720">` sets another stage size.
+- Don't hide or position slides yourself (no `display: none`, no slide frameworks).
+- A slide without narration shows for its lead-in and tail only (1.6 s by default).
 
-- Every visible slide needs a `# Slide N` section. It may be empty or only `[pause 3]`.
-- Each section has **exactly as many `[click]` markers as the slide has On-Click steps**.
-  `slidesync check` lists every mismatch.
-- The slide advances when its narration ends (after `tail` seconds of silence).
-- Hidden slides are skipped and need no section.
+## Narration
 
-## The deck
+Plain English text. Cues in square brackets say when something happens:
 
-Each slide gets its click steps in one of two ways:
+| Cue | Meaning |
+|---|---|
+| `[click]` | The next **step** of the slide starts (all elements with that `data-step`). |
+| `[show id]` | The element with `id="id"` enters. |
+| `[hide id]` | The element with `id="id"` leaves. |
+| `[focus id]` | The camera zooms to the element and dims the rest of the slide. |
+| `[unfocus]` | The camera zooms back out (otherwise it stays until the slide ends). |
+| `[pause]`, `[pause 1.5]` | Silence, in seconds (default 1). |
+| `[speed 0.9] … [/speed]` | Speak this passage slower or faster (0.5 to 2, relative to the voice speed). |
+| `[word](/phonemes/)` | Kokoro pronunciation for one word, e.g. `[Kokoro](/kˈOkəɹO/)`. |
+| `<!-- … -->` | A comment; not spoken. |
 
-**A. Named shapes (recommended for AI-built decks).** The slide has no animations. Every
-element that should appear during the narration is its own shape, named `click1_…`,
-`click2_…`, … in the Selection Pane (Home → Arrange → Selection Pane). SlideSync adds an
-entrance animation (Fade, Appear, Wipe or Fly in; you choose in the app) to each and fires it
-at its `[click]`. Shapes with the same number appear together (`click2_icon` and
-`click2_text`). Numbers must count up from 1 without gaps. Everything else is visible from the
-start.
+- A cue fires at the start of the **word that follows it**, 0.2 s early so the picture leads the
+  voice slightly. It can stand mid-sentence: `Start with a [click] walk around the truck.`
+- `[click +0.3]` or `[show tip -0.5]` shifts a cue by seconds. The Studio timeline writes these
+  when you drag a cue freely; you rarely type them.
+- A blank line is a paragraph break: a natural pause in the speech.
+- The narration is English: the voices are American and British English.
+- Write numbers and abbreviations the way they should be spoken if Kokoro gets them wrong
+  ("twenty twenty-five", "S Q L"), or add them to the pronunciation list in Studio.
 
-**B. Your own animations.** Normal animations triggered **On Click**: one click = one step =
-one `[click]`. Inside a step, **With Previous** and **After Previous** effects are fine, and
-their relative timing is kept. If a step fades in a box and 0.5 s later an arrow, that
-still happens, starting at the step's `[click]` time. Animations that start by themselves at
-the beginning of a slide need no marker. If a slide has its own On-Click animations, any
-`clickN` names on it are ignored.
+## Animation attributes
 
-You can mix A and B slide by slide. In both cases:
+Put these on any element inside a slide:
 
-- Not supported: **trigger** animations (start when a specific shape is clicked).
-- Slide transitions are fine. Existing slide timings and "advance on click" settings are
-  overwritten.
-- Embedded videos that play On Click count as a click step like any other animation.
+| Attribute | Meaning |
+|---|---|
+| `data-step="n"` | Hidden until the n-th `[click]`. Several elements may share a step. |
+| `data-enter="…"` | How it appears (default `fade`). |
+| `data-exit="…"` | How it leaves (default `fade`). |
+| `data-out="n"` | Leaves at the n-th `[click]`. |
+| `data-duration="0.8"` | Length of its animation in seconds. |
+| `data-delay="0.2"` | Waits this long after its cue (staggers elements of one step). |
 
-## Timing settings
+An element with `data-enter` but no step and no `[show]` cue enters when its slide starts, after its
+`data-delay` (good for titles).
 
-| Setting | Default | What it does |
+Effects for `data-enter` and `data-exit`:
+
+| Effect | Default length | Looks like |
 |---|---|---|
-| `lead_in` | 0.6 s | Silence at the start of each slide before the voice begins |
-| `tail` | 1.0 s | Silence at the end of each slide before it advances |
-| `click_lead` | 0.2 s | Start each animation this long before its word, so the element is already fading in when it is mentioned |
-| `voice` | `af_heart` | Any Kokoro English voice: `af_*` / `am_*` (American), `bf_*` / `bm_*` (British) |
-| `speed` | 1.0 | Speech speed |
+| `fade` | 0.5 s | fades in |
+| `appear` | 0 s | appears at once |
+| `wipe` | 0.7 s | revealed left to right |
+| `slide-left`, `slide-right`, `slide-up`, `slide-down` | 0.6 s | moves in that direction while fading in |
+| `zoom` | 0.5 s | grows from 85 % while fading in |
+| `pop` | 0.45 s | springs in with a slight overshoot |
+| `draw` | 1.2 s | draws the strokes of an `<svg>` (lines, paths, shapes), then fills them |
+| `type` | 1.5 s | types the text letter by letter |
 
----
+Exits play the effect in reverse.
 
-## Prompt snippet for the narration AI
+Rules (the checker enforces them):
 
-> Write the narration as Markdown, one section per slide, starting with `# Slide N: <slide title>`
-> where N is the slide number. Write only words to be spoken: no stage directions, no
-> bullet points, no Markdown formatting. For each slide, insert the marker `[click]` exactly
-> where the next animated element should appear, right before the words that introduce it.
-> Use exactly as many `[click]` markers as the slide has click animations (listed below
-> per slide). Use `[pause 1]` for a deliberate one-second pause. Write numbers, units and
-> abbreviations the way they should be spoken (for example "three point five meters",
-> "P P E").
->
-> Click animations per slide: (paste the output of `slidesync check`, or the slide plan)
+- `data-step` numbers count up from 1 without gaps, and the narration has exactly one `[click]` per
+  step.
+- `[show]`, `[hide]` and `[focus]` name an `id` on the same slide.
+- `data-out` names an existing step.
 
-## Instructions for the slide AI
+## Lesson settings
 
-For Microsoft 365 Copilot, a complete agent setup (prompt and skills) is in
-[copilot/](../copilot/README.md). For
-other tools, the key rules: one shape per point, named `click1_…`, `click2_…` in narration
-order, no animations, and the same slide plan for both deck and narration.
+On `<html>`, or on one `<section data-slide>` to override them for that slide:
 
-Tip: make the narration AI and slide AI work from the same slide plan (slide → list of
-points in order). Then the number of points on each slide is its number of clicks, and both
-outputs match.
+| Attribute | Meaning |
+|---|---|
+| `data-voice="am_michael"` | Kokoro voice (see the voice list in Studio; e.g. `af_heart`, `am_michael`, `bf_emma`, `bm_george`). |
+| `data-speed="0.95"` | Speaking speed, 0.5 to 2. |
+| `data-lead-in="0.6"` | Silence before the slide's narration (default 0.6 s). |
+| `data-tail="1"` | Silence after it, before the next slide (default 1 s). |
+
+## Your own CSS animations
+
+CSS `@keyframes` animations are allowed. They start when their slide starts, or when their
+element (or a parent with `data-step`) enters. They're shown on the timeline and rendered
+frame by frame. Endless loops (`infinite`) keep moving for the whole slide.
+
+## What doesn't work
+
+| | Why |
+|---|---|
+| `<script>`, JavaScript libraries | SlideSync controls time; scripts don't run in preview or video. |
+| Files from the internet (fonts, images, CSS by URL) | Rendering is offline. Put files in the lesson zip and use relative paths, e.g. `media/truck.png`. |
+| Animated GIFs, `<video>`, `<iframe>`, `<canvas>` | They don't follow the timeline. Use SVG and the animations above. |
+| CSS transitions on hover or focus | Nobody hovers in a video. |
+
+Fonts: system fonts like Arial, Segoe UI, DejaVu Sans and Liberation Sans work everywhere. For a
+company font, put the font file in the zip and load it with `@font-face { src: url(fonts/brand.woff2) }`.
+
+## Files
+
+- **Only the HTML:** upload `lesson.html` (any name ending in `.html`).
+- **With images or fonts:** upload a `.zip` with the HTML and its files in folders next to it.
+  SlideSync uses `lesson.html` (or `index.html`, or the only `.html`) as the lesson.
+- **After you tweak the timing in Studio** the HTML contains your changes (moved cues, pauses,
+  durations). Download it from Studio before you change it elsewhere, and upload the new version
+  to the same lesson.

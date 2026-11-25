@@ -1,0 +1,592 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Clock } from './clock';
+import { useClock } from './clock';
+import { clickOrderOk, cueAnchor, dropCue, fmtTime, niceStep, round2 } from './timelineMath';
+import type { AnimElement, AnimEvent, CssAnimation, Cue, EditCommand, SlideTimeline, Timeline as TL } from './types';
+import { EFFECTS } from './types';
+import { Button, MenuItem, NumberField, Popover } from './ui';
+
+export type Selection =
+  | { kind: 'slide'; slide: number }
+  | { kind: 'element'; slide: number; key: number }
+  | { kind: 'cue'; slide: number; cue: number }
+  | { kind: 'pause'; slide: number; pause: number }
+  | { kind: 'words'; slide: number; from: number; to: number }
+  | null;
+
+const LABEL_W = 104;
+const H = { ruler: 26, slides: 36, voice: 56, words: 28, cues: 28, lane: 24, camera: 22 };
+
+type Drag =
+  | { type: 'cue'; slide: number; cue: number; t: number; free: boolean }
+  | { type: 'dur'; slide: number; key: number; ev: number; t: number }
+  | { type: 'delay'; slide: number; key: number; ev: number; t: number; grab: number }
+  | { type: 'pause'; slide: number; pause: number; t: number }
+  | { type: 'lead'; slide: number; t: number; grab: number }
+  | { type: 'tail'; slide: number; t: number; grab: number }
+  | { type: 'scrub' };
+
+type Menu = { x: number; y: number; body: 'cue' | 'pause' | 'words' | 'element' | 'slide'; slide: number; index: number; ev?: number };
+
+export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, selectedKey, wordToSay }: {
+  tl: TL;
+  peaks: { perSecond: number; peaks: number[] } | null;
+  clock: Clock;
+  selection: Selection;
+  onSelect: (s: Selection) => void;
+  onEdit: (cmd: EditCommand) => Promise<boolean>;
+  css: CssAnimation[];
+  selectedKey: number | null;
+  wordToSay: (slide: number, word: number) => void;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [view, setView] = useState({ left: 0, width: 800 });
+  const [pps, setPps] = useState(60); // pixels per second
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [loop, setLoopState] = useState<[number, number] | null>(null);
+  const setLoop = useCallback((r: [number, number] | null) => {
+    setLoopState(r);
+    clock.setLoop(r);
+    if (r) { clock.seek(r[0]); clock.play(); }
+  }, [clock]);
+  useEffect(() => () => clock.setLoop(null), [clock]);
+  const fitted = useRef(false);
+  const dragEnded = useRef(0); // a click right after a drag must not open a menu
+  const justDragged = () => Date.now() - dragEnded.current < 300;
+  const t = useClock(clock, (c) => c.t);
+  const playing = useClock(clock, (c) => c.playing);
+  const X = useCallback((sec: number) => sec * pps, [pps]);
+  const width = tl.duration * pps + 200;
+
+  const lanes = Math.max(1, ...tl.slides.map((s) => s.elements.length)) + (css.length ? 1 : 0);
+  const hasCamera = tl.slides.some((s) => s.focus.length);
+  const heights = {
+    ruler: H.ruler, slides: H.slides, voice: H.voice, words: H.words, cues: H.cues,
+    anims: lanes * H.lane + 6, camera: hasCamera ? H.camera : 0,
+  };
+  const top = {
+    ruler: 0, slides: heights.ruler, voice: heights.ruler + heights.slides,
+    words: heights.ruler + heights.slides + heights.voice,
+    cues: heights.ruler + heights.slides + heights.voice + heights.words,
+    anims: heights.ruler + heights.slides + heights.voice + heights.words + heights.cues,
+  };
+  const cameraTop = top.anims + heights.anims;
+  const total = cameraTop + heights.camera + 6;
+
+  // --- view tracking, fitting, zoom ------------------------------------------------------------
+  const onScroll = () => {
+    const el = scroller.current;
+    if (el) setView({ left: el.scrollLeft, width: el.clientWidth - LABEL_W });
+  };
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(onScroll);
+    ro.observe(el);
+    onScroll();
+    return () => ro.disconnect();
+  }, []);
+  const fit = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    setPps(Math.max(4, (el.clientWidth - LABEL_W - 40) / Math.max(tl.duration, 1)));
+    el.scrollLeft = 0;
+  }, [tl.duration]);
+  useEffect(() => {
+    if (!fitted.current && view.width > 100) {
+      fitted.current = true;
+      const el = scroller.current!;
+      setPps(Math.min(80, Math.max(12, (el.clientWidth - LABEL_W - 40) / Math.max(tl.duration, 1))));
+    }
+  }, [view.width, tl.duration]);
+  const zoom = useCallback((factor: number, anchorX?: number) => {
+    const el = scroller.current;
+    if (!el) return;
+    const ax = anchorX ?? el.clientWidth / 2;
+    const tAt = (el.scrollLeft + ax - LABEL_W) / pps;
+    const next = Math.max(4, Math.min(600, pps * factor));
+    setPps(next);
+    requestAnimationFrame(() => { el.scrollLeft = Math.max(0, tAt * next - ax + LABEL_W); });
+  }, [pps]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - el.getBoundingClientRect().left);
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, [zoom]);
+  // Keep the playhead in view while playing.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !playing) return;
+    const x = X(t);
+    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - LABEL_W - 40) el.scrollLeft = Math.max(0, x - 80);
+  }, [t, playing, X]);
+
+  // --- waveform ----------------------------------------------------------------------------------
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.max(1, view.width * dpr);
+    c.height = (H.voice - 8) * dpr;
+    const g = c.getContext('2d')!;
+    g.clearRect(0, 0, c.width, c.height);
+    if (!peaks) return;
+    const color = getComputedStyle(c).getPropertyValue('--wave').trim() || '#6b8afd';
+    g.fillStyle = color;
+    const mid = c.height / 2;
+    for (let px = 0; px < view.width; px++) {
+      const s0 = (view.left + px) / pps;
+      const s1 = (view.left + px + 1) / pps;
+      const i0 = Math.floor(s0 * peaks.perSecond);
+      const i1 = Math.max(i0 + 1, Math.floor(s1 * peaks.perSecond));
+      let m = 0;
+      for (let i = i0; i < i1 && i < peaks.peaks.length; i++) m = Math.max(m, peaks.peaks[i]);
+      const h = Math.max(m > 0 ? 1 : 0, (m / 100) * mid * 0.95);
+      g.fillRect(px * dpr, mid - h, Math.max(1, dpr), h * 2);
+    }
+  }, [peaks, view, pps]);
+
+  // --- dragging ----------------------------------------------------------------------------------
+  const timeFromEvent = (e: { clientX: number }) => {
+    const el = scroller.current!;
+    return (e.clientX - el.getBoundingClientRect().left + el.scrollLeft - LABEL_W) / pps;
+  };
+
+  const startDrag = (e: React.PointerEvent, d: Drag) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    setMenu(null);
+    setDrag(d);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!drag) return;
+    const tt = timeFromEvent(e);
+    if (drag.type === 'scrub') { clock.seek(tt); return; }
+    setDrag({ ...drag, t: tt, ...(drag.type === 'cue' ? { free: e.altKey } : {}) } as Drag);
+  };
+
+  const preview = useMemo(() => dragPreview(tl, drag), [tl, drag]);
+
+  const onPointerUp = async () => {
+    const d = drag;
+    setDrag(null);
+    if (!d || d.type === 'scrub') return;
+    dragEnded.current = Date.now();
+    const p = dragPreview(tl, d);
+    if (!p || !p.cmd) return;
+    await onEdit(p.cmd);
+  };
+
+  // --- menus -------------------------------------------------------------------------------------
+  const openMenu = (e: React.MouseEvent, m: Omit<Menu, 'x' | 'y'>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({ x: e.clientX, y: e.clientY, ...m });
+  };
+
+  const visible = (a: number, b: number) => X(b) >= view.left - 50 && X(a) <= view.left + view.width + 50;
+  const t0 = view.left / pps;
+  const t1 = (view.left + view.width) / pps;
+  const step = niceStep(pps);
+  const ticks: number[] = [];
+  for (let s = Math.floor(t0 / step) * step; s <= t1 + step; s += step) if (s >= 0 && s <= tl.duration + step) ticks.push(s);
+
+  const selWords = selection?.kind === 'words' ? selection : null;
+
+  return (
+    <div className="timeline">
+      <div className="timeline-tools">
+        <span className="timeline-time">{fmtTime(t, true)} <span className="muted">/ {fmtTime(tl.duration)}</span></span>
+        {loop ? (
+          <span className="loop-pill">Looping {fmtTime(loop[0], true)}–{fmtTime(loop[1], true)}
+            <Button icon="close" small variant="ghost" aria-label="Stop looping" onClick={() => setLoop(null)} /></span>
+        ) : <span className="hint">Drag ◆ cues onto words (Alt: free) · drag bar ends for duration · click a word for pauses and pronunciation</span>}
+        <div className="grow" />
+        <Button icon="minus" small variant="ghost" aria-label="Zoom out" onClick={() => zoom(1 / 1.5)} />
+        <Button icon="plus" small variant="ghost" aria-label="Zoom in" onClick={() => zoom(1.5)} />
+        <Button icon="fit" small variant="ghost" aria-label="Fit" onClick={fit} />
+      </div>
+      <div className="timeline-scroll" ref={scroller} onScroll={onScroll}
+        onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
+        <div className="timeline-inner" style={{ width: width + LABEL_W, height: total }}>
+          <div className="tl-labels" style={{ height: total }}>
+            <div style={{ top: top.slides, height: heights.slides }}>Slides</div>
+            <div style={{ top: top.voice, height: heights.voice }}>Voice</div>
+            <div style={{ top: top.words, height: heights.words }}>Words</div>
+            <div style={{ top: top.cues, height: heights.cues }}>Cues</div>
+            <div style={{ top: top.anims, height: heights.anims }}>Animations</div>
+            {hasCamera && <div style={{ top: cameraTop, height: heights.camera }}>Camera</div>}
+          </div>
+          <div className="tl-content" style={{ left: LABEL_W, width, height: total }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              (e.currentTarget as Element).setPointerCapture(e.pointerId);
+              clock.seek(timeFromEvent(e));
+              setDrag({ type: 'scrub' });
+              onSelect(null);
+              setMenu(null);
+            }}>
+            {/* ruler */}
+            <div className="tl-ruler" style={{ height: H.ruler }}>
+              {ticks.map((s) => (
+                <div key={s} className="tl-tick" style={{ left: X(s) }}><span>{fmtTime(s, step < 1)}</span></div>
+              ))}
+            </div>
+
+            {/* slides with lead-in / tail */}
+            {tl.slides.map((s, i) => {
+              if (!visible(s.start, s.start + s.duration)) return null;
+              const end = s.start + s.duration;
+              const p = preview?.slide === i ? preview : null;
+              const lead = p?.lead ?? s.leadIn;
+              const tail = p?.tail ?? s.tail;
+              const sel = selection?.kind === 'slide' && selection.slide === i;
+              return (
+                <div key={i} className={`tl-slide${sel ? ' selected' : ''}${s.error ? ' has-error' : ''}`}
+                  style={{ top: top.slides + 3, left: X(s.start), width: Math.max(2, X(s.duration) - 2), height: H.slides - 6 }}
+                  onPointerDown={(e) => { e.stopPropagation(); onSelect({ kind: 'slide', slide: i }); }}
+                  onDoubleClick={() => clock.seek(s.start)}
+                  onContextMenu={(e) => openMenu(e, { body: 'slide', slide: i, index: i })}>
+                  <div className="tl-lead" style={{ width: X(lead) }} title={`Lead-in ${lead.toFixed(2)} s`} />
+                  <div className="tl-tail" style={{ width: X(tail) }} title={`Tail ${tail.toFixed(2)} s`} />
+                  <span className="tl-slide-title">{s.number}. {s.title}</span>
+                  <div className="tl-handle tl-handle-lead" style={{ left: X(lead) - 4 }} title="Drag: silence before the narration"
+                    onPointerDown={(e) => startDrag(e, { type: 'lead', slide: i, t: s.start + s.leadIn, grab: s.start + s.leadIn })} />
+                  <div className="tl-handle tl-handle-tail" style={{ right: -4 }} title="Drag: silence after the narration"
+                    onPointerDown={(e) => startDrag(e, { type: 'tail', slide: i, t: end, grab: end })} />
+                  {p && (p.lead !== undefined || p.tail !== undefined) && <div className="tl-drag-label">{p.label}</div>}
+                </div>
+              );
+            })}
+
+            {/* voice */}
+            <canvas ref={canvas} className="tl-wave" style={{ top: top.voice + 4, left: view.left, width: view.width, height: H.voice - 8 }} />
+            {tl.slides.map((s, i) => s.pauses.map((p, k) => {
+              if (!visible(p.start, p.end)) return null;
+              const pv = preview?.type === 'pause' && preview.slide === i && preview.index === k ? preview : null;
+              const secs = pv?.seconds ?? p.seconds;
+              const sel = selection?.kind === 'pause' && selection.slide === i && selection.pause === k;
+              return (
+                <div key={`p${i}-${k}`} className={`tl-pause${sel ? ' selected' : ''}`}
+                  style={{ top: top.voice + 4, left: X(p.start), width: Math.max(4, X(secs)), height: H.voice - 8 }}
+                  title={`Pause ${secs.toFixed(2)} s`}
+                  onPointerDown={(e) => { e.stopPropagation(); onSelect({ kind: 'pause', slide: i, pause: k }); }}
+                  onContextMenu={(e) => openMenu(e, { body: 'pause', slide: i, index: k })}
+                  onClick={(e) => { if (!justDragged()) openMenu(e, { body: 'pause', slide: i, index: k }); }}>
+                  <span>{secs.toFixed(1)}s</span>
+                  <div className="tl-handle tl-handle-end" onPointerDown={(e) => startDrag(e, { type: 'pause', slide: i, pause: k, t: p.end })} />
+                </div>
+              );
+            }))}
+
+            {/* words */}
+            {tl.slides.map((s, i) => s.words.map((w, k) => {
+              if (w.p || !visible(w.start, w.end)) return null;
+              const inSel = selWords && selWords.slide === i && k >= selWords.from && k <= selWords.to;
+              const playingWord = t >= w.start && t < w.end;
+              const target = preview?.type === 'cue' && preview.slide === i && preview.word === k;
+              return (
+                <div key={`w${i}-${k}`} className={`tl-word${inSel ? ' selected' : ''}${playingWord ? ' playing' : ''}${target ? ' target' : ''}`}
+                  style={{ top: top.words + 4, left: X(w.start), width: Math.max(2, X(w.end - w.start) - 1), height: H.words - 8 }}
+                  title={w.text}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    if (justDragged()) return;
+                    const sel: Selection = e.shiftKey && selWords && selWords.slide === i
+                      ? { kind: 'words', slide: i, from: Math.min(selWords.from, k), to: Math.max(selWords.to, k) }
+                      : { kind: 'words', slide: i, from: k, to: k };
+                    onSelect(sel);
+                    clock.seek(w.start);
+                    openMenu(e, { body: 'words', slide: i, index: k });
+                  }}
+                  onContextMenu={(e) => { onSelect({ kind: 'words', slide: i, from: k, to: k }); openMenu(e, { body: 'words', slide: i, index: k }); }}>
+                  {X(w.end - w.start) > 18 ? w.text : ''}
+                </div>
+              );
+            }))}
+
+            {/* cues */}
+            {tl.slides.map((s, i) => s.cues.map((c, k) => {
+              const pv = preview?.type === 'cue' && preview.slide === i && preview.index === k ? preview : null;
+              const time = pv ? pv.time! : c.time;
+              if (!visible(time - 1, time + 1)) return null;
+              const sel = selection?.kind === 'cue' && selection.slide === i && selection.cue === k;
+              return (
+                <div key={`c${i}-${k}`}>
+                  {pv && <div className={`tl-guide${pv.ok ? '' : ' bad'}`} style={{ left: X(time), top: top.words, height: total - top.words }} />}
+                  <div className={`tl-cue kind-${c.kind}${sel ? ' selected' : ''}${pv && !pv.ok ? ' bad' : ''}`}
+                    style={{ top: top.cues + 4, left: X(time) - 9 }}
+                    title={cueTitle(s, c)}
+                    onPointerDown={(e) => { onSelect({ kind: 'cue', slide: i, cue: k }); startDrag(e, { type: 'cue', slide: i, cue: k, t: c.time, free: e.altKey }); }}
+                    onContextMenu={(e) => openMenu(e, { body: 'cue', slide: i, index: k })}
+                    onDoubleClick={(e) => openMenu(e, { body: 'cue', slide: i, index: k })}>
+                    <span className="diamond" />
+                    <span className="tl-cue-label">{cueLabel(s, c, k)}</span>
+                  </div>
+                  {pv && <div className="tl-drag-label" style={{ left: X(time) + 12, top: top.cues - 20 }}>{pv.label}</div>}
+                </div>
+              );
+            }))}
+
+            {/* animations */}
+            {tl.slides.map((s, i) => s.elements.map((el, lane) => el.events.map((ev, k) => {
+              const pv = preview && (preview.type === 'dur' || preview.type === 'delay') && preview.key === el.key && preview.ev === k ? preview : null;
+              const start = pv?.start ?? ev.start;
+              const dur = pv?.duration ?? ev.duration;
+              if (!visible(start, start + dur + 0.5)) return null;
+              const sel = selectedKey === el.key;
+              return (
+                <div key={`a${el.key}-${k}`} className={`tl-anim type-${ev.type}${sel ? ' selected' : ''}`}
+                  style={{ top: top.anims + 3 + lane * H.lane, left: X(start), width: Math.max(8, X(dur)), height: H.lane - 4 }}
+                  title={`${el.label}: ${ev.type === 'enter' ? 'enters' : 'leaves'} with ${ev.effect}, ${dur.toFixed(2)} s${ev.delay ? `, ${ev.delay.toFixed(2)} s after its cue` : ''}`}
+                  onPointerDown={(e) => {
+                    onSelect({ kind: 'element', slide: i, key: el.key });
+                    if (ev.type === 'enter' && ev.cue !== null) startDrag(e, { type: 'delay', slide: i, key: el.key, ev: k, t: timeFromEvent(e), grab: timeFromEvent(e) });
+                    else e.stopPropagation();
+                  }}
+                  onContextMenu={(e) => { onSelect({ kind: 'element', slide: i, key: el.key }); openMenu(e, { body: 'element', slide: i, index: el.key, ev: k }); }}>
+                  <span className="tl-anim-label">{ev.type === 'exit' ? '↗ ' : ''}{el.label}</span>
+                  <div className="tl-handle tl-handle-end" onPointerDown={(e) => { onSelect({ kind: 'element', slide: i, key: el.key }); startDrag(e, { type: 'dur', slide: i, key: el.key, ev: k, t: ev.start + ev.duration }); }} />
+                  {pv && <div className="tl-drag-label">{pv.label}</div>}
+                </div>
+              );
+            })))}
+            {css.map((c, k) => {
+              const s = tl.slides[c.slide];
+              if (!s) return null;
+              const end = c.duration === null ? s.start + s.duration : Math.min(c.start + c.duration, s.start + s.duration);
+              if (!visible(c.start, end)) return null;
+              return (
+                <div key={`css${k}`} className="tl-anim type-css" title={`Own CSS animation "${c.name}" on ${c.label}${c.duration === null ? ' (repeats)' : ''}`}
+                  style={{ top: top.anims + 3 + (lanes - 1) * H.lane, left: X(c.start), width: Math.max(8, X(end - c.start)), height: H.lane - 4 }}
+                  onPointerDown={(e) => e.stopPropagation()}>
+                  <span className="tl-anim-label">CSS {c.name}: {c.label}</span>
+                </div>
+              );
+            })}
+
+            {/* camera */}
+            {hasCamera && tl.slides.map((s, i) => s.focus.map((f, k) => {
+              const end = f.out ? f.end + f.outDuration : f.end;
+              if (!visible(f.start, end)) return null;
+              return (
+                <div key={`f${i}-${k}`} className="tl-focus" style={{ top: cameraTop + 3, left: X(f.start), width: Math.max(8, X(end - f.start)), height: H.camera - 6 }}
+                  title={`Focus on #${f.target}`} onPointerDown={(e) => { e.stopPropagation(); onSelect({ kind: 'cue', slide: i, cue: f.cue }); }}>
+                  <span>focus #{f.target}</span>
+                </div>
+              );
+            }))}
+
+            {/* slide boundaries and playhead */}
+            {tl.slides.map((s, i) => i > 0 && visible(s.start, s.start) ? <div key={`b${i}`} className="tl-boundary" style={{ left: X(s.start), top: H.ruler, height: total - H.ruler }} /> : null)}
+            <div className="tl-playhead" style={{ left: X(t), height: total }}><span /></div>
+          </div>
+        </div>
+      </div>
+
+      {menu && (
+        <Popover x={menu.x} y={menu.y} onClose={() => setMenu(null)} className="tl-menu">
+          <TimelineMenu menu={menu} tl={tl} selection={selection} selectedKey={selectedKey}
+            close={() => setMenu(null)} onEdit={onEdit} wordToSay={wordToSay} setLoop={setLoop} />
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+// --- live drag result ---------------------------------------------------------------------------
+type Preview = {
+  type: Drag['type']; slide: number; index?: number; key?: number; ev?: number; label: string; cmd: EditCommand | null;
+  time?: number; word?: number | null; ok?: boolean; start?: number; duration?: number; seconds?: number; lead?: number; tail?: number;
+};
+
+function dragPreview(tl: TL, d: Drag | null): Preview | null {
+  if (!d || d.type === 'scrub') return null;
+  const s = tl.slides[d.slide];
+  if (!s) return null;
+  const clamp = (x: number) => Math.max(s.start, Math.min(s.start + s.duration, x));
+  if (d.type === 'cue') {
+    const cue = s.cues[d.cue];
+    const drop = dropCue(s, clamp(d.t), tl.clickLead, d.free);
+    if (!drop) return null;
+    const ok = cue.kind !== 'click' || clickOrderOk(s, d.cue, drop.time);
+    const same = drop.word === cue.word && Math.abs(drop.offset - cue.offset) < 0.005;
+    const word = drop.word !== null ? s.words[drop.word].text : 'end';
+    return {
+      type: 'cue', slide: d.slide, index: d.cue, time: drop.time, word: drop.word, ok,
+      label: `before “${word}”${drop.offset ? ` ${drop.offset > 0 ? '+' : ''}${drop.offset.toFixed(2)} s` : ''}`,
+      cmd: ok && !same ? { op: 'moveCue', slide: d.slide, cue: d.cue, word: drop.word, offset: drop.offset } : null,
+    };
+  }
+  if (d.type === 'dur' || d.type === 'delay') {
+    const el = s.elements.find((e) => e.key === d.key);
+    const ev = el?.events[d.ev];
+    if (!el || !ev) return null;
+    if (d.type === 'dur') {
+      const duration = Math.max(0, Math.round((d.t - ev.start) * 20) / 20);
+      return { type: 'dur', slide: d.slide, key: d.key, ev: d.ev, start: ev.start, duration, label: `${duration.toFixed(2)} s`,
+        cmd: Math.abs(duration - ev.duration) >= 0.01 ? { op: 'setElementAttr', key: d.key, name: 'duration', value: duration } : null };
+    }
+    const cueTime = ev.start - ev.delay;
+    const delay = Math.max(0, Math.round((ev.start + (d.t - d.grab) - cueTime) * 20) / 20);
+    return { type: 'delay', slide: d.slide, key: d.key, ev: d.ev, start: cueTime + delay, duration: ev.duration,
+      label: `+${delay.toFixed(2)} s after cue`,
+      cmd: Math.abs(delay - ev.delay) >= 0.01 ? { op: 'setElementAttr', key: d.key, name: 'delay', value: delay || null } : null };
+  }
+  if (d.type === 'pause') {
+    const p = s.pauses[d.pause];
+    const seconds = Math.max(0.05, Math.round((d.t - p.start) * 20) / 20);
+    return { type: 'pause', slide: d.slide, index: d.pause, seconds, label: `${seconds.toFixed(2)} s`,
+      cmd: Math.abs(seconds - p.seconds) >= 0.01 ? { op: 'setPause', slide: d.slide, pause: d.pause, seconds } : null };
+  }
+  if (d.type === 'lead') {
+    const lead = Math.max(0, Math.min(30, round2(Math.round((s.leadIn + d.t - d.grab) * 20) / 20)));
+    return { type: 'lead', slide: d.slide, lead, label: `lead-in ${lead.toFixed(2)} s`,
+      cmd: Math.abs(lead - s.leadIn) >= 0.01 ? { op: 'setSlideAttr', slide: d.slide, name: 'lead-in', value: lead } : null };
+  }
+  const tail = Math.max(0, Math.min(30, round2(Math.round((s.tail + d.t - d.grab) * 20) / 20)));
+  return { type: 'tail', slide: d.slide, tail, label: `tail ${tail.toFixed(2)} s`,
+    cmd: Math.abs(tail - s.tail) >= 0.01 ? { op: 'setSlideAttr', slide: d.slide, name: 'tail', value: tail } : null };
+}
+
+function cueLabel(s: SlideTimeline, c: Cue, k: number): string {
+  if (c.kind === 'click') return String(s.cues.slice(0, k + 1).filter((x) => x.kind === 'click').length);
+  if (c.kind === 'unfocus') return 'unfocus';
+  return `${c.kind} ${c.target}`;
+}
+
+function cueTitle(s: SlideTimeline, c: Cue): string {
+  const w = c.word !== null ? `before “${s.words[c.word].text}”` : 'at the end of the narration';
+  return `[${c.kind}${c.target ? ' ' + c.target : ''}] ${w}${c.offset ? `, shifted ${c.offset.toFixed(2)} s` : ''}. Drag to move.`;
+}
+
+// --- context menus ------------------------------------------------------------------------------
+function TimelineMenu({ menu, tl, selection, selectedKey, close, onEdit, wordToSay, setLoop }: {
+  menu: Menu; tl: TL; selection: Selection; selectedKey: number | null; close: () => void;
+  onEdit: (cmd: EditCommand) => Promise<boolean>; wordToSay: (slide: number, word: number) => void;
+  setLoop: (r: [number, number] | null) => void;
+}) {
+  const s = tl.slides[menu.slide];
+  const run = async (cmd: EditCommand) => { close(); await onEdit(cmd); };
+  if (menu.body === 'cue') {
+    const c = s.cues[menu.index];
+    return (
+      <div className="menu">
+        <div className="menu-title">{cueTitle(s, c).replace(' Drag to move.', '')}</div>
+        <label className="menu-field">Shift
+          <NumberField value={c.offset} step={0.05} min={-10} max={10} suffix="s"
+            onCommit={(v) => run({ op: 'setCueOffset', slide: menu.slide, cue: menu.index, offset: v ?? 0 })} />
+        </label>
+        {c.offset !== 0 && <MenuItem onClick={() => run({ op: 'setCueOffset', slide: menu.slide, cue: menu.index, offset: 0 })}>Snap back to its word</MenuItem>}
+        <MenuItem hint={`${(c.time - cueAnchor(s, c, tl.clickLead)).toFixed(2)} s`} disabled>Offset from word</MenuItem>
+        {c.kind !== 'click'
+          ? <MenuItem danger onClick={() => run({ op: 'removeCue', slide: menu.slide, cue: menu.index })}>Remove cue</MenuItem>
+          : <div className="menu-note">A [click] starts its step. To remove it, remove the step in the HTML.</div>}
+      </div>
+    );
+  }
+  if (menu.body === 'pause') {
+    const p = s.pauses[menu.index];
+    return (
+      <div className="menu">
+        <div className="menu-title">Pause</div>
+        <label className="menu-field">Length
+          <NumberField value={p.seconds} step={0.1} min={0.05} max={30} suffix="s"
+            onCommit={(v) => v !== null && run({ op: 'setPause', slide: menu.slide, pause: menu.index, seconds: v })} />
+        </label>
+        <MenuItem danger onClick={() => run({ op: 'removePause', slide: menu.slide, pause: menu.index })} hint="Del">Remove pause</MenuItem>
+      </div>
+    );
+  }
+  if (menu.body === 'words') {
+    const range = selection?.kind === 'words' && selection.slide === menu.slide ? selection : { from: menu.index, to: menu.index };
+    const w = s.words[menu.index];
+    const el = selectedKey !== null ? s.elements.find((e) => e.key === selectedKey) : undefined;
+    const anyEl = selectedKey !== null;
+    return (
+      <div className="menu">
+        <div className="menu-title">“{range.from === range.to ? w.text : `${s.words[range.from].text} … ${s.words[range.to].text}`}”</div>
+        <MenuItem onClick={() => run({ op: 'insertPause', slide: menu.slide, word: menu.index, seconds: 0.5 })}>Insert pause before (0.5 s)</MenuItem>
+        <MenuItem onClick={() => run({ op: 'insertPause', slide: menu.slide, word: menu.index, seconds: 1 })}>Insert pause before (1 s)</MenuItem>
+        {range.from === range.to && <MenuItem onClick={() => { close(); wordToSay(menu.slide, menu.index); }}>Pronunciation…</MenuItem>}
+        <MenuItem onClick={() => { close(); setLoop([Math.max(s.start, s.words[range.from].start - 0.6), Math.min(s.start + s.duration, s.words[range.to].end + 0.6)]); }}>
+          Play {range.from === range.to ? 'around this word' : 'this passage'} in a loop</MenuItem>
+        <div className="menu-sep" />
+        <div className="menu-sub">Speed {range.from === range.to ? 'of this word' : 'of the selection'} <span className="muted">(Shift-click to select more)</span></div>
+        <div className="menu-chips">
+          {[0.8, 0.9, 1.1, 1.2].map((v) => (
+            <button key={v} type="button" className="chip" onClick={() => run({ op: 'setSpeed', slide: menu.slide, from: range.from, to: range.to, speed: v })}>{v}×</button>
+          ))}
+        </div>
+        {anyEl && (
+          <>
+            <div className="menu-sep" />
+            <div className="menu-sub">Selected element: {el ? el.label : 'from the preview'}</div>
+            <MenuItem disabled={!!el?.step} onClick={() => run({ op: 'addCue', slide: menu.slide, kind: 'show', key: selectedKey!, word: menu.index })}>Show it here</MenuItem>
+            <MenuItem onClick={() => run({ op: 'addCue', slide: menu.slide, kind: 'hide', key: selectedKey!, word: menu.index })}>Hide it here</MenuItem>
+            <MenuItem onClick={() => run({ op: 'addCue', slide: menu.slide, kind: 'focus', key: selectedKey!, word: menu.index })}>Zoom to it here</MenuItem>
+          </>
+        )}
+        {s.focus.length > 0 && <MenuItem onClick={() => run({ op: 'addCue', slide: menu.slide, kind: 'unfocus', word: menu.index })}>Zoom back out here</MenuItem>}
+        {!anyEl && <div className="menu-note">Tip: click an element in the preview first to show, hide or zoom to it at a word.</div>}
+      </div>
+    );
+  }
+  if (menu.body === 'element') {
+    const el = s.elements.find((e) => e.key === menu.index) as AnimElement;
+    const ev = el.events[menu.ev ?? 0] as AnimEvent;
+    const attr = ev.type === 'enter' ? 'enter' : 'exit';
+    const steps = s.cues.filter((c) => c.kind === 'click').length;
+    return (
+      <div className="menu menu-cols">
+        <div className="menu-title">{el.label}</div>
+        <div className="menu-sub">{ev.type === 'enter' ? 'Enters with' : 'Leaves with'}</div>
+        <div className="menu-chips">
+          {EFFECTS.map((fx) => (
+            <button key={fx} type="button" className={`chip${ev.effect === fx ? ' active' : ''}`}
+              onClick={() => run({ op: 'setElementAttr', key: el.key, name: attr, value: fx })}>{fx}</button>
+          ))}
+        </div>
+        {ev.type === 'enter' && steps > 0 && (
+          <>
+            <div className="menu-sub">Leaves at step</div>
+            <div className="menu-chips">
+              {Array.from({ length: steps }, (_, i) => i + 1).filter((n) => !el.step || n > el.step).map((n) => (
+                <button key={n} type="button" className="chip" onClick={() => run({ op: 'setElementAttr', key: el.key, name: 'out', value: n })}>{n}</button>
+              ))}
+            </div>
+          </>
+        )}
+        {ev.type === 'exit' && ev.cue !== null && s.cues[ev.cue]?.kind === 'click' &&
+          <MenuItem danger onClick={() => run({ op: 'setElementAttr', key: el.key, name: 'out', value: null })}>Don't leave</MenuItem>}
+        {ev.cue !== null && s.cues[ev.cue]?.kind !== 'click' &&
+          <MenuItem danger onClick={() => run({ op: 'removeCue', slide: menu.slide, cue: ev.cue! })}>Remove this cue</MenuItem>}
+      </div>
+    );
+  }
+  // slide
+  return (
+    <div className="menu">
+      <div className="menu-title">Slide {s.number}: {s.title}</div>
+      <label className="menu-field">Lead-in
+        <NumberField value={s.leadIn} step={0.1} min={0} max={30} suffix="s" onCommit={(v) => run({ op: 'setSlideAttr', slide: menu.slide, name: 'lead-in', value: v })} />
+      </label>
+      <label className="menu-field">Tail
+        <NumberField value={s.tail} step={0.1} min={0} max={30} suffix="s" onCommit={(v) => run({ op: 'setSlideAttr', slide: menu.slide, name: 'tail', value: v })} />
+      </label>
+      <MenuItem onClick={() => run({ op: 'insertPause', slide: menu.slide, word: null, seconds: 1 })}>Add 1 s pause at the end of the narration</MenuItem>
+      <MenuItem onClick={() => { close(); setLoop([s.start, s.start + s.duration]); }}>Play this slide in a loop</MenuItem>
+    </div>
+  );
+}

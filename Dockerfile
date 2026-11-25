@@ -1,0 +1,50 @@
+# SlideSync: Studio web app + Kokoro + Chromium + FFmpeg, CPU only, fully offline at runtime.
+#   docker compose up -d      then open http://localhost:8080
+
+# --- 1. Studio front end ---------------------------------------------------------------------
+FROM node:24-bookworm-slim AS studio
+WORKDIR /src/studio
+COPY studio/package.json studio/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY studio/ ./
+RUN npm run build
+# -> /src/slidesync/server/static
+
+# --- 2. Runtime ------------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HF_HOME=/opt/models \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/browsers \
+    SLIDESYNC_HOME=/data
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core fonts-liberation2 \
+      fonts-noto-core fonts-noto-color-emoji ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+# CPU-only PyTorch first, so `pip install .` doesn't pull the CUDA build.
+RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.6"
+COPY pyproject.toml README.md ./
+COPY slidesync ./slidesync
+COPY --from=studio /src/slidesync/server/static ./slidesync/server/static
+RUN pip install . \
+ && pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl \
+ && python -m playwright install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/*
+
+# The voice model and all English voices are part of the image: nothing is downloaded later.
+RUN slidesync models --download && chmod -R a+rX /opt/models /opt/browsers
+ENV HF_HUB_OFFLINE=1
+
+RUN useradd --uid 1000 --create-home slidesync && mkdir -p /data && chown slidesync /data
+USER slidesync
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=4)"
+CMD ["slidesync", "serve", "--host", "0.0.0.0", "--port", "8080"]

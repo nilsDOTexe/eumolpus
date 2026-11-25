@@ -1,0 +1,128 @@
+import io
+import time
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from slidesync.server.app import create_app
+from slidesync.tts import FakeEngine
+
+from conftest import EXAMPLE, lesson_html
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    # Thumbnails need a browser; the API tests don't.
+    monkeypatch.setattr("slidesync.server.app.snapshot", lambda *a, **k: None)
+    app = create_app(tmp_path / "home", FakeEngine())
+    with TestClient(app) as c:
+        yield c
+
+
+def wait_narrated(c, lid):
+    for _ in range(100):
+        st = c.get(f"/api/lessons/{lid}").json()
+        if st["timeline"]:
+            return st
+        time.sleep(0.05)
+    raise AssertionError("not narrated")
+
+
+def example_zip() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for f in EXAMPLE.rglob("*"):
+            if f.is_file() and ".slidesync" not in f.parts:
+                z.write(f, "Forklift/" + f.relative_to(EXAMPLE).as_posix())
+        z.writestr("__MACOSX/._lesson.html", b"junk")
+    return buf.getvalue()
+
+
+def test_import_edit_undo_and_reupload(client):
+    c = client
+    assert c.get("/api/status").json()["tts"]["ok"]
+    r = c.post("/api/lessons", files={"file": ("forklift.zip", example_zip(), "application/zip")})
+    assert r.status_code == 200
+    lid = r.json()["id"]
+    assert lid == "forklift-safety-basics"
+    st = wait_narrated(c, lid)
+    assert len(st["timeline"]["slides"]) == 5
+    assert not [i for i in st["issues"] if i["level"] == "error"]
+    assert c.get("/api/lessons").json()[0]["slides"] == 5
+
+    s2 = st["timeline"]["slides"][1]
+    w = next(i for i, x in enumerate(s2["words"]) if x["text"] == "Look")
+    r = c.post(f"/api/lessons/{lid}/edit", json={"op": "insertPause", "slide": 1, "word": w, "seconds": 0.8})
+    assert r.status_code == 200, r.text
+    after = r.json()["timeline"]["slides"][1]
+    assert after["duration"] > s2["duration"]
+    assert "[pause 0.8] Look" in c.get(f"/api/lessons/{lid}/source").text
+    assert r.json()["history"] == {"undo": True, "redo": False}
+
+    r = c.post(f"/api/lessons/{lid}/edit", json={"op": "moveCue", "slide": 1, "cue": 0, "word": 999})
+    assert r.status_code == 422
+
+    r = c.post(f"/api/lessons/{lid}/undo")
+    assert r.status_code == 200 and "[pause 0.8]" not in c.get(f"/api/lessons/{lid}/source").text
+    assert c.post(f"/api/lessons/{lid}/redo").status_code == 200
+    assert "[pause 0.8]" in c.get(f"/api/lessons/{lid}/source").text
+
+    hist = c.get(f"/api/lessons/{lid}/history").json()
+    assert [e["kind"] for e in hist["entries"]] == ["upload", "edit"]
+    assert c.post(f"/api/lessons/{lid}/history/1/restore").status_code == 200
+    assert "[pause 0.8]" not in c.get(f"/api/lessons/{lid}/source").text
+
+    new = c.get(f"/api/lessons/{lid}/source").text.replace("Welcome to forklift", "Hello and welcome to forklift")
+    r = c.post(f"/api/lessons/{lid}/upload", files={"file": ("lesson.html", new.encode(), "text/html")})
+    d = r.json()
+    assert d["diff"]["slides"][0]["change"] == "changed"
+    assert any(line.startswith("+ Hello") for line in d["diff"]["slides"][0]["narration"])
+    assert c.post(f"/api/lessons/{lid}/upload/{d['token']}/apply").status_code == 200
+    assert "Hello and welcome" in c.get(f"/api/lessons/{lid}/download").text
+
+    z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/lessons/{lid}/download?zip=1").content))
+    assert "lesson.html" in z.namelist() and not any(n.startswith(".slidesync") for n in z.namelist())
+
+
+def test_preview_page_is_sandboxed(client):
+    c = client
+    lid = c.post("/api/lessons", files={"file": ("l.html", lesson_html("<h1 id='x'>Hi</h1><aside data-narration>Hello.</aside>",
+                                                                        head="<script>evil()</script>").encode())}).json()["id"]
+    wait_narrated(c, lid)
+    r = c.get(f"/lessons/{lid}/view/")
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'nonce-" in csp
+    assert 'data-ss-slide="0"' in r.text and 'data-ss-el="0"' in r.text
+    assert c.get("/_ss/runtime.js").status_code == 200
+    assert c.get(f"/lessons/{lid}/view/.slidesync/timeline.json").status_code == 404
+    assert c.get(f"/lessons/{lid}/view/%2e%2e/%2e%2e/settings.json").status_code == 404
+
+
+def test_bad_uploads(client):
+    c = client
+    assert c.post("/api/lessons", files={"file": ("x.pdf", b"%PDF", "application/pdf")}).status_code == 400
+    assert c.post("/api/lessons", files={"file": ("x.html", b"<p>no slides</p>", "text/html")}).status_code == 400
+    assert c.post("/api/lessons", files={"file": ("x.zip", b"not a zip", "application/zip")}).status_code == 400
+    assert c.get("/api/lessons/does-not-exist").status_code == 404
+    assert c.get("/api/lessons/..%2f..%2fetc").status_code == 404
+
+
+def test_settings_lexicon_and_listen(client):
+    c = client
+    assert c.put("/api/settings", json={"voice": "bm_george", "speed": 1.1}).json() == {"voice": "bm_george", "speed": 1.1}
+    assert c.put("/api/settings", json={"voice": "nobody"}).status_code == 400
+    assert c.put("/api/lexicon", json={"entries": {"SQL": "sequel"}}).json() == {"entries": {"SQL": "sequel"}}
+    assert c.get("/api/lexicon").json()["entries"] == {"SQL": "sequel"}
+    r = c.post("/api/listen", json={"text": "SQL is fun"})
+    assert r.status_code == 200 and r.content[:4] == b"RIFF"
+    assert len(c.get("/api/voices").json()) == 28
+
+
+def test_render_job_reports_failure_without_a_browser(client, monkeypatch):
+    c = client
+    lid = c.post("/api/lessons", files={"file": ("l.html", lesson_html('<p data-step="1">x</p><aside data-narration>Hi.</aside>').encode())}).json()["id"]
+    wait_narrated(c, lid)
+    r = c.post(f"/api/lessons/{lid}/render", json={"height": 720})
+    assert r.status_code == 422  # one data-step but no [click]
+    assert c.post(f"/api/lessons/{lid}/render", json={"height": 333}).status_code in (400, 422)

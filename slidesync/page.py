@@ -1,0 +1,69 @@
+"""The page that preview and render load: the lesson plus the runtime, never saved to disk.
+
+Every element inside a slide gets `data-ss-el="<key>"` and every slide `data-ss-slide="<n>"`, so
+the runtime finds exactly the elements the timeline talks about. The lesson's own scripts are
+blocked by a Content-Security-Policy that only allows SlideSync's runtime (by nonce).
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from pathlib import Path
+
+from .lesson import Lesson
+
+RUNTIME_DIR = Path(__file__).with_name("runtime")
+RUNTIME_PREFIX = "/_ss/"
+
+
+def runtime_file(name: str) -> Path | None:
+    p = RUNTIME_DIR / name
+    return p if name in ("runtime.js", "runtime.css") and p.is_file() else None
+
+
+def runtime_timeline(timeline: dict) -> dict:
+    """Only what the runtime needs (no words, no narration text)."""
+    return {
+        "size": timeline["size"], "duration": timeline["duration"], "fps": timeline["fps"],
+        "slides": [{"index": s["index"], "start": s["start"], "duration": s["duration"], "elements": s["elements"],
+                    "focus": s["focus"]} for s in timeline["slides"]],
+    }
+
+
+def new_nonce() -> str:
+    return secrets.token_urlsafe(16)
+
+
+def csp(nonce: str) -> str:
+    return (f"script-src 'nonce-{nonce}'; object-src 'none'; base-uri 'self'; "
+            "connect-src 'none'; frame-src 'none'; worker-src 'none'")
+
+
+def build_page(lesson: Lesson, timeline: dict, mode: str, nonce: str) -> str:
+    src = lesson.source
+    inserts: list[tuple[int, str]] = []
+    for s in lesson.slides:
+        inserts.append((s.end - (2 if src[s.start:s.end].endswith("/>") else 1), f' data-ss-slide="{s.index}"'))
+        for el in s.elements:
+            tag = src[el.start:el.end]
+            cut = el.end - (2 if tag.endswith("/>") else 1)
+            inserts.append((cut, f' data-ss-el="{el.key}"'))
+    config = json.dumps({"mode": mode, "timeline": runtime_timeline(timeline)}, ensure_ascii=False)
+    config = config.replace("</", "<\\/")
+    head = (f'<link rel="stylesheet" href="{RUNTIME_PREFIX}runtime.css">'
+            f'<script nonce="{nonce}">window.__SLIDESYNC__={config};</script>'
+            f'<script nonce="{nonce}" src="{RUNTIME_PREFIX}runtime.js"></script>')
+    if lesson.head_end >= 0:
+        inserts.append((lesson.head_end, head))
+    elif lesson.body_start >= 0:
+        inserts.append((lesson.body_start, head))
+    else:
+        inserts.append((0, head))
+    # The runtime must run after the slides exist: it waits for DOMContentLoaded.
+    out = src
+    for pos, text in sorted(inserts, key=lambda x: x[0], reverse=True):
+        out = out[:pos] + text + out[pos:]
+    if not out.lstrip()[:15].lower().startswith("<!doctype"):
+        out = "<!DOCTYPE html>\n" + out
+    return out

@@ -1,134 +1,170 @@
-"""Command line: slidesync check | build | render | make."""
+"""SlideSync command line.
+
+    slidesync check   lesson.html          check structure, cues and files
+    slidesync narrate lesson.html          speak it (cached) and write the timeline
+    slidesync render  lesson.html -o out   narrate if needed, then render MP4 + subtitles
+    slidesync serve                        start SlideSync Studio (the Docker image runs this)
+    slidesync voices                       list the Kokoro voices
+    slidesync models [--download]          voice model status / download
+"""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+import time
 from pathlib import Path
 
-from .build import BuildError, build
-from .check import check
-from .deck import read_deck
-from .script import ScriptError, parse_script
-from .timing import Timing
+from . import __version__
 
 
-def _add_build_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("deck", type=Path, help="the .pptx with On-Click animations")
-    p.add_argument("script", type=Path, help="the narration script (.md)")
-    p.add_argument("-o", "--out", type=Path, help="output folder (default: <deck name>_video)")
-    p.add_argument("--voice", help="Kokoro voice, e.g. af_heart, am_michael, bf_emma (default: af_heart)")
-    p.add_argument("--speed", type=float, help="speech speed (default: 1.0)")
-    p.add_argument("--lead-in", type=float, help="silence before narration on each slide, s (default: 0.6)")
-    p.add_argument("--tail", type=float, help="silence after narration on each slide, s (default: 1.0)")
-    p.add_argument("--click-lead", type=float, help="start animations this early before their word, s (default: 0.2)")
-    p.add_argument("--device", help="torch device for Kokoro: cpu or cuda (default: auto)")
+def engine():
+    if os.environ.get("SLIDESYNC_FAKE_TTS") == "1":
+        from .tts import FakeEngine
+
+        return FakeEngine()
+    from .tts import KokoroEngine
+
+    return KokoroEngine()
 
 
-def _add_render_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--height", type=int, default=1080, help="video height: 720, 1080, 2160 (default: 1080)")
-    p.add_argument("--fps", type=int, default=30)
-    p.add_argument("--quality", type=int, default=85, help="1-100 (default: 85)")
-    p.add_argument("--no-video", action="store_true", help="only write timed.pptx, skip the MP4 export")
-    p.add_argument("--visible", action="store_true", help="show the PowerPoint window while working")
-    p.add_argument("--effect", default="fade", choices=["fade", "appear", "wipe", "fly in"],
-                   help="animation added to shapes named click1, click2, ... (default: fade)")
+def _project(path: Path):
+    from .project import Project
+
+    data = os.environ.get("SLIDESYNC_HOME")
+    lex = Path(data) / "lexicon.txt" if data else None
+    return Project.for_file(path, global_lexicon=lex)
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="slidesync", description="Time PowerPoint animations to TTS narration.")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("gui", help="open the app window")
+def cmd_check(a) -> int:
+    from .check import check_file
 
-    c = sub.add_parser("check", help="validate script against deck (no TTS, any OS)")
-    c.add_argument("deck", type=Path)
-    c.add_argument("script", type=Path)
-
-    b = sub.add_parser("build", help="generate narration audio, timeline.json, subtitles (any OS)")
-    _add_build_args(b)
-
-    r = sub.add_parser("render", help="apply timeline to the deck and export MP4 (Windows + PowerPoint)")
-    r.add_argument("out", type=Path, help="the folder written by 'build'")
-    r.add_argument("--deck", type=Path, help="use this deck instead of the one recorded in timeline.json")
-    _add_render_args(r)
-
-    m = sub.add_parser("make", help="build + render in one go (Windows + PowerPoint)")
-    _add_build_args(m)
-    _add_render_args(m)
-
-    a = ap.parse_args(argv)
-    if a.cmd == "gui":
-        from .gui import main as gui_main
-
-        return gui_main()
-    try:
-        if a.cmd == "check":
-            return _check(a)
-        if a.cmd in ("build", "make"):
-            out = _build(a)
-            if a.cmd == "build":
-                return 0
-            a.out, a.deck_override = out, None
-        if a.cmd in ("render", "make"):
-            from .powerpoint import RenderError, render
-
-            try:
-                render(a.out, getattr(a, "deck_override", None) if a.cmd == "make" else a.deck,
-                       a.height, a.fps, a.quality, not a.no_video, a.visible, a.effect)
-            except RenderError as e:
-                print(f"error: {e}", file=sys.stderr)
-                return 1
-        return 0
-    except (ScriptError, BuildError) as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-
-
-def _check(a) -> int:
-    script = parse_script(a.script)
-    deck = read_deck(a.deck)
-    res = check(script, deck)
-    visible = [s for s in deck if not s.hidden]
-    for info in visible:
-        ss = script.slide(info.number)
-        mark = "ok " if ss and ss.clicks == info.clicks else "ERR"
-        words = len(ss.spoken_text.split()) if ss else 0
-        print(f"{mark} slide {info.number:>3}: {info.clicks} click step(s), "
-              f"{ss.clicks if ss else '-'} [click] marker(s), {words} words  {info.title!r}")
-    for w in res.warnings:
-        print(f"warning: {w}")
-    for e in res.errors:
-        print(f"error: {e}", file=sys.stderr)
-    print("OK" if res.ok else f"{len(res.errors)} problem(s) found")
+    res = check_file(a.lesson)
+    for i in res.issues:
+        print(f"{i.level.upper():8} {i}")
+    print("CHECK OK" if res.ok else f"CHECK FAILED: {len(res.errors)} error(s)")
     return 0 if res.ok else 1
 
 
-def _build(a) -> Path:
-    script = parse_script(a.script)  # front matter supplies defaults; CLI flags win
-    s = script.settings
-    t = Timing()
+def cmd_narrate(a) -> int:
+    from .check import check_file, timing_issues
 
-    def pick(flag, key, default, conv=float):
-        if flag is not None:
-            return flag
-        return conv(s[key]) if key in s else default
+    res = check_file(a.lesson)
+    for i in res.issues:
+        print(f"{i.level.upper():8} {i}")
+    if not res.ok:
+        return 1
+    p = _project(a.lesson)
+    t = time.time()
+    tl = p.narrate(engine(), progress=lambda d, n: print(f"\rnarrating {d}/{n}", end="", flush=True))
+    print()
+    for s in tl["slides"]:
+        cues = ", ".join(f"{c['kind']}@{c['time'] - s['start']:.2f}" for c in s["cues"]) or "-"
+        print(f"slide {s['number']:>3}  {s['duration']:6.2f}s  {cues}")
+    for i in timing_issues(tl):
+        print(f"WARNING  {i}")
+    print(f"total {tl['duration']:.1f}s, {tl.get('synthesized', 0)} block(s) synthesized in {time.time() - t:.1f}s")
+    return 0
 
-    timing = Timing(
-        lead_in=pick(a.lead_in, "lead_in", t.lead_in),
-        tail=pick(a.tail, "tail", t.tail),
-        click_lead=pick(a.click_lead, "click_lead", t.click_lead),
-    )
-    from .tts import KokoroEngine, KokoroRuntime
 
-    engine = KokoroEngine(
-        voice=pick(a.voice, "voice", "af_heart", str),
-        speed=pick(a.speed, "speed", 1.0),
-        runtime=KokoroRuntime(device=a.device),
-    )
-    out = a.out or a.deck.with_name(a.deck.stem + "_video")
-    build(a.deck, a.script, out, engine, timing)
-    print(f"built: {out}")
-    return out
+def cmd_render(a) -> int:
+    from .render import RenderError, RenderOptions, render
+
+    p = _project(a.lesson)
+    out = a.out or a.lesson.resolve().parent.with_name(a.lesson.resolve().parent.name + "_video")
+    last = [-1]
+
+    def progress(f: float, msg: str) -> None:
+        pct = int(f * 100)
+        if pct != last[0]:
+            last[0] = pct
+            print(f"\r{pct:3d}%  {msg:<40}", end="", flush=True)
+
+    try:
+        res = render(p, engine(), out, RenderOptions(height=a.height, workers=a.workers, progress=progress,
+                                                     log=lambda m: print(f"\n{m}")))
+    except RenderError as e:
+        print(f"\nERROR: {e}")
+        return 1
+    print(f"\nrendered {res.rendered_slides} slide(s), {res.cached_slides} from cache, in {res.seconds:.0f}s")
+    for kind, path in res.files.items():
+        print(f"  {kind:<9} {path}")
+    return 0
+
+
+def cmd_serve(a) -> int:
+    import uvicorn
+
+    from .server.app import create_app
+
+    home = Path(a.data or os.environ.get("SLIDESYNC_HOME") or Path.home() / "SlideSync")
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        probe = home / ".write-test"
+        probe.write_text("ok")
+        probe.unlink()
+    except OSError as e:
+        print(f"ERROR: SlideSync can't write to its data folder {home} ({e.strerror}).\n"
+              f"Give user id {os.getuid() if hasattr(os, 'getuid') else '?'} access to it, e.g. on the host: "
+              "sudo chown -R 1000:1000 ./data")
+        return 1
+    app = create_app(home, engine())
+    print(f"SlideSync Studio {__version__}: http://{'localhost' if a.host in ('0.0.0.0', '127.0.0.1') else a.host}"
+          f":{a.port}  (data: {home})")
+    uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
+    return 0
+
+
+def cmd_voices(a) -> int:
+    from .models import VOICES
+
+    for k, v in VOICES.items():
+        print(f"{k:<12} {v}")
+    return 0
+
+
+def cmd_models(a) -> int:
+    from . import models
+
+    if a.download:
+        models.download()
+    st = models.status()
+    print(f"{'OK' if st.ok else '--'}  {st.text}  {st.detail}")
+    return 0 if st.ok else 1
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="slidesync", description="Narrated training videos from HTML lessons.")
+    ap.add_argument("--version", action="version", version=f"slidesync {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("check", help="check a lesson")
+    p.add_argument("lesson", type=Path)
+    p.set_defaults(fn=cmd_check)
+    p = sub.add_parser("narrate", help="speak a lesson and write its timeline")
+    p.add_argument("lesson", type=Path)
+    p.set_defaults(fn=cmd_narrate)
+    p = sub.add_parser("render", help="render MP4, subtitles and narration audio")
+    p.add_argument("lesson", type=Path)
+    p.add_argument("-o", "--out", type=Path, help="output folder (default: <lesson folder>_video)")
+    p.add_argument("--height", type=int, choices=[720, 1080, 2160], default=1080)
+    p.add_argument("--workers", type=int, default=0, help="parallel browser pages (default: automatic)")
+    p.set_defaults(fn=cmd_render)
+    p = sub.add_parser("serve", help="start SlideSync Studio")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--data", type=Path, help="data folder (default: $SLIDESYNC_HOME or ~/SlideSync)")
+    p.set_defaults(fn=cmd_serve)
+    p = sub.add_parser("voices", help="list voices")
+    p.set_defaults(fn=cmd_voices)
+    p = sub.add_parser("models", help="voice model status")
+    p.add_argument("--download", action="store_true")
+    p.set_defaults(fn=cmd_models)
+    a = ap.parse_args(argv)
+    if getattr(a, "lesson", None) is not None and not a.lesson.is_file():
+        print(f"ERROR: {a.lesson} not found")
+        return 1
+    return a.fn(a)
 
 
 if __name__ == "__main__":

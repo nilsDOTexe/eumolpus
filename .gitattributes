@@ -1,6 +1,7 @@
-*.bat text eol=crlf
-*.ps1 text eol=crlf
-*.pptx binary
-*.ico binary
+# Same bytes on every OS: the skill zip is compared byte for byte (tests).
+* text=auto eol=lf
 *.png binary
+*.ico binary
 *.zip binary
+*.woff2 binary
+*.url text eol=crlf

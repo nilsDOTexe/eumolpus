@@ -1,0 +1,44 @@
+/* SlideSync runtime styles: every slide sits on one fixed stage; narration is never shown. */
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: var(--ss-w) !important;
+  height: var(--ss-h) !important;
+  overflow: hidden !important;
+}
+[data-ss-slide] {
+  position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  margin: 0 !important;
+  width: var(--ss-w) !important;
+  height: var(--ss-h) !important;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+[data-ss-slide].ss-off {
+  visibility: hidden !important;
+  opacity: 0 !important;
+}
+aside[data-narration] {
+  display: none !important;
+}
+.ss-dim {
+  position: absolute;
+  z-index: 2147483000;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 16px;
+  box-shadow: 0 0 0 9999px rgba(8, 12, 20, 0.55);
+}
+.ss-outline {
+  display: none;
+  position: absolute;
+  z-index: 2147483001;
+  pointer-events: none;
+  border: 3px solid #5b8cff;
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.ss-render .ss-outline { display: none !important; }
+.ss-render * { caret-color: transparent !important; }

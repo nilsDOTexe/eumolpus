@@ -1,0 +1,14 @@
+.git
+.venv
+**/__pycache__
+**/node_modules
+**/.slidesync
+data/*
+!data/.gitkeep
+*_video
+studio/node_modules
+slidesync/server/static
+.pytest_cache
+.idea
+.vscode
+.claude

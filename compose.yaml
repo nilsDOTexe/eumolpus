@@ -1,0 +1,14 @@
+# SlideSync Studio. In WSL:   docker compose up -d     then open http://localhost:8080 in Windows.
+services:
+  slidesync:
+    image: ghcr.io/nilsdotexe/slidesync:latest
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"     # only this computer can reach Studio
+    volumes:
+      # Lessons, renders and settings. Set SLIDESYNC_DATA to a folder under /mnt/c/... to see them in
+      # Windows Explorer directly; the default keeps them next to this file (\\wsl$\... in Explorer).
+      - "${SLIDESYNC_DATA:-./data}:/data"
+    restart: unless-stopped
+    init: true
+    shm_size: "1gb"               # Chromium renders in shared memory

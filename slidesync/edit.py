@@ -1,0 +1,320 @@
+"""Timeline edits as small commands that rewrite only the touched part of lesson.html.
+
+Every command takes the current source and the timeline that was computed from it (for word and
+cue positions) and returns the new source plus a short label for the history. The result is
+parsed again before it is accepted, so an edit can never leave a broken file behind.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+from .lesson import Lesson, parse_lesson, replace, set_attr
+from .narration import NarrationError, format_cue, format_pause, parse_narration
+from .timeline import EFFECTS
+
+
+class EditError(ValueError):
+    pass
+
+
+SLIDE_ATTRS = {"lead-in", "tail", "voice", "speed"}
+LESSON_ATTRS = {"voice", "speed"}
+ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step"}
+
+
+def apply(source: str, timeline: dict, cmd: dict) -> tuple[str, str]:
+    lesson = parse_lesson(source)
+    op = cmd.get("op")
+    fn = OPS.get(op)
+    if fn is None:
+        raise EditError(f"Unknown edit {op!r}.")
+    new, label = fn(lesson, timeline, cmd)
+    try:
+        check = parse_lesson(new)
+        for s in check.slides:
+            parse_narration(check.narration_raw(s))
+    except (ValueError, NarrationError) as e:
+        raise EditError(f"This edit would break the lesson: {e}") from e
+    return new, label
+
+
+# --- helpers ---------------------------------------------------------------------------------
+
+def _slide(lesson: Lesson, timeline: dict, cmd: dict):
+    i = cmd.get("slide")
+    if not isinstance(i, int) or not 0 <= i < len(lesson.slides) or i >= len(timeline["slides"]):
+        raise EditError("Unknown slide.")
+    return lesson.slides[i], timeline["slides"][i]
+
+
+def _set_raw(lesson: Lesson, slide, raw: str) -> str:
+    if slide.narration is None:
+        indent = _indent(lesson.source, slide.close)
+        block = f"  <aside data-narration>{raw}</aside>\n{indent}"
+        return replace(lesson.source, slide.close, slide.close, block)
+    a, b = slide.narration
+    return replace(lesson.source, a, b, raw)
+
+
+def _indent(source: str, pos: int) -> str:
+    line_start = source.rfind("\n", 0, pos) + 1
+    m = re.match(r"[ \t]*", source[line_start:pos])
+    return m.group(0) if m else ""
+
+
+def _word_pos(ts: dict, word: Optional[int], raw: str) -> int:
+    if word is None:
+        return len(raw.rstrip())
+    words = ts["words"]
+    if not isinstance(word, int) or not 0 <= word < len(words):
+        raise EditError("Unknown word.")
+    return words[word]["src"]
+
+
+def _remove(raw: str, a: int, b: int) -> tuple[str, int, int]:
+    """Remove raw[a:b] and one adjoining space. Returns the new raw, the removal start and length."""
+    if raw[b:b + 1] == " ":
+        b += 1
+    elif a > 0 and raw[a - 1] == " ":
+        a -= 1
+    return raw[:a] + raw[b:], a, b - a
+
+
+def _insert(raw: str, pos: int, token: str) -> str:
+    if pos >= len(raw.rstrip()):
+        pos = len(raw.rstrip())
+        sep = "" if pos == 0 or raw[pos - 1:pos].isspace() else " "
+        return raw[:pos] + sep + token + raw[pos:]
+    after = "" if raw[pos:pos + 1].isspace() else " "
+    return raw[:pos] + token + after + raw[pos:]
+
+
+def _cue(ts: dict, cmd: dict) -> dict:
+    i = cmd.get("cue")
+    if not isinstance(i, int) or not 0 <= i < len(ts["cues"]):
+        raise EditError("Unknown cue.")
+    return ts["cues"][i]
+
+
+def _float(cmd: dict, key: str, lo: float, hi: float) -> float:
+    try:
+        v = float(cmd.get(key))
+    except (TypeError, ValueError):
+        raise EditError(f"{key} must be a number.") from None
+    if not lo <= v <= hi:
+        raise EditError(f"{key} must be from {lo} to {hi}.")
+    return round(v, 2)
+
+
+def _tag(lesson: Lesson, start: int, end: int, name: str, value: Optional[str]) -> str:
+    return replace(lesson.source, start, end, set_attr(lesson.source[start:end], name, value))
+
+
+# --- commands -------------------------------------------------------------------------------
+
+def set_narration(lesson, timeline, cmd):
+    slide, _ = _slide(lesson, timeline, cmd)
+    raw = cmd.get("text")
+    if not isinstance(raw, str):
+        raise EditError("text is missing.")
+    if re.search(r"</aside", raw, re.IGNORECASE):
+        raise EditError("The narration can't contain </aside>.")
+    try:
+        parse_narration(raw)
+    except NarrationError as e:
+        raise EditError(str(e)) from e
+    return _set_raw(lesson, slide, raw), f"Edit narration, slide {slide.number}"
+
+
+def move_cue(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    cue = _cue(ts, cmd)
+    raw = lesson.narration_raw(slide)
+    offset = cue["offset"] if cmd.get("offset") is None else _float(cmd, "offset", -10, 10)
+    target = _word_pos(ts, cmd.get("word"), raw)
+    a, b = cue["src"]
+    raw2, ra, rlen = _remove(raw, a, b)
+    if target >= ra + rlen:
+        target -= rlen
+    elif target > ra:
+        target = ra
+    raw2 = _insert(raw2, target, format_cue(cue["kind"], cue["target"], offset))
+    what = "click" if cue["kind"] == "click" else f"{cue['kind']} {cue['target']}"
+    return _set_raw(lesson, slide, raw2), f"Move {what} cue, slide {slide.number}"
+
+
+def set_cue_offset(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    cue = _cue(ts, cmd)
+    raw = lesson.narration_raw(slide)
+    a, b = cue["src"]
+    token = format_cue(cue["kind"], cue["target"], _float(cmd, "offset", -10, 10))
+    return _set_raw(lesson, slide, raw[:a] + token + raw[b:]), f"Shift cue, slide {slide.number}"
+
+
+def remove_cue(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    cue = _cue(ts, cmd)
+    if cue["kind"] == "click":
+        raise EditError("A [click] belongs to a step; remove the step's elements or edit the narration instead.")
+    raw, _, _ = _remove(lesson.narration_raw(slide), *cue["src"])
+    return _set_raw(lesson, slide, raw), f"Remove {cue['kind']} cue, slide {slide.number}"
+
+
+def add_cue(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    kind = cmd.get("kind")
+    if kind not in ("show", "hide", "focus", "unfocus"):
+        raise EditError("kind must be show, hide, focus or unfocus.")
+    source = lesson.source
+    target = None
+    if kind != "unfocus":
+        el = slide.element(cmd.get("key")) if isinstance(cmd.get("key"), int) else None
+        if el is None:
+            raise EditError("Unknown element.")
+        if kind == "show" and el.attr("data-step") is not None:
+            raise EditError(f"This element already enters at step {el.attr('data-step')}; drag that cue instead.")
+        target = el.id
+        if not target:
+            target = _new_id(lesson, el.label or el.tag)
+            source = replace(source, el.start, el.end, set_attr(source[el.start:el.end], "id", target))
+            lesson = parse_lesson(source)
+            slide = lesson.slides[slide.index]
+    raw = lesson.narration_raw(slide)
+    offset = 0.0 if cmd.get("offset") is None else _float(cmd, "offset", -10, 10)
+    raw = _insert(raw, _word_pos(ts, cmd.get("word"), raw), format_cue(kind, target, offset))
+    lesson.source = source
+    return _set_raw(lesson, slide, raw), f"Add {kind} cue, slide {slide.number}"
+
+
+def _new_id(lesson: Lesson, label: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:24] or "element"
+    if not base[0].isalpha():
+        base = "el-" + base
+    taken = {e.id for s in lesson.slides for e in s.elements if e.id}
+    ident, k = base, 2
+    while ident in taken:
+        ident, k = f"{base}-{k}", k + 1
+    return ident
+
+
+def insert_pause(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    raw = lesson.narration_raw(slide)
+    seconds = _float(cmd, "seconds", 0.05, 30)
+    raw = _insert(raw, _word_pos(ts, cmd.get("word"), raw), format_pause(seconds))
+    return _set_raw(lesson, slide, raw), f"Insert pause, slide {slide.number}"
+
+
+def _pause(ts: dict, cmd: dict) -> dict:
+    i = cmd.get("pause")
+    if not isinstance(i, int) or not 0 <= i < len(ts["pauses"]):
+        raise EditError("Unknown pause.")
+    return ts["pauses"][i]
+
+
+def set_pause(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    p = _pause(ts, cmd)
+    raw = lesson.narration_raw(slide)
+    a, b = p["src"]
+    raw = raw[:a] + format_pause(_float(cmd, "seconds", 0.05, 30)) + raw[b:]
+    return _set_raw(lesson, slide, raw), f"Change pause, slide {slide.number}"
+
+
+def remove_pause(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    p = _pause(ts, cmd)
+    raw, _, _ = _remove(lesson.narration_raw(slide), *p["src"])
+    return _set_raw(lesson, slide, raw), f"Remove pause, slide {slide.number}"
+
+
+def set_speed(lesson, timeline, cmd):
+    slide, ts = _slide(lesson, timeline, cmd)
+    raw = lesson.narration_raw(slide)
+    w1, w2 = cmd.get("from"), cmd.get("to")
+    words = ts["words"]
+    if not all(isinstance(w, int) and 0 <= w < len(words) for w in (w1, w2)) or w1 > w2:
+        raise EditError("Select the words to change.")
+    a, b = words[w1]["src"], words[w2]["srcEnd"]
+    if re.search(r"\[\s*/?speed", raw[a:b], re.IGNORECASE):
+        raise EditError("The selection already contains a speed change.")
+    speed = _float(cmd, "speed", 0.5, 2.0)
+    raw = raw[:a] + f"[speed {speed:g}] " + raw[a:b] + " [/speed]" + raw[b:]
+    return _set_raw(lesson, slide, raw), f"Change speed, slide {slide.number}"
+
+
+def set_slide_attr(lesson, timeline, cmd):
+    slide, _ = _slide(lesson, timeline, cmd)
+    name = cmd.get("name")
+    if name not in SLIDE_ATTRS:
+        raise EditError(f"name must be one of {', '.join(sorted(SLIDE_ATTRS))}.")
+    value = _value(cmd, name)
+    return _tag(lesson, slide.start, slide.end, f"data-{name}", value), f"Set {name}, slide {slide.number}"
+
+
+def set_lesson_attr(lesson, timeline, cmd):
+    name = cmd.get("name")
+    if name not in LESSON_ATTRS:
+        raise EditError(f"name must be one of {', '.join(sorted(LESSON_ATTRS))}.")
+    if lesson.html_tag is None:
+        raise EditError("The lesson has no <html> tag to store the setting on.")
+    a, b = lesson.html_tag
+    return _tag(lesson, a, b, f"data-{name}", _value(cmd, name)), f"Set lesson {name}"
+
+
+def set_element_attr(lesson, timeline, cmd):
+    key = cmd.get("key")
+    el = lesson.element(key) if isinstance(key, int) else None
+    if el is None:
+        raise EditError("Unknown element.")
+    name = cmd.get("name")
+    if name not in ELEMENT_ATTRS:
+        raise EditError(f"name must be one of {', '.join(sorted(ELEMENT_ATTRS))}.")
+    value = _value(cmd, name)
+    return _tag(lesson, el.start, el.end, f"data-{name}", value), f"Set {name} of {el.label or el.tag}"
+
+
+def _value(cmd: dict, name: str) -> Optional[str]:
+    v = cmd.get("value")
+    if v is None or v == "":
+        return None
+    if name in ("duration", "delay"):
+        return f"{_float(cmd, 'value', 0, 60):g}"
+    if name in ("lead-in", "tail"):
+        return f"{_float(cmd, 'value', 0, 30):g}"
+    if name == "speed":
+        return f"{_float(cmd, 'value', 0.5, 2):g}"
+    if name in ("out", "step"):
+        if not str(v).isdigit() or int(v) < 1:
+            raise EditError(f"{name} must be a step number.")
+        return str(int(v))
+    if name in ("enter", "exit"):
+        if v not in EFFECTS:
+            raise EditError(f"Unknown effect {v!r}.")
+        return v
+    if name == "voice":
+        from .models import VOICES
+
+        if v not in VOICES:
+            raise EditError(f"Unknown voice {v!r}.")
+        return v
+    return str(v)
+
+
+OPS = {
+    "setNarration": set_narration,
+    "moveCue": move_cue,
+    "setCueOffset": set_cue_offset,
+    "removeCue": remove_cue,
+    "addCue": add_cue,
+    "insertPause": insert_pause,
+    "setPause": set_pause,
+    "removePause": remove_pause,
+    "setSpeed": set_speed,
+    "setSlideAttr": set_slide_attr,
+    "setLessonAttr": set_lesson_attr,
+    "setElementAttr": set_element_attr,
+}

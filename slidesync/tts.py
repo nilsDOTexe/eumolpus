@@ -1,4 +1,4 @@
-"""Text-to-speech engines. Every engine returns audio plus per-word timestamps."""
+"""Kokoro text-to-speech. Every call returns audio plus per-word timestamps."""
 
 from __future__ import annotations
 
@@ -12,11 +12,13 @@ from typing import Protocol
 
 import numpy as np
 
+SAMPLE_RATE = 24000
+
 
 @dataclass
 class Word:
     text: str
-    ws: str  # whitespace that follows the token in the source text
+    ws: str  # whitespace that follows the token in the input text
     start: float  # seconds from the start of the synthesized audio
     end: float
     char: int  # offset of the token in the input text
@@ -32,123 +34,129 @@ class Engine(Protocol):
     sample_rate: int
     cache_id: str
 
-    def synthesize(self, text: str) -> Synthesis: ...
-
-
-class KokoroRuntime:
-    """Loads the Kokoro model once (from local files when cached) and shares it across voices."""
-
-    def __init__(self, device: str | None = None):
-        self.device = device
-        self._model = None
-        self._pipelines: dict[str, object] = {}
-        self._lock = threading.Lock()
-
-    def pipeline(self, lang_code: str):
-        with self._lock:
-            if lang_code not in self._pipelines:
-                import torch
-                from kokoro import KModel, KPipeline
-
-                from .environment import REPO, model_file
-
-                if self._model is None:
-                    device = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
-                    model = KModel(repo_id=REPO, config=model_file("config.json"),
-                                   model=model_file("kokoro-v1_0.pth"))
-                    self._model = model.to(device).eval()
-                self._pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=REPO, model=self._model)
-            return self._pipelines[lang_code]
-
-    def voice(self, name: str) -> str:
-        from .environment import model_file
-
-        return model_file(f"voices/{name}.pt")
-
-
-_shared_runtime: KokoroRuntime | None = None
-
-
-def shared_runtime() -> KokoroRuntime:
-    global _shared_runtime
-    if _shared_runtime is None:
-        _shared_runtime = KokoroRuntime()
-    return _shared_runtime
+    def synthesize(self, text: str, voice: str, speed: float) -> Synthesis: ...
 
 
 class KokoroEngine:
-    """Kokoro-82M via the `kokoro` package (https://github.com/hexgrad/kokoro)."""
+    """Kokoro-82M via the `kokoro` package (https://github.com/hexgrad/kokoro), CPU only.
 
-    sample_rate = 24000
+    The model is loaded once and shared by all voices. Calls are serialized: PyTorch already
+    uses every core for one sentence, and the pipelines are not thread-safe.
+    """
 
-    def __init__(self, voice: str = "af_heart", speed: float = 1.0, runtime: KokoroRuntime | None = None):
-        self.voice = voice
-        self.speed = speed
-        # Kokoro voice names start with the language code: a=American, b=British English, ...
-        self.lang_code = voice[0]
-        self.runtime = runtime or shared_runtime()
-        self.cache_id = f"kokoro-82m|{voice}|{speed}"
+    sample_rate = SAMPLE_RATE
+    cache_id = "kokoro-82m-v1.0"
 
-    def synthesize(self, text: str) -> Synthesis:
-        chunks: list[np.ndarray] = []
-        words: list[Word] = []
-        offset = 0.0
-        cursor = 0
-        pipe = self.runtime.pipeline(self.lang_code)
-        voice = self.runtime.voice(self.voice)
-        for r in pipe(text, voice=voice, speed=self.speed, split_pattern=r"\n+"):
-            if r.audio is None:
-                continue
-            audio = r.audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
-            for tok in r.tokens or []:
-                pos = text.find(tok.text, cursor) if tok.text else -1
-                if pos < 0 or tok.start_ts is None:
+    def __init__(self):
+        self._model = None
+        self._pipelines: dict[str, object] = {}
+        self._voices: dict[str, object] = {}
+        self.lock = threading.RLock()
+
+    def _pipeline(self, lang_code: str):
+        if lang_code not in self._pipelines:
+            import warnings
+
+            warnings.filterwarnings("ignore", category=UserWarning, module=r"torch\..*")
+            warnings.filterwarnings("ignore", category=FutureWarning, module=r"torch\..*")
+            from kokoro import KModel, KPipeline
+
+            from .models import REPO, model_file
+
+            if self._model is None:
+                model = KModel(repo_id=REPO, config=model_file("config.json"), model=model_file("kokoro-v1_0.pth"))
+                self._model = model.to("cpu").eval()
+            self._pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=REPO, model=self._model)
+        return self._pipelines[lang_code]
+
+    def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
+        from .models import model_file
+
+        with self.lock:
+            # Voice names start with the language code: a = American, b = British English.
+            pipe = self._pipeline(voice[0])
+            chunks: list[np.ndarray] = []
+            words: list[Word] = []
+            offset, cursor = 0.0, 0
+            for r in pipe(text, voice=model_file(f"voices/{voice}.pt"), speed=speed, split_pattern=r"\n+"):
+                if r.audio is None:
                     continue
-                cursor = pos + len(tok.text)
-                end = tok.end_ts if tok.end_ts is not None else tok.start_ts
-                words.append(Word(tok.text, tok.whitespace or "", offset + tok.start_ts, offset + end, pos))
-            chunks.append(audio)
-            offset += len(audio) / self.sample_rate
+                audio = r.audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
+                for tok in r.tokens or []:
+                    pos = text.find(tok.text, cursor) if tok.text else -1
+                    if pos < 0 or tok.start_ts is None:
+                        continue
+                    cursor = pos + len(tok.text)
+                    end = tok.end_ts if tok.end_ts is not None else tok.start_ts
+                    words.append(Word(tok.text, tok.whitespace or "", offset + tok.start_ts, offset + end, pos))
+                chunks.append(audio)
+                offset += len(audio) / self.sample_rate
         audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
         return Synthesis(audio, words)
 
 
 class CachedEngine:
-    """Caches synthesized blocks on disk so editing one sentence re-renders only that block."""
+    """Caches synthesized passages on disk: after an edit, only passages whose text changed are spoken again.
+
+    A passage is the narration between two [pause] or [speed] markers. It is spoken in one piece (not
+    sentence by sentence) so the intonation flows across sentences.
+    """
 
     def __init__(self, engine: Engine, cache_dir: Path):
         self.engine = engine
         self.sample_rate = engine.sample_rate
         self.cache_id = engine.cache_id
-        self.dir = cache_dir
+        self.dir = Path(cache_dir)
         self.hits = self.misses = 0
 
-    def synthesize(self, text: str) -> Synthesis:
-        key = hashlib.sha256(f"{self.cache_id}\n{text}".encode()).hexdigest()[:24]
-        npy, meta = self.dir / f"{key}.npy", self.dir / f"{key}.json"
+    def key(self, text: str, voice: str, speed: float) -> str:
+        return hashlib.sha256(f"{self.cache_id}\n{voice}\n{speed:.3f}\n{text}".encode()).hexdigest()[:24]
+
+    def cached(self, text: str, voice: str, speed: float) -> bool:
+        return (self.dir / f"{self.key(text, voice, speed)}.npy").exists()
+
+    def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
+        k = self.key(text, voice, speed)
+        npy, meta = self.dir / f"{k}.npy", self.dir / f"{k}.json"
         if npy.exists() and meta.exists():
-            self.hits += 1
-            words = [Word(**w) for w in json.loads(meta.read_text(encoding="utf-8"))]
-            return Synthesis(np.load(npy), words)
+            try:
+                words = [Word(**w) for w in json.loads(meta.read_text(encoding="utf-8"))]
+                self.hits += 1
+                return Synthesis(np.load(npy), words)
+            except (ValueError, OSError):
+                pass  # damaged entry: synthesize again
         self.misses += 1
-        s = self.engine.synthesize(text)
+        s = self.engine.synthesize(text, voice, speed)
         self.dir.mkdir(parents=True, exist_ok=True)
-        np.save(npy, s.audio)
+        tmp = npy.with_suffix(".tmp.npy")
+        np.save(tmp, s.audio)
+        tmp.replace(npy)
         meta.write_text(json.dumps([asdict(w) for w in s.words]), encoding="utf-8")
         return s
 
 
 class FakeEngine:
-    """Deterministic stand-in for tests: every word lasts 0.3 s, punctuation 0.1 s."""
+    """Deterministic stand-in for tests and UI development (SLIDESYNC_FAKE_TTS=1).
 
-    sample_rate = 1000
-    cache_id = "fake"
+    Every word lasts 0.33 s (divided by speed), punctuation 0.1 s; the audio is a quiet tone per
+    word so waveforms have something to show.
+    """
 
-    def synthesize(self, text: str) -> Synthesis:
-        words, t = [], 0.2
-        for m in re.finditer(r"[\w'.-]*\w|[^\w\s]", text):
-            d = 0.3 if m.group(0)[0].isalnum() else 0.1
-            ws = text[m.end() : m.end() + 1] if text[m.end() : m.end() + 1].isspace() else ""
+    sample_rate = 8000
+    cache_id = "fake-1"
+
+    def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
+        words, t, spans = [], 0.2, []
+        for m in re.finditer(r"[\w'’.-]*\w|[^\w\s]", text):
+            d = (0.33 if m.group(0)[0].isalnum() else 0.1) / speed
+            ws = text[m.end(): m.end() + 1] if text[m.end(): m.end() + 1].isspace() else ""
             words.append(Word(m.group(0), ws, t, t + d, m.start()))
+            if m.group(0)[0].isalnum():
+                spans.append((t, t + d * 0.85))
             t += d
-        return Synthesis(np.zeros(int(round((t + 0.2) * self.sample_rate)), np.float32), words)
+        audio = np.zeros(int(round((t + 0.2) * self.sample_rate)), np.float32)
+        for a, b in spans:
+            i, j = int(a * self.sample_rate), int(b * self.sample_rate)
+            n = np.arange(j - i)
+            audio[i:j] = 0.2 * np.sin(2 * np.pi * 220 * n / self.sample_rate) * np.hanning(j - i)
+        return Synthesis(audio, words)

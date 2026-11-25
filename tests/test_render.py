@@ -1,0 +1,83 @@
+import subprocess
+
+from slidesync.project import Project
+from slidesync.render import RenderOptions, ffmpeg_exe, render, segment_hashes
+from slidesync.tts import FakeEngine
+
+
+def probe(path):
+    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", str(path)], capture_output=True, text=True)
+    return r.stderr
+
+
+def test_render_example_incrementally(example, tmp_path, chromium):
+    p = Project(example)
+    out = tmp_path / "out"
+    res = render(p, FakeEngine(), out, RenderOptions(height=720))
+    assert res.rendered_slides == 5 and res.cached_slides == 0
+    info = probe(res.files["video"])
+    assert "1280x720" in info and "Audio: aac" in info and "Chapter #0:4" in info
+    for kind in ("srt", "vtt", "wav", "thumbnail"):
+        assert res.files[kind].stat().st_size > 0
+
+    again = render(p, FakeEngine(), out, RenderOptions(height=720))
+    assert again.rendered_slides == 0 and again.cached_slides == 5
+
+    p.save_source(p.source().replace("Thanks for watching, and drive safely.", "Thank you, and drive safely."))
+    third = render(p, FakeEngine(), out, RenderOptions(height=720))
+    assert third.rendered_slides == 1 and third.cached_slides == 4
+
+
+def test_segment_hashes_depend_on_the_slide_only(example):
+    p = Project(example)
+    tl = p.narrate(FakeEngine())
+    a = segment_hashes(p, tl, 1080, 18)
+    p.save_source(p.source().replace("four rules apply", "four simple rules apply"))
+    b = segment_hashes(p, p.narrate(FakeEngine()), 1080, 18)
+    assert [x == y for x, y in zip(a, b)] == [True, True, False, True, True]
+
+
+def test_runtime_seeks_deterministically(example, chromium):
+    from playwright.sync_api import sync_playwright
+
+    from slidesync.page import RUNTIME_DIR, build_page, csp, new_nonce
+
+    p = Project(example)
+    tl = p.narrate(FakeEngine())
+    nonce = new_nonce()
+    page_html = build_page(p.lesson(), tl, "render", nonce)
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        pg = b.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=0.25)
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+
+        def route(r):
+            path = r.request.url.split("http://lesson.test/", 1)[1]
+            if path == "":
+                return r.fulfill(body=page_html, content_type="text/html", headers={"Content-Security-Policy": csp(nonce)})
+            if path.startswith("_ss/"):
+                return r.fulfill(path=str(RUNTIME_DIR / path[4:]))
+            return r.abort()
+
+        pg.route("http://lesson.test/**", route)
+        pg.goto("http://lesson.test/")
+        pg.evaluate("slidesync.ready")
+        s2 = tl["slides"][1]
+        c1 = s2["cues"][0]["time"]
+        before = pg.evaluate("t => slidesync.seek(t)", c1 - 0.1)
+        moving = pg.evaluate("t => slidesync.seek(t)", c1 + 0.2)
+        settled = pg.evaluate("t => slidesync.seek(t)", c1 + 1.5)
+        later = pg.evaluate("t => slidesync.seek(t)", c1 + 1.6)
+        assert "|t" not in before and "|t" in moving and settled == later
+        # The first card is hidden before its click and fully shown after it.
+        op = "t => { slidesync.seek(t); return getComputedStyle(document.querySelector('[data-step=\"1\"]')).opacity }"
+        assert float(pg.evaluate(op, c1 - 0.1)) == 0
+        assert float(pg.evaluate(op, c1 + 2)) == 1
+        assert float(pg.evaluate(op, c1 - 0.1)) == 0  # seeking backwards restores the state
+        css = pg.evaluate("slidesync.cssAnimations()")
+        assert css and css[0]["name"] == "pulse" and css[0]["duration"] is None
+        assert pg.evaluate("slidesync.layoutReport()") == []
+        assert pg.evaluate("window.__evil === undefined")
+        b.close()
+    assert not errors, errors
