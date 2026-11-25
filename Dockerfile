@@ -22,7 +22,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SLIDESYNC_HOME=/data
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core fonts-liberation2 \
+ && apt-get install -y --no-install-recommends libatomic1 ffmpeg fontconfig fonts-dejavu-core fonts-liberation2 \
       fonts-noto-core fonts-noto-color-emoji ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
