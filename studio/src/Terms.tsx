@@ -1,0 +1,153 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from './api';
+import { playSample } from './Settings';
+import type { Term } from './types';
+import { Button, Icon, toast } from './ui';
+
+type Choice = 'spell' | 'word' | 'keep' | 'custom';
+type Scope = 'all' | 'lesson';
+
+const ph = (p: string | null) => (p ? `/${p}/` : null);
+
+/** Which choice a pronunciation entry stands for. */
+function choiceOf(t: Term): Choice | null {
+  const v = t.entry?.value;
+  if (v == null) return null;
+  if (v === ph(t.spelled)) return 'spell';
+  if (v === ph(t.asWord)) return 'word';
+  if (v.toLowerCase() === t.text.toLowerCase()) return 'keep';
+  return 'custom';
+}
+
+function valueOf(t: Term, c: Choice, custom: string): string | null {
+  if (c === 'spell') return ph(t.spelled);
+  if (c === 'word') return ph(t.asWord);
+  if (c === 'keep') return t.text;
+  return custom.trim() || null;
+}
+
+const SAID: Record<string, string> = {
+  spelled: 'spells it out',
+  word: 'says it as a word',
+  guess: "doesn't know it and guesses from the spelling",
+};
+
+/** Acronyms and names in this lesson, with one-click pronunciation decisions. */
+export function TermsPanel({ lessonId, voice, version, onGo }: {
+  lessonId: string; voice: string; version: string; onGo: (slide: number) => void;
+}) {
+  const [terms, setTerms] = useState<Term[] | null>(null);
+  const [scope, setScope] = useState<Scope>('all');
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    api.terms(lessonId).then((d) => setTerms(d.terms)).catch((e) => toast((e as Error).message, 'error'));
+  }, [lessonId]);
+  useEffect(load, [load, version]);
+
+  /** Write decisions into the pronunciation list of the chosen scope. */
+  const decide = async (items: { term: Term; value: string | null }[]) => {
+    setBusy(items.length === 1 ? items[0].term.text : '*');
+    try {
+      const [mine, all] = await Promise.all([api.lexicon(lessonId), api.lexicon()]);
+      const lists = { lesson: { ...mine.entries }, all: { ...all.entries } };
+      const drop = (list: Record<string, string>, w: string) => {
+        for (const k of Object.keys(list)) if (k.toLowerCase() === w.toLowerCase()) delete list[k];
+      };
+      for (const { term, value } of items) {
+        drop(lists.lesson, term.text);
+        if (scope === 'all') drop(lists.all, term.text);
+        if (value) lists[scope][term.text] = value;
+      }
+      await api.saveLexicon(lists.lesson, lessonId);
+      if (scope === 'all') await api.saveLexicon(lists.all);
+      toast(items.length === 1 ? `Saved for ${scope === 'all' ? 'all lessons' : 'this lesson'}. Sentences with “${items[0].term.text}” are spoken again.`
+        : `${items.length} terms saved.`);
+      load();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!terms) return <p className="muted">Looking for acronyms and names…</p>;
+  if (!terms.length) {
+    return <div className="check-ok"><Icon name="check" size={22} /> No acronyms or unknown names in the narration.</div>;
+  }
+  const open = terms.filter((t) => !t.entry);
+  const noVoice = terms.every((t) => t.said === null);
+  return (
+    <div className="terms">
+      <p className="hint">Acronyms and names Kokoro may say differently than your company does. Decide once:
+        with <b>All lessons</b> the decision goes into your company's pronunciation list (Settings) and applies everywhere.</p>
+      <div className="row gap-s terms-bar">
+        <span className="muted">Save for</span>
+        <div className="seg">
+          <button type="button" className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>All lessons</button>
+          <button type="button" className={scope === 'lesson' ? 'active' : ''} onClick={() => setScope('lesson')}>This lesson</button>
+        </div>
+        <div className="grow" />
+        {open.filter((t) => t.kind === 'acronym').length > 1 && (
+          <Button small disabled={!!busy} title="Keep how Kokoro says every acronym that has no decision yet"
+            onClick={() => decide(open.filter((t) => t.kind === 'acronym').map((t) => ({ term: t, value: t.text })))}>Keep the rest as they are</Button>
+        )}
+      </div>
+      {noVoice && <p className="note">The voice engine isn't available, so SlideSync can't tell how Kokoro says these words.</p>}
+      {terms.map((t) => (
+        <TermRow key={t.text} term={t} lessonId={lessonId} voice={voice} busy={busy === t.text || busy === '*'}
+          onDecide={(value) => decide([{ term: t, value }])} onGo={onGo} />
+      ))}
+    </div>
+  );
+}
+
+function TermRow({ term: t, lessonId, voice, busy, onDecide, onGo }: {
+  term: Term; lessonId: string; voice: string; busy: boolean; onDecide: (value: string | null) => void; onGo: (slide: number) => void;
+}) {
+  const current = choiceOf(t);
+  const [custom, setCustom] = useState(current === 'custom' ? t.entry!.value : '');
+  useEffect(() => { if (choiceOf(t) === 'custom') setCustom(t.entry!.value); }, [t]);
+  const listen = (c: Choice | null) => {
+    const v = c ? valueOf(t, c, custom) : null;
+    // In its sentence, so the intonation is the real one; without the saved entry when comparing.
+    playSample(t.example || t.text, voice, undefined, lessonId, { [t.text]: v ?? t.text });
+  };
+  const options: { c: Choice; label: string; title: string }[] = [
+    ...(t.kind === 'acronym' && t.spelled ? [{ c: 'spell' as Choice, label: t.text.split('').filter((x) => /[A-Za-z0-9]/.test(x)).join('-'), title: 'Spell it out, letter by letter' }] : []),
+    ...(t.kind === 'acronym' && t.asWord ? [{ c: 'word' as Choice, label: 'as a word', title: `Read it like a word (“${t.text.toLowerCase()}”)` }] : []),
+    { c: 'keep', label: t.kind === 'acronym' ? 'keep' : 'sounds right', title: 'Keep how Kokoro says it now' },
+  ];
+  return (
+    <div className={`term${t.entry ? ' decided' : ''}`}>
+      <div className="term-head">
+        <strong className="term-text">{t.text}</strong>
+        <span className="tag">{t.kind === 'acronym' ? 'acronym' : 'name'}</span>
+        <span className="muted term-where">{t.count}× · slide{t.slides.length > 1 ? 's' : ''}{' '}
+          {t.slides.map((n, i) => <button type="button" key={n} className="linklike" onClick={() => onGo(n)}>{n}{i < t.slides.length - 1 ? ',' : ''}</button>)}</span>
+        <div className="grow" />
+        {t.entry ? <span className="term-state ok"><Icon name="check" size={13} /> {t.entry.scope === 'all' ? 'all lessons' : 'this lesson'}</span>
+          : <span className="term-state open">needs a decision</span>}
+      </div>
+      <div className="term-now">
+        <Button icon="volume" small variant="ghost" onClick={() => listen(null)} aria-label="Listen to how Kokoro says it now" />
+        <span>{t.said ? <>Kokoro {SAID[t.said]}</> : 'How Kokoro says it now'}{t.example ? <span className="muted"> · “{t.example}”</span> : null}</span>
+      </div>
+      <div className="term-options">
+        {options.map((o) => (
+          <span key={o.c} className={`term-opt${current === o.c ? ' active' : ''}`}>
+            <button type="button" className="term-pick" title={o.title} disabled={busy} onClick={() => onDecide(valueOf(t, o.c, custom))}>{o.label}</button>
+            <button type="button" className="term-play" aria-label={`Listen: ${o.label}`} onClick={() => listen(o.c)}><Icon name="volume" size={13} /></button>
+          </span>
+        ))}
+        <span className={`term-opt term-custom${current === 'custom' ? ' active' : ''}`}>
+          <input value={custom} placeholder="sounds like…" onChange={(e) => setCustom(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && custom.trim()) onDecide(custom.trim()); }} />
+          <button type="button" className="term-play" aria-label="Listen to this spelling" disabled={!custom.trim()} onClick={() => listen('custom')}><Icon name="volume" size={13} /></button>
+          <button type="button" className="term-pick" disabled={busy || !custom.trim()} onClick={() => onDecide(custom.trim())}>Use</button>
+        </span>
+        {t.entry && <button type="button" className="linklike term-reset" disabled={busy} onClick={() => onDecide(null)}>reset</button>}
+      </div>
+    </div>
+  );
+}

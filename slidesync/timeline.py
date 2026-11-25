@@ -15,11 +15,11 @@ from typing import Optional
 import numpy as np
 
 from .lesson import Lesson, Slide
-from .narration import Cue, Narration, NarrationError, Pause, Speed, Text, parse_narration
+from .narration import Cue, Narration, NarrationError, Pause, Speed, Text, Voice, parse_narration
 from .tts import Engine
 
 FPS = 30
-VERSION = 2
+VERSION = 3
 
 # Default length (seconds) of every entrance/exit effect.
 EFFECTS = {
@@ -27,6 +27,20 @@ EFFECTS = {
     "slide-down": 0.6, "zoom": 0.5, "pop": 0.45, "draw": 1.2, "type": 1.5,
 }
 FOCUS_IN, FOCUS_OUT = 0.8, 0.6
+
+# Slide transitions (how a slide replaces the previous one) and their default length.
+TRANSITIONS = {
+    "none": 0.0, "fade": 0.6, "dip": 1.0, "push-left": 0.8, "push-right": 0.8, "push-up": 0.8, "push-down": 0.8,
+    "zoom": 0.7, "wipe": 0.8,
+}
+MAX_TRANSITION = 3.0
+
+# Highlight marks ([mark id]): how long drawing them takes, and how long they take to fade.
+MARKS = {"underline": 0.5, "box": 0.7, "circle": 0.8, "highlight": 0.45}
+MARK_OUT = 0.3
+TEXT_TAGS = {"p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "strong", "em", "b", "i", "u", "label",
+             "code", "td", "th", "dt", "dd", "blockquote", "q", "small", "mark", "figcaption", "caption", "text",
+             "tspan"}
 
 
 @dataclass
@@ -46,6 +60,7 @@ class SlideAudio:
     words: list = field(default_factory=list)
     cues: list = field(default_factory=list)
     pauses: list = field(default_factory=list)
+    passages: list = field(default_factory=list)
 
 
 def _num(v, default: float, lo: float = 0.0, hi: float = 600.0) -> float:
@@ -105,14 +120,16 @@ def narrate(narr: Narration, engine: Engine, voice: str, speed: float, lexicon: 
     block: list[str] = []
     bsrc: list[int] = []
     marks: list[tuple[int, Cue]] = []
+    passages: list[dict] = []
     cur_speed = 1.0
+    cur_voice = voice
 
     def flush() -> None:
         nonlocal t
         text = "".join(block)
         if text.strip():
             spoken, cmap = apply_lexicon(text, lexicon)
-            syn = engine.synthesize(spoken, voice, round(speed * cur_speed, 3))
+            syn = engine.synthesize(spoken, cur_voice, round(speed * cur_speed, 3))
             first = len(words)
             for w in syn.words:
                 if not cmap:
@@ -157,7 +174,19 @@ def narrate(narr: Narration, engine: Engine, voice: str, speed: float, lexicon: 
         elif isinstance(it, Speed):
             flush()
             cur_speed = it.value if it.value is not None else 1.0
+        elif isinstance(it, Voice):
+            flush()
+            if it.value is not None:
+                passages.append({"voice": it.value, "start": t, "end": t, "word": len(words), "src": [it.span[0], -1]})
+            elif passages and passages[-1]["src"][1] < 0:
+                passages[-1].update({"end": t, "src": [passages[-1]["src"][0], it.span[1]]})
+            cur_voice = it.value or voice
     flush()
+    for p in passages:
+        if p["src"][1] < 0:  # never closed (the check report says so): runs to the end
+            p["end"] = t
+        p["words"] = [p.pop("word"), len(words)] if p["src"][1] < 0 else [p.pop("word"), None]
+    _passage_words(passages, words)
     for w in words:
         w.pop("b", None)
 
@@ -172,7 +201,15 @@ def narrate(narr: Narration, engine: Engine, voice: str, speed: float, lexicon: 
     audio = np.concatenate(parts)
     total = int(round(duration * sr))
     audio = np.pad(audio, (0, max(0, total - len(audio))))[:total]
-    return SlideAudio(audio, duration, words, cues, pauses)
+    return SlideAudio(audio, duration, words, cues, pauses, passages)
+
+
+def _passage_words(passages: list[dict], words: list[dict]) -> None:
+    """First and last word index (inclusive) of every [voice] passage."""
+    for p in passages:
+        first = p["words"][0]
+        inside = [k for k in range(first, len(words)) if words[k]["start"] < p["end"] - 1e-6]
+        p["words"] = [first, inside[-1] if inside else first - 1]
 
 
 def _cue(cue: Cue, time: float, anchor: Optional[int]) -> dict:
@@ -185,6 +222,26 @@ def _cue(cue: Cue, time: float, anchor: Optional[int]) -> dict:
 def effect_name(v: Optional[str], default: str = "fade") -> str:
     v = (v or "").strip().lower()
     return v if v in EFFECTS else default
+
+
+def mark_style(el) -> str:
+    v = (el.attr("data-mark") or "").strip().lower()
+    if v in MARKS:
+        return v
+    return "underline" if el.tag in TEXT_TAGS else "box"
+
+
+def transition_of(lesson: Lesson, slide: Slide, slide_duration: float) -> Optional[dict]:
+    """How this slide replaces the previous one, or None for a cut (and always for the first slide)."""
+    if slide.index == 0:
+        return None
+    effect = (lesson.setting(slide, "transition", "none") or "none").strip().lower()
+    if effect not in TRANSITIONS or effect == "none":
+        return None
+    dur = _num(lesson.setting(slide, "transition-duration", TRANSITIONS[effect]), TRANSITIONS[effect], 0.0,
+               MAX_TRANSITION)
+    dur = min(dur, slide_duration)
+    return {"effect": effect, "duration": round(dur, 4)} if dur > 0 else None
 
 
 def schedule(slide: Slide, cues: list[dict], slide_end: float) -> tuple[list[dict], list[dict]]:
@@ -244,7 +301,29 @@ def schedule(slide: Slide, cues: list[dict], slide_end: float) -> tuple[list[dic
         end = nxt["time"] if nxt else slide_end
         focus.append({"key": el.key, "target": c["target"], "start": c["time"], "end": max(end, c["time"]),
                       "cue": i, "out": nxt is not None, "in": FOCUS_IN, "outDuration": FOCUS_OUT})
-    return out, focus
+
+    marks: list[dict] = []
+    for i, c in enumerate(cues):
+        if c["kind"] != "mark":
+            continue
+        el = slide.by_id(c["target"])
+        if el is None:
+            continue
+        # Until [unmark id] / [unmark], or until the element leaves, or the slide ends.
+        nxt = next((d for d in cues[i + 1:] if d["kind"] == "unmark" and d["target"] in (None, c["target"])
+                    or d["kind"] == "mark" and d["target"] == c["target"]), None)
+        end, closed = (nxt["time"], True) if nxt else (slide_end, False)
+        anim = next((e for e in out if e["key"] == el.key), None)
+        leave = next((ev["start"] for ev in (anim["events"] if anim else [])
+                      if ev["type"] == "exit" and ev["start"] > c["time"]), None)
+        if leave is not None and leave < end:
+            end, closed = leave, True
+        style = mark_style(el)
+        marks.append({"key": el.key, "target": c["target"], "style": style,
+                      "color": (el.attr("data-mark-color") or "").strip() or None,
+                      "start": c["time"], "end": max(end, c["time"]), "cue": i, "out": closed,
+                      "in": MARKS[style], "outDuration": MARK_OUT})
+    return out, focus, marks
 
 
 def _int(v: Optional[str]) -> Optional[int]:
@@ -283,10 +362,12 @@ def build(lesson: Lesson, engine: Engine, lexicon: dict[str, str] | None = None,
         lead_in = _num(lesson.setting(slide, "lead-in", settings.lead_in), settings.lead_in, 0.0, 30.0)
         tail = _num(lesson.setting(slide, "tail", settings.tail), settings.tail, 0.0, 30.0)
         sa = narrate(narr, engine, voice, speed, lexicon, settings, lead_in, tail)
-        elements, focus = schedule(slide, sa.cues, sa.duration)
+        elements, focus, marks = schedule(slide, sa.cues, sa.duration)
         shift(sa.words, t, ("start", "end"))
         shift(sa.cues, t, ("time",))
         shift(sa.pauses, t, ("start", "end"))
+        shift(sa.passages, t, ("start", "end"))
+        shift(marks, t, ("start", "end"))
         for el in elements:
             shift(el["events"], t, ("start",))
         shift(focus, t, ("start", "end"))
@@ -294,7 +375,9 @@ def build(lesson: Lesson, engine: Engine, lexicon: dict[str, str] | None = None,
             "index": slide.index, "number": slide.number, "title": slide.title or f"Slide {slide.number}",
             "start": round(t, 4), "duration": round(sa.duration, 4), "leadIn": lead_in, "tail": tail,
             "voice": voice, "speed": speed, "narration": raw, "hasNarration": slide.narration is not None, "error": error,
-            "words": sa.words, "cues": sa.cues, "pauses": sa.pauses, "elements": elements, "focus": focus,
+            "words": sa.words, "cues": sa.cues, "pauses": sa.pauses, "passages": sa.passages,
+            "elements": elements, "focus": focus, "marks": marks,
+            "transition": transition_of(lesson, slide, sa.duration),
         })
         audio.append(sa.audio)
         t += sa.duration

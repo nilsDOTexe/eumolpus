@@ -26,7 +26,8 @@ from ..edit import EditError, apply
 from ..lesson import LessonError
 from ..page import build_page, csp, new_nonce, runtime_file
 from ..project import read_lexicon, write_lexicon
-from ..render import RenderError, RenderOptions, lesson_file, render, snapshot
+from ..render import RenderError, RenderOptions, lesson_file, referenced_files, render, snapshot
+from ..terms import describe, find_terms, unreviewed
 from ..timeline import apply_lexicon
 from ..tts import Engine, FakeEngine
 from .jobs import EventBus, JobContext, JobManager
@@ -65,10 +66,19 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         tl = p.cached_timeline(engine)
         if tl:
             issues += [i.__dict__ for i in timing_issues(tl)]
+        open_terms = unreviewed(find_terms(lesson), p.lexicon())
+        if open_terms:
+            names = ", ".join(t.text for t in open_terms[:6]) + (", …" if len(open_terms) > 6 else "")
+            issues.append({"level": "warning", "slide": None, "line": None, "key": None, "kind": "terms",
+                           "message": f"{len(open_terms)} acronym(s) without a pronunciation decision: {names}. "
+                                      "Check how Kokoro says them in the Words tab."})
         return {
             "meta": lib.meta(lesson_id), "issues": issues, "timeline": tl, "history": lib.history(lesson_id).can(),
             "narrating": _job_json(jobs.active(lesson_id, "narrate")),
             "size": list(lesson.size), "voice": lesson.setting(None, "voice"), "speed": lesson.setting(None, "speed"),
+            "transition": lesson.setting(None, "transition"),
+            "hasFiles": bool(referenced_files(p.folder, lesson)),
+            "transitionDuration": lesson.setting(None, "transition-duration"),
         }
 
     def _job_json(job):
@@ -285,6 +295,20 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     @app.get("/api/lessons/{lesson_id}/source")
     def source(lesson_id: str):
         return Response(project(lesson_id).source(), media_type="text/plain; charset=utf-8")
+
+    @app.get("/api/lessons/{lesson_id}/terms")
+    async def terms(lesson_id: str):
+        p = project(lesson_id)
+
+        def run():
+            lesson = p.lesson()
+            found = describe(find_terms(lesson), read_lexicon(p.folder / "lexicon.txt"), read_lexicon(lib.lexicon_path))
+            return [t.to_json() for t in found]
+
+        try:
+            return {"terms": await run_in_threadpool(run)}
+        except LessonError as e:
+            fail(e)
 
     @app.get("/api/lessons/{lesson_id}/download")
     def download(lesson_id: str, zip: bool = False):

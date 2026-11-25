@@ -140,9 +140,12 @@ def segment_hashes(project: Project, timeline: dict, height: int, crf: int) -> l
                    for p in referenced_files(project.folder, lesson))
     common = json.dumps([_runtime_hash(), height, crf, timeline["size"], timeline["fps"], "".join(outside), files])
     hashes = []
-    for s, ts in zip(lesson.slides, timeline["slides"]):
-        rel = _relative(ts)
-        h = hashlib.sha256((common + src[s.start:s.close] + json.dumps(rel, sort_keys=True)).encode("utf-8"))
+    parts = [src[s.start:s.close] + json.dumps(_relative(ts), sort_keys=True)
+             for s, ts in zip(lesson.slides, timeline["slides"])]
+    for i, ts in enumerate(timeline["slides"]):
+        # A slide that enters with a transition shows the end of the previous slide at its start.
+        before = parts[i - 1] if i > 0 and ts.get("transition") else ""
+        h = hashlib.sha256((common + parts[i] + before).encode("utf-8"))
         hashes.append(h.hexdigest()[:24])
     return hashes
 
@@ -151,7 +154,9 @@ def _relative(ts: dict) -> dict:
     t0 = ts["start"]
     els = [{**e, "events": [{**ev, "start": round(ev["start"] - t0, 4)} for ev in e["events"]]} for e in ts["elements"]]
     focus = [{**f, "start": round(f["start"] - t0, 4), "end": round(f["end"] - t0, 4)} for f in ts["focus"]]
-    return {"duration": ts["duration"], "elements": els, "focus": focus}
+    marks = [{**m, "start": round(m["start"] - t0, 4), "end": round(m["end"] - t0, 4)} for m in ts.get("marks", [])]
+    return {"duration": ts["duration"], "elements": els, "focus": focus, "marks": marks,
+            "transition": ts.get("transition")}
 
 
 def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[RenderOptions] = None,

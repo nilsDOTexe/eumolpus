@@ -12,7 +12,7 @@ const slide: SlideTimeline = {
     { kind: 'click', target: null, offset: 0, time: 10.4, word: 0, src: [0, 7] },
     { kind: 'click', target: null, offset: 0, time: 12.8, word: 4, src: [30, 37] },
   ],
-  pauses: [], elements: [], focus: [],
+  pauses: [], elements: [], focus: [], marks: [], passages: [], transition: null,
 };
 
 describe('timeline math', () => {

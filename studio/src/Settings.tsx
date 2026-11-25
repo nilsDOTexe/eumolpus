@@ -21,9 +21,22 @@ export async function playSample(text: string, voice?: string, speed?: number, l
   }
 }
 
+/** `word = pronunciation` lines (the lexicon.txt format); also accepts tabs or semicolons from a spreadsheet. */
+export function parseLexiconText(text: string): [string, string][] {
+  const out: [string, string][] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^(.+?)\s*(?:=|\t|;)\s*(.+)$/);
+    if (m && m[1].trim() && m[2].trim()) out.push([m[1].trim(), m[2].trim()]);
+  }
+  return out;
+}
+
 export function LexiconEditor({ lesson }: { lesson?: string }) {
   const [rows, setRows] = useState<[string, string][] | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [paste, setPaste] = useState<string | null>(null);
   useEffect(() => {
     api.lexicon(lesson).then((d) => setRows(Object.entries(d.entries))).catch((e) => toast(e.message, 'error'));
   }, [lesson]);
@@ -63,8 +76,36 @@ export function LexiconEditor({ lesson }: { lesson?: string }) {
           ))}
         </tbody>
       </table>
+      {paste !== null && (
+        <div className="lexicon-paste">
+          <textarea autoFocus rows={6} value={paste} onChange={(e) => setPaste(e.target.value)}
+            placeholder={'One word per line, e.g.\nSQL = sequel\nSAP = /ˌɛsˌApˈi/\nLOTO = low toe\n(Columns copied from a spreadsheet work too.)'} />
+          <div className="row gap-s">
+            <span className="hint">{parseLexiconText(paste).length} entries found. Existing words are replaced.</span>
+            <div className="grow" />
+            <Button small onClick={() => setPaste(null)}>Cancel</Button>
+            <Button small variant="primary" disabled={!parseLexiconText(paste).length} onClick={() => {
+              const add = parseLexiconText(paste);
+              const keep = rows.filter(([k]) => !add.some(([a]) => a.toLowerCase() === k.toLowerCase()));
+              setRows([...keep, ...add]);
+              setDirty(true);
+              setPaste(null);
+            }}>Add these</Button>
+          </div>
+        </div>
+      )}
       <div className="row gap">
         <Button icon="plus" small onClick={() => setRows([...rows, ['', '']])}>Add word</Button>
+        <Button small onClick={() => setPaste('')}>Paste a list…</Button>
+        <Button icon="download" small disabled={!rows.length} title="Download as lexicon.txt, e.g. to share with colleagues" onClick={() => {
+          const text = '# SlideSync pronunciations: word = /phonemes/ (Kokoro) or word = respelling\n'
+            + rows.filter(([k, v]) => k.trim() && v.trim()).map(([k, v]) => `${k} = ${v}`).join('\n') + '\n';
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+          a.download = 'lexicon.txt';
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }}>Download</Button>
         <div className="grow" />
         <Button variant="primary" small disabled={!dirty} onClick={save}>Save</Button>
       </div>
@@ -107,6 +148,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </div>
       )}
       <h3>Pronunciations for all lessons</h3>
+      <p className="hint">Your company's list: acronyms, product and team names. Decisions from a lesson's <b>Words</b> tab land here.
+        Paste a list from a glossary, or download it to share with colleagues.</p>
       <LexiconEditor />
       <h3>Storage</h3>
       {usage ? (

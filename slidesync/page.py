@@ -27,7 +27,8 @@ def runtime_timeline(timeline: dict) -> dict:
     return {
         "size": timeline["size"], "duration": timeline["duration"], "fps": timeline["fps"],
         "slides": [{"index": s["index"], "start": s["start"], "duration": s["duration"], "elements": s["elements"],
-                    "focus": s["focus"]} for s in timeline["slides"]],
+                    "focus": s["focus"], "marks": s.get("marks", []), "transition": s.get("transition")}
+                   for s in timeline["slides"]],
     }
 
 

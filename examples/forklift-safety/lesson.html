@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-voice="af_heart" data-speed="1.0">
+<html lang="en" data-voice="af_heart" data-speed="1.0" data-transition="fade">
 <head>
 <meta charset="utf-8">
 <title>Forklift safety basics</title>
@@ -98,7 +98,7 @@
       <h2>Four rules on the floor</h2>
       <ul class="rules">
         <li data-step="1" data-enter="slide-left">Keep the load low while driving</li>
-        <li data-step="2" data-enter="slide-left">Never carry passengers</li>
+        <li id="passengers" data-step="2" data-enter="slide-left">Never carry passengers</li>
         <li data-step="3" data-enter="slide-left">Slow down at corners and doors</li>
         <li data-step="4" data-enter="slide-left">Look in the direction of travel</li>
       </ul>
@@ -118,16 +118,16 @@
     </svg>
   </div>
   <aside data-narration>
-    On the floor, four rules apply. [click] Keep the load low while driving. [click] Never carry passengers.
+    On the floor, four rules apply. [click] Keep the load low while driving. [click] Never carry passengers, [mark passengers] not even for a short ride.
     [click] Slow down at corners and doors. [click] And always look in the direction of travel.
     [show tip] If the load blocks your view, [focus truck] drive in reverse. [pause 1] [unfocus]
   </aside>
 </section>
 
-<section data-slide>
+<section data-slide data-transition="push-left">
   <div class="stat">
     <div class="big" data-enter="zoom">1 in 4</div>
-    <div class="unit" data-enter="fade" data-delay="0.3">forklift accidents happen while reversing or turning.</div>
+    <div class="unit" id="reversing" data-enter="fade" data-delay="0.3" data-mark="highlight">forklift accidents happen while reversing or turning.</div>
   </div>
   <div class="bars">
     <div class="bar" style="height: 120px" data-step="1" data-enter="slide-up"><span>Loading</span></div>
@@ -136,17 +136,17 @@
     <div class="bar" style="height: 90px" data-step="1" data-enter="slide-up" data-delay="0.3"><span>Parking</span></div>
   </div>
   <aside data-narration>
-    Here is why this matters. One in four forklift accidents happens while reversing or turning.
+    Here is why this matters. One in four forklift accidents happens [mark reversing] while reversing or turning.
     [click] Turning is the riskiest moment of all, [pause 0.4] so take corners slowly.
   </aside>
 </section>
 
-<section data-slide class="closing">
+<section data-slide class="closing" data-transition="dip">
   <p class="kicker" data-enter="fade">Remember</p>
   <h1 data-enter="type" data-duration="1.4">Check. Slow down. Look.</h1>
   <aside data-narration>
     To sum up: check your truck before every shift, slow down at corners, and look where you're going.
-    Thanks for watching, and drive safely.
+    [voice am_michael] Thanks for watching, and drive safely. [/voice]
   </aside>
 </section>
 

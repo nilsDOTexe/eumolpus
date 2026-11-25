@@ -12,6 +12,11 @@
 - The Docker image is built and pushed by CI; `compose.yaml` pulls it, or builds it with
   `--build`.
 
+**2.1 (2026-11-25):** slide transitions (`data-transition`), highlight marks (`[mark id]`), a
+second voice for passages (`[voice x] … [/voice]`), the **Words** tab for acronyms and names
+(one-click pronunciation decisions into the company list), and **Export** with a ready-made
+message for Copilot. See docs/FORMAT.md and the README.
+
 **In one sentence:** you drop a finished HTML lesson (slides + narration in one file) into a
 local web app. SlideSync voices it with Kokoro, shows every animation on a timeline where
 you can drag it and add pauses, and renders an MP4.

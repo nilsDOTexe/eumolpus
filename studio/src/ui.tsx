@@ -20,6 +20,8 @@ const paths: Record<string, ReactNode> = {
   close: <path d="M6 6l12 12M18 6 6 18" />,
   volume: <><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a1 1 0 0 1 1-1h10" /></>,
+  export: <><path d="M14 4h6v6" /><path d="M20 4 11 13" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
   minus: <path d="M5 12h14" />,
   history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 3" /></>,
   list: <><path d="M9 6h11M9 12h11M9 18h11" /><circle cx="4.5" cy="6" r="1" /><circle cx="4.5" cy="12" r="1" /><circle cx="4.5" cy="18" r="1" /></>,
@@ -86,11 +88,18 @@ export function Popover({ x, y, onClose, children, className = '' }: {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    setPos({
-      x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
-      y: y + r.height + 8 > window.innerHeight ? Math.max(8, y - r.height) : y,
-    });
+    // Measure again when the content grows (e.g. a voice list that loads after opening).
+    const place = () => {
+      const r = el.getBoundingClientRect();
+      setPos({
+        x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
+        y: y + r.height + 8 > window.innerHeight ? Math.max(8, y - r.height) : y,
+      });
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [x, y]);
   useEffect(() => {
     const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };

@@ -126,3 +126,23 @@ def test_render_job_reports_failure_without_a_browser(client, monkeypatch):
     r = c.post(f"/api/lessons/{lid}/render", json={"height": 720})
     assert r.status_code == 422  # one data-step but no [click]
     assert c.post(f"/api/lessons/{lid}/render", json={"height": 333}).status_code in (400, 422)
+
+
+def test_terms_list_acronyms_and_decisions_clear_the_warning(client):
+    src = lesson_html("<aside data-narration>Open SAP and check every KPI in the SQL report.</aside>")
+    lid = client.post("/api/lessons", files={"file": ("t.html", src.encode(), "text/html")}).json()["id"]
+    st = wait_narrated(client, lid)
+    warn = next(i for i in st["issues"] if i.get("kind") == "terms")
+    assert warn["message"].startswith("3 acronym(s)") and "SAP" in warn["message"]
+    terms = {t["text"]: t for t in client.get(f"/api/lessons/{lid}/terms").json()["terms"]}
+    assert set(terms) == {"SAP", "KPI", "SQL"} and terms["SQL"]["example"].startswith("Open SAP")
+    assert all(t["entry"] is None for t in terms.values())
+    # A decision for all lessons (global list) and one for this lesson only.
+    client.put("/api/lexicon", json={"entries": {"SAP": "S A P", "KPI": "KPI"}})
+    client.put(f"/api/lexicon?lesson={lid}", json={"entries": {"SQL": "sequel"}})
+    terms = {t["text"]: t for t in client.get(f"/api/lessons/{lid}/terms").json()["terms"]}
+    assert terms["SAP"]["entry"] == {"scope": "all", "value": "S A P"}
+    assert terms["SQL"]["entry"] == {"scope": "lesson", "value": "sequel"}
+    st = client.get(f"/api/lessons/{lid}").json()
+    assert not any(i.get("kind") == "terms" for i in st["issues"])
+    assert st["hasFiles"] is False

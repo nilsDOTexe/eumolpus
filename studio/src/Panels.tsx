@@ -6,7 +6,7 @@ import { playSample, useVoices } from './Settings';
 import type { Selection } from './Timeline';
 import { dedentNarration, fmtTime, wordAt } from './timelineMath';
 import type { EditCommand, HistoryEntry, Issue, Job, LayoutIssue, LessonState, RenderInfo, SlideTimeline, Timeline, UploadDiff } from './types';
-import { EFFECTS } from './types';
+import { EFFECTS, MARK_STYLES, TRANSITIONS } from './types';
 import { Button, Elapsed, Icon, Modal, NumberField, Progress, Spinner, fmtBytes, timeAgo, toast } from './ui';
 import type { Processing } from './Editor';
 
@@ -151,6 +151,11 @@ export function Inspector({ tl, state, selection, onEdit, onSelect }: {
             onCommit={(v) => onEdit({ op: 'setElementAttr', key: el.key, name: 'delay', value: v || null })} /></label>
           <label>Leaves<select value={el.exit} onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'exit', value: e.target.value })}>
             {EFFECTS.map((f) => <option key={f}>{f}</option>)}</select></label>
+          {(s.marks ?? []).some((m) => m.key === el.key) && (
+            <label>Mark<select value={s.marks.find((m) => m.key === el.key)!.style}
+              onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'mark', value: e.target.value })}>
+              {MARK_STYLES.map((m) => <option key={m}>{m}</option>)}</select></label>
+          )}
           <label>at<select value={exit && exit.cue != null && s.cues[exit.cue].kind === 'click' ? String(s.cues.slice(0, exit.cue + 1).filter((c) => c.kind === 'click').length) : ''}
             onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'out', value: e.target.value || null })}>
             <option value="">{exit ? '[hide] cue' : 'never'}</option>
@@ -175,6 +180,13 @@ export function Inspector({ tl, state, selection, onEdit, onSelect }: {
             {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
           <label>Speed<NumberField value={s.speed} min={0.5} max={2} step={0.05} suffix="×"
             onCommit={(v) => onEdit({ op: 'setSlideAttr', slide: s.index, name: 'speed', value: v })} /></label>
+          {s.index > 0 && <>
+            <label>Transition in<select value={s.transition?.effect ?? 'none'}
+              onChange={(e) => onEdit({ op: 'setSlideAttr', slide: s.index, name: 'transition', value: e.target.value === (state.transition ?? 'none') ? null : e.target.value })}>
+              {TRANSITIONS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
+            <label>Length<NumberField value={s.transition?.duration ?? null} placeholder="—" min={0.1} max={3} step={0.1} suffix="s"
+              onCommit={(v) => onEdit({ op: 'setSlideAttr', slide: s.index, name: 'transition-duration', value: v })} /></label>
+          </>}
         </div>
       </div>
     );
@@ -224,15 +236,21 @@ export function Inspector({ tl, state, selection, onEdit, onSelect }: {
           {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
         <label>Speed<NumberField value={state.speed ? Number(state.speed) : null} placeholder="default" min={0.5} max={2} step={0.05} suffix="×"
           onCommit={(v) => onEdit({ op: 'setLessonAttr', name: 'speed', value: v })} /></label>
+        <label>Transitions<select value={state.transition ?? 'none'} onChange={(e) => onEdit({ op: 'setLessonAttr', name: 'transition', value: e.target.value === 'none' ? null : e.target.value })}>
+          {TRANSITIONS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
+        <label>Length<NumberField value={state.transitionDuration ? Number(state.transitionDuration) : null}
+          placeholder={String(TRANSITIONS.find((t) => t.id === (state.transition ?? 'none'))?.duration || '—')} min={0.1} max={3} step={0.1} suffix="s"
+          onCommit={(v) => onEdit({ op: 'setLessonAttr', name: 'transition-duration', value: v })} /></label>
       </div>
-      <p className="hint">Select a slide, cue, pause or animation in the timeline, or click an element in the preview.</p>
+      <p className="hint">The lesson's transition plays between all slides; a slide can choose its own (click the slide's left edge in the timeline).
+        Select a slide, cue, pause or animation in the timeline, or click an element in the preview.</p>
     </div>
   );
 }
 
 // --- check report ------------------------------------------------------------------------------
-export function CheckPanel({ issues, layout, tl, onGo }: {
-  issues: Issue[]; layout: LayoutIssue[]; tl: Timeline | null; onGo: (slide: number | null, key: number | null) => void;
+export function CheckPanel({ issues, layout, tl, onGo, onTerms }: {
+  issues: Issue[]; layout: LayoutIssue[]; tl: Timeline | null; onGo: (slide: number | null, key: number | null) => void; onTerms?: () => void;
 }) {
   const all: (Issue & { layout?: boolean })[] = [
     ...issues,
@@ -247,7 +265,7 @@ export function CheckPanel({ issues, layout, tl, onGo }: {
     <div className="issues">
       {errors.length > 0 && <p className="note note-error">{errors.length} error(s) must be fixed before rendering. Fix them in the HTML and upload it again, or edit the narration here.</p>}
       {all.sort((a, b) => (a.level === b.level ? (a.slide ?? 0) - (b.slide ?? 0) : a.level === 'error' ? -1 : 1)).map((i, k) => (
-        <button type="button" key={k} className={`issue issue-${i.level}`} onClick={() => onGo(i.slide, i.key)}>
+        <button type="button" key={k} className={`issue issue-${i.level}`} onClick={() => (i.kind === 'terms' && onTerms ? onTerms() : onGo(i.slide, i.key))}>
           <Icon name={i.level === 'error' ? 'error' : 'warn'} size={16} />
           <span className="issue-where">{i.slide ? `Slide ${i.slide}` : 'Lesson'}{i.line ? ` · line ${i.line}` : ''}</span>
           <span className="issue-msg">{i.message}</span>

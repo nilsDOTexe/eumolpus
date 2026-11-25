@@ -9,7 +9,7 @@ export interface Word {
   p: boolean; // punctuation
 }
 
-export type CueKind = 'click' | 'show' | 'hide' | 'focus' | 'unfocus';
+export type CueKind = 'click' | 'show' | 'hide' | 'focus' | 'unfocus' | 'mark' | 'unmark';
 
 export interface Cue {
   kind: CueKind;
@@ -59,6 +59,33 @@ export interface Focus {
   outDuration: number;
 }
 
+export interface Mark {
+  key: number;
+  target: string;
+  style: 'underline' | 'box' | 'circle' | 'highlight';
+  color: string | null;
+  start: number;
+  end: number;
+  cue: number;
+  out: boolean;
+  in: number;
+  outDuration: number;
+}
+
+/** A passage spoken by another voice: [voice x] … [/voice]. `words` is the first and last word (inclusive). */
+export interface Passage {
+  voice: string;
+  start: number;
+  end: number;
+  src: [number, number];
+  words: [number, number];
+}
+
+export interface Transition {
+  effect: string;
+  duration: number;
+}
+
 export interface SlideTimeline {
   index: number;
   number: number;
@@ -77,6 +104,9 @@ export interface SlideTimeline {
   pauses: PauseItem[];
   elements: AnimElement[];
   focus: Focus[];
+  marks: Mark[];
+  passages: Passage[];
+  transition: Transition | null;
 }
 
 export interface Timeline {
@@ -93,6 +123,7 @@ export interface Timeline {
 
 export interface Issue {
   level: 'error' | 'warning';
+  kind?: string; // 'terms': acronyms without a pronunciation decision
   message: string;
   slide: number | null;
   line: number | null;
@@ -143,6 +174,9 @@ export interface LessonState {
   size: [number, number];
   voice: string | null;
   speed: string | null;
+  transition: string | null;
+  transitionDuration: string | null;
+  hasFiles: boolean;
   label?: string;
   error?: string;
 }
@@ -206,13 +240,44 @@ export type EditCommand =
   | { op: 'moveCue'; slide: number; cue: number; word: number | null; offset?: number | null }
   | { op: 'setCueOffset'; slide: number; cue: number; offset: number }
   | { op: 'removeCue'; slide: number; cue: number }
-  | { op: 'addCue'; slide: number; kind: 'show' | 'hide' | 'focus' | 'unfocus'; key?: number; word: number | null }
+  | { op: 'addCue'; slide: number; kind: 'show' | 'hide' | 'focus' | 'unfocus' | 'mark' | 'unmark'; key?: number; word: number | null }
   | { op: 'insertPause'; slide: number; word: number | null; seconds: number }
   | { op: 'setPause'; slide: number; pause: number; seconds: number }
   | { op: 'removePause'; slide: number; pause: number }
   | { op: 'setSpeed'; slide: number; from: number; to: number; speed: number }
-  | { op: 'setSlideAttr'; slide: number; name: 'lead-in' | 'tail' | 'voice' | 'speed'; value: string | number | null }
-  | { op: 'setLessonAttr'; name: 'voice' | 'speed'; value: string | number | null }
-  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step'; value: string | number | null };
+  | { op: 'setVoice'; slide: number; from: number; to: number; voice: string }
+  | { op: 'setPassageVoice'; slide: number; passage: number; voice: string }
+  | { op: 'removePassage'; slide: number; passage: number }
+  | { op: 'setSlideAttr'; slide: number; name: 'lead-in' | 'tail' | 'voice' | 'speed' | 'transition' | 'transition-duration'; value: string | number | null }
+  | { op: 'setLessonAttr'; name: 'voice' | 'speed' | 'transition' | 'transition-duration'; value: string | number | null }
+  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step' | 'mark' | 'mark-color'; value: string | number | null };
+
+export const TRANSITIONS: { id: string; label: string; duration: number }[] = [
+  { id: 'none', label: 'Cut', duration: 0 },
+  { id: 'fade', label: 'Fade', duration: 0.6 },
+  { id: 'dip', label: 'Dip to black', duration: 1 },
+  { id: 'push-left', label: 'Push left', duration: 0.8 },
+  { id: 'push-right', label: 'Push right', duration: 0.8 },
+  { id: 'push-up', label: 'Push up', duration: 0.8 },
+  { id: 'push-down', label: 'Push down', duration: 0.8 },
+  { id: 'zoom', label: 'Zoom', duration: 0.7 },
+  { id: 'wipe', label: 'Soft wipe', duration: 0.8 },
+];
+
+export const MARK_STYLES = ['underline', 'box', 'circle', 'highlight'] as const;
 
 export const EFFECTS = ['fade', 'appear', 'wipe', 'slide-left', 'slide-right', 'slide-up', 'slide-down', 'zoom', 'pop', 'draw', 'type'];
+
+/** An acronym or name in the narration that Kokoro may say differently than intended (slidesync/terms.py). */
+export interface Term {
+  text: string;
+  kind: 'acronym' | 'name';
+  count: number;
+  slides: number[];
+  example: string;
+  said: 'spelled' | 'word' | 'guess' | null;
+  phonemes: string | null;
+  spelled: string | null;
+  asWord: string | null;
+  entry: { scope: 'lesson' | 'all'; value: string } | null;
+}

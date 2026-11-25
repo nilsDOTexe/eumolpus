@@ -156,6 +156,8 @@ select { padding-right: 24px; }
 .tok-show, .tok-hide { color: var(--teal); background: color-mix(in srgb, var(--teal) 16%, transparent); }
 .tok-focus, .tok-unfocus { color: var(--violet); background: color-mix(in srgb, var(--violet) 16%, transparent); }
 .tok-pause { color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent); }
+.tok-voice { color: var(--teal); background: color-mix(in srgb, var(--teal) 14%, transparent); font-weight: 600; }
+.tok-mark, .tok-unmark { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
 .tok-speed { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
 .tok-comment { color: var(--muted); font-style: italic; }
 .tok-now { background: color-mix(in srgb, var(--amber) 40%, transparent); color: inherit; border-radius: 3px; }
@@ -324,3 +326,55 @@ select { padding-right: 24px; }
 .code-edit.is-processing .code-mirror { opacity: .55; }
 .code-edit.is-processing textarea { cursor: progress; }
 @keyframes fade-in { from { opacity: 0; } }
+
+/* transitions, voice passages and marks on the timeline */
+/* The transition sits in the top third of the slide block, above the lead-in handle, so both stay reachable. */
+.tl-trans { position: absolute; left: 0; top: 0; height: 38%; z-index: 3; cursor: pointer; border-bottom-right-radius: 4px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, transparent), color-mix(in srgb, var(--accent) 12%, transparent));
+  border-right: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+.tl-trans.none { background: transparent; border-right: none; }
+.tl-trans.none:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.tl-passage { position: absolute; height: 14px; border-radius: 4px; z-index: 2; cursor: pointer; overflow: hidden;
+  background: color-mix(in srgb, var(--teal) 30%, transparent); border: 1px solid color-mix(in srgb, var(--teal) 70%, transparent); }
+.tl-passage span { position: absolute; left: 5px; top: -1px; font-size: 10.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.tl-mark { position: absolute; border-radius: 5px; background: color-mix(in srgb, var(--red) 22%, var(--panel-2)); border: 1px solid color-mix(in srgb, var(--red) 65%, transparent); font-size: 11px; padding: 0 6px; display: flex; align-items: center; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.tl-mark.selected { box-shadow: 0 0 0 2px var(--red); }
+.tl-cue.kind-mark .diamond, .tl-cue.kind-unmark .diamond { background: var(--red); box-shadow: 0 0 0 1px var(--red); }
+
+/* Words tab: acronyms and names */
+.terms { display: flex; flex-direction: column; gap: 10px; }
+.terms-bar { align-items: center; flex-wrap: wrap; row-gap: 6px; }
+.seg button { white-space: nowrap; }
+.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+.seg button { background: transparent; color: var(--text-2); border: 0; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.seg button.active { background: var(--accent); color: var(--accent-ink); }
+.term { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; }
+.term.decided { background: var(--bg-2); }
+.term-head { display: flex; align-items: center; gap: 8px; }
+.term-text { font-size: 15px; }
+.term-where { font-size: 12px; }
+.term-state { font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; }
+.term-state.ok { color: var(--green); }
+.term-state.open { color: var(--amber); }
+.term-now { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+.term-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.term-opt { display: inline-flex; align-items: stretch; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+.term-opt.active { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.term-opt button { background: var(--panel-2); color: var(--text); border: 0; font: inherit; font-size: 12.5px; padding: 3px 9px; cursor: pointer; }
+.term-opt button:disabled { opacity: .5; cursor: default; }
+.term-opt .term-play { padding: 3px 6px; color: var(--text-2); border-left: 1px solid var(--line-2); }
+.term-opt .term-pick:hover:not(:disabled), .term-opt .term-play:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, var(--panel-2)); }
+.term-custom input { border: 0; background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; padding: 3px 8px; width: 150px; outline: none; }
+.term-custom .term-pick { border-left: 1px solid var(--line-2); }
+.linklike { background: none; border: 0; padding: 0 1px; color: var(--accent); cursor: pointer; font: inherit; }
+.linklike:disabled { color: var(--muted); }
+.term-reset { font-size: 12px; margin-left: 4px; }
+.lexicon-paste { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.lexicon-paste textarea { width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 12.5px; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; padding: 8px; }
+
+/* export dialog */
+.export-steps { margin: 12px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 14px; }
+.export-steps li { padding-left: 4px; }
+.export-steps .row { align-items: center; }
+.export-request { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; padding: 8px; font: inherit; font-size: 13px; }
+.export-message { margin: 6px 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-family: var(--mono); font-size: 12px; color: var(--text-2); user-select: text; }

@@ -10,6 +10,9 @@
  *   slidesync.elementAt(x, y)  element key under a stage point (preview selection)
  *   slidesync.highlight(key)   outline an element (preview), null to clear
  *
+ * Each slide gets a layer above it (marks, focus dimming) that moves with the slide, so slide
+ * transitions, camera moves and marks compose.
+ *
  * Injected by SlideSync; lessons never include it themselves. No dependencies.
  */
 (() => {
@@ -138,9 +141,16 @@
 
   // --- setup ---------------------------------------------------------------------------------
   let sections = [];
-  const slides = TL.slides.map((s) => ({ ...s, el: null, items: [], focusItems: [], css: [] }));
-  let dim = null;
+  const slides = TL.slides.map((s) => ({
+    ...s, marks: s.marks || [], transition: s.transition || null,
+    el: null, layer: null, dim: null, svg: null, items: [], focusItems: [], markItems: [], css: [], orig: {}, backdrop: null,
+  }));
+  let veil = null;
   let outline = null;
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  // Inline style properties the runtime sets on a slide; the lesson's own values are put back after.
+  const OWN_PROPS = ['transform', 'transform-origin', 'opacity', 'z-index', 'mask-image', '-webkit-mask-image',
+    'background-color', 'background-image', 'background-size', 'background-position', 'background-repeat'];
 
   function enterStartOf(node) {
     for (let n = node; n && n !== document.body; n = n.parentElement) {
@@ -158,6 +168,131 @@
   const itemsByKey = new Map();
   let cssAnims = [];
 
+  const opaque = (cs) => cs.backgroundImage !== 'none' || /^rgba?\(/.test(cs.backgroundColor) && !/,\s*0\)$/.test(cs.backgroundColor) && cs.backgroundColor !== 'transparent';
+
+  /** What shows behind a transparent slide (the page background), so a fading slide covers the one below. */
+  function backdropOf(section) {
+    if (opaque(getComputedStyle(section))) return null;
+    for (const host of [document.body, document.documentElement]) {
+      const cs = getComputedStyle(host);
+      if (opaque(cs)) {
+        return { 'background-color': cs.backgroundColor, 'background-image': cs.backgroundImage,
+          'background-size': cs.backgroundSize, 'background-position': cs.backgroundPosition, 'background-repeat': cs.backgroundRepeat };
+      }
+    }
+    return { 'background-color': '#ffffff' };
+  }
+
+  function setStyle(s, prop, value) {
+    for (const el of [s.el, s.layer]) {
+      if (el === s.layer && prop.startsWith('background')) continue;
+      if (value == null) {
+        const o = el === s.el ? s.orig[prop] : null;
+        if (o && o[0]) el.style.setProperty(prop, o[0], o[1]); else el.style.removeProperty(prop);
+      } else el.style.setProperty(prop, value, 'important');
+    }
+  }
+
+  // --- highlight marks ([mark id]) ---------------------------------------------------------------
+  /** The lines of text inside an element, in slide coordinates. */
+  function textLines(el, sr) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const lines = [];
+    for (const r of range.getClientRects()) {
+      if (r.width < 1 || r.height < 1) continue;
+      const mid = (r.top + r.bottom) / 2;
+      const line = lines.find((l) => Math.abs((l.top + l.bottom) / 2 - mid) < Math.min(l.bottom - l.top, r.height) / 2);
+      if (line) {
+        line.left = Math.min(line.left, r.left); line.right = Math.max(line.right, r.right);
+        line.top = Math.min(line.top, r.top); line.bottom = Math.max(line.bottom, r.bottom);
+      } else lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    }
+    lines.sort((a, b) => a.top - b.top);
+    return lines.map((l) => ({ x: l.left - sr.left, y: l.top - sr.top, w: l.right - l.left, h: l.bottom - l.top }));
+  }
+
+  function svgEl(tag, attrs) {
+    const n = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+
+  function makeMark(s, m) {
+    const target = s.el.querySelector(`[data-ss-el="${m.key}"]`);
+    if (!target) return null;
+    const sr = s.el.getBoundingClientRect();
+    const er = target.getBoundingClientRect();
+    const box = { x: er.left - sr.left, y: er.top - sr.top, w: er.width, h: er.height };
+    const lines = textLines(target, sr);
+    const text = lines.length ? lines.reduce((a, l) => ({
+      x: Math.min(a.x, l.x), y: Math.min(a.y, l.y), r: Math.max(a.r, l.x + l.w), b: Math.max(a.b, l.y + l.h),
+    }), { x: Infinity, y: Infinity, r: -Infinity, b: -Infinity }) : null;
+    const area = text && m.style !== 'box' && m.style !== 'circle' ? { x: text.x, y: text.y, w: text.r - text.x, h: text.b - text.y } : box;
+    const own = getComputedStyle(target).getPropertyValue('--ss-mark-color').trim();
+    const color = m.color || own || (m.style === 'highlight' ? '#ffd23f' : '#f2542d');
+    const g = svgEl('g', { opacity: '0' });
+    s.svg.appendChild(g);
+    const strokes = []; // {node, len}
+    const sweeps = []; // highlighter rectangles {node, w}
+    const stroke = (d, width) => {
+      const p = svgEl('path', { d, fill: 'none', stroke: color, 'stroke-width': String(width), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+      g.appendChild(p);
+      strokes.push({ node: p, len: p.getTotalLength() || 1 });
+    };
+    if (m.style === 'highlight') {
+      for (const l of (lines.length ? lines : [area])) {
+        const r = svgEl('rect', { x: String(l.x - 6), y: String(l.y + l.h * 0.06), height: String(l.h * 0.9), width: '0',
+          rx: String(Math.min(6, l.h * 0.15)), fill: color, 'fill-opacity': '0.42' });
+        g.appendChild(r);
+        sweeps.push({ node: r, w: l.w + 12 });
+      }
+    } else if (m.style === 'underline') {
+      for (const l of (lines.length ? lines : [area])) {
+        const sw = Math.max(4, Math.min(12, l.h * 0.11));
+        const y = l.y + l.h + sw * 0.9;
+        stroke(`M ${l.x - 2} ${y} L ${l.x + l.w + 2} ${y}`, sw);
+      }
+    } else if (m.style === 'box') {
+      const pad = 14, r = 14;
+      const x0 = area.x - pad, y0 = area.y - pad, x1 = area.x + area.w + pad, y1 = area.y + area.h + pad;
+      stroke(`M ${x0 + r} ${y0} L ${x1 - r} ${y0} Q ${x1} ${y0} ${x1} ${y0 + r} L ${x1} ${y1 - r} Q ${x1} ${y1} ${x1 - r} ${y1} ` +
+        `L ${x0 + r} ${y1} Q ${x0} ${y1} ${x0} ${y1 - r} L ${x0} ${y0 + r} Q ${x0} ${y0} ${x0 + r} ${y0}`, 5);
+    } else { // circle: an ellipse around the element, drawn once around with a small overlap
+      const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
+      const rx = area.w / 2 * 1.12 + 18, ry = area.h / 2 * 1.3 + 16;
+      const pts = [];
+      for (let i = 0; i <= 72; i++) {
+        const a = -Math.PI * 0.62 + (i / 72) * Math.PI * 2.08;
+        pts.push(`${(cx + rx * Math.cos(a)).toFixed(1)} ${(cy + ry * Math.sin(a)).toFixed(1)}`);
+      }
+      stroke('M ' + pts.join(' L '), 5);
+    }
+    const total = strokes.reduce((a, x) => a + x.len, 0) || sweeps.reduce((a, x) => a + x.w, 0) || 1;
+    for (const st of strokes) st.node.style.strokeDasharray = `${st.len} ${st.len}`;
+    return {
+      m,
+      apply(t) {
+        if (t < m.start - 1e-6 || (m.out && t >= m.end + m.outDuration)) { g.setAttribute('opacity', '0'); return [0, 0]; }
+        const p = m.in <= 0 ? 1 : clamp01((t - m.start) / m.in);
+        const fade = m.out && t > m.end ? 1 - clamp01((t - m.end) / m.outDuration) : 1;
+        let left = easeInOut(p) * total;
+        for (const st of strokes) {
+          const d = Math.max(0, Math.min(st.len, left));
+          st.node.style.strokeDashoffset = String(st.len - d);
+          st.node.style.visibility = d > 0 ? '' : 'hidden';
+          left -= st.len;
+        }
+        for (const sw of sweeps) {
+          sw.node.setAttribute('width', String(Math.max(0, Math.min(sw.w, left))));
+          left -= sw.w;
+        }
+        g.setAttribute('opacity', String(fade));
+        return [p, fade];
+      },
+    };
+  }
+
   function setup() {
     sections = Array.from(document.querySelectorAll('[data-ss-slide]'));
     slides.forEach((s) => { s.el = document.querySelector(`[data-ss-slide="${s.index}"]`); });
@@ -165,6 +300,17 @@
     const own = document.getAnimations().filter((a) => a.constructor && a.constructor.name === 'CSSAnimation');
     for (const s of slides) {
       if (!s.el) continue;
+      for (const p of OWN_PROPS) s.orig[p] = [s.el.style.getPropertyValue(p), s.el.style.getPropertyPriority(p)];
+      s.backdrop = backdropOf(s.el);
+      // A layer above each slide for its marks and the focus dimming; it moves with the slide.
+      s.layer = document.createElement('div');
+      s.layer.className = 'ss-layer ss-off';
+      s.svg = svgEl('svg', { width: String(W), height: String(H), viewBox: `0 0 ${W} ${H}`, class: 'ss-marks' });
+      s.layer.appendChild(s.svg);
+      s.dim = document.createElement('div');
+      s.dim.className = 'ss-dim';
+      s.layer.appendChild(s.dim);
+      document.body.appendChild(s.layer);
       for (const f of s.focus) {
         const target = s.el.querySelector(`[data-ss-el="${f.key}"]`);
         if (!target) continue;
@@ -182,6 +328,8 @@
         s.items.push(item);
         itemsByKey.set(e.key, item);
       }
+      // Marks are measured with every element in its final place (no animation applied yet).
+      for (const m of s.marks) { const mk = makeMark(s, m); if (mk) s.markItems.push(mk); }
     }
     for (const a of own) {
       const target = a.effect && a.effect.target;
@@ -195,9 +343,9 @@
       cssAnims.push({ a, slide: si, base, target });
       slides[si].css.push(cssAnims[cssAnims.length - 1]);
     }
-    dim = document.createElement('div');
-    dim.className = 'ss-dim';
-    document.body.appendChild(dim);
+    veil = document.createElement('div');
+    veil.className = 'ss-veil';
+    document.body.appendChild(veil);
     outline = document.createElement('div');
     outline.className = 'ss-outline';
     document.body.appendChild(outline);
@@ -205,6 +353,7 @@
 
   // --- seek ----------------------------------------------------------------------------------
   let current = -1;
+  let shown = [];
 
   function slideAt(t) {
     for (let i = slides.length - 1; i >= 0; i--) if (t >= slides[i].start - 1e-6) return i;
@@ -232,12 +381,11 @@
     return null;
   }
 
-  function applyFocus(s, fz) {
+  /** The camera transform of a focus (in slide coordinates), and the dimming around its element. */
+  function focusTransform(s, fz) {
     if (!fz || fz.z <= 0) {
-      s.el.style.removeProperty('transform');
-      s.el.style.removeProperty('transform-origin');
-      dim.style.opacity = '0';
-      return '';
+      s.dim.style.opacity = '0';
+      return { css: '', key: '' };
     }
     const { f, z } = fz;
     const r = f.rect;
@@ -248,28 +396,17 @@
     let ty = cy + (H / 2 - cy) * z - sc * cy;
     tx = Math.min(0, Math.max(W - sc * W, tx));
     ty = Math.min(0, Math.max(H - sc * H, ty));
-    s.el.style.setProperty('transform-origin', '0 0', 'important');
-    s.el.style.setProperty('transform', `translate(${tx}px, ${ty}px) scale(${sc})`, 'important');
-    const pad = 14;
-    dim.style.left = `${tx + sc * r.x - pad}px`;
-    dim.style.top = `${ty + sc * r.y - pad}px`;
-    dim.style.width = `${sc * r.w + 2 * pad}px`;
-    dim.style.height = `${sc * r.h + 2 * pad}px`;
-    dim.style.opacity = String(z);
-    return `f${f.key}:${z.toFixed(4)}`;
+    const pad = 14 / sc;
+    Object.assign(s.dim.style, {
+      left: `${r.x - pad}px`, top: `${r.y - pad}px`, width: `${r.w + 2 * pad}px`, height: `${r.h + 2 * pad}px`,
+      borderRadius: `${16 / sc}px`, opacity: String(z),
+    });
+    return { css: `translate(${tx}px, ${ty}px) scale(${sc})`, key: `f${f.key}:${z.toFixed(4)}` };
   }
 
-  function seek(t) {
-    t = Math.max(0, Math.min(t, TL.duration - 1e-4));
-    const si = slideAt(t);
-    if (si !== current) {
-      sections.forEach((el, i) => el.classList.toggle('ss-off', i !== si));
-      if (current >= 0 && slides[current] && slides[current].el) applyFocus(slides[current], null);
-      current = si;
-    }
-    const s = slides[si];
-    if (!s || !s.el) return `s${si}`;
-    let key = `s${si}`;
+  /** Put one slide into its state at time t. */
+  function slideState(s, t) {
+    let key = '';
     let moving = false;
     for (const it of s.items) {
       const [idx, p] = stateOf(it, t);
@@ -286,7 +423,93 @@
       const ct = c.a.effect.getComputedTiming();
       if (ct.endTime === Infinity || (ct.localTime > ct.delay && ct.localTime < ct.endTime)) moving = true;
     }
-    key += '|' + applyFocus(s, focusAt(s, t));
+    for (const mk of s.markItems) {
+      const [p, fade] = mk.apply(t);
+      key += `|m${p.toFixed(4)}:${fade.toFixed(4)}`;
+      if ((p > 0 && p < 1) || (fade > 0 && fade < 1)) moving = true;
+    }
+    return { key, moving, focus: focusAt(s, t) };
+  }
+
+  const scaleAbout = (k) => `translate(${W / 2}px, ${H / 2}px) scale(${k}) translate(${-W / 2}px, ${-H / 2}px)`;
+  const easeInOutSine = (p) => -(Math.cos(Math.PI * p) - 1) / 2;
+  const SOFT = 14; // soft edge of the wipe, in % of the width
+
+  /** Styles for the outgoing and the incoming slide at progress q of a transition. */
+  function transitionStyles(effect, q) {
+    const out = {}, inc = {};
+    let veilOpacity = 0;
+    if (effect === 'fade') {
+      inc.opacity = easeInOutSine(q); inc.backdrop = true;
+    } else if (effect === 'dip') {
+      if (q < 0.5) { inc.opacity = 0; veilOpacity = easeInOutSine(q * 2); } else { out.opacity = 0; veilOpacity = easeInOutSine((1 - q) * 2); }
+    } else if (effect.startsWith('push-')) {
+      const e = easeInOut(q);
+      const [dx, dy] = { 'push-left': [-W, 0], 'push-right': [W, 0], 'push-up': [0, -H], 'push-down': [0, H] }[effect];
+      out.transform = `translate(${dx * e}px, ${dy * e}px)`;
+      inc.transform = `translate(${-dx * (1 - e)}px, ${-dy * (1 - e)}px)`;
+    } else if (effect === 'zoom') {
+      const e = easeInOutSine(q);
+      out.transform = scaleAbout(1 + 0.1 * e);
+      inc.transform = scaleAbout(0.94 + 0.06 * easeOutQuint(q));
+      inc.opacity = e; inc.backdrop = true;
+    } else if (effect === 'wipe') {
+      const x = -SOFT + (100 + SOFT) * easeInOut(q);
+      inc.mask = `linear-gradient(90deg, #000 ${x.toFixed(3)}%, transparent ${(x + SOFT).toFixed(3)}%)`;
+      inc.backdrop = true;
+    }
+    return { out, inc, veil: veilOpacity };
+  }
+
+  function place(s, focusCss, extra, z) {
+    const tf = [extra.transform || '', focusCss].filter(Boolean).join(' ');
+    setStyle(s, 'transform-origin', tf ? '0 0' : null);
+    setStyle(s, 'transform', tf || null);
+    setStyle(s, 'opacity', extra.opacity != null ? String(extra.opacity) : null);
+    setStyle(s, 'mask-image', extra.mask || null);
+    setStyle(s, '-webkit-mask-image', extra.mask || null);
+    for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat']) {
+      setStyle(s, p, extra.backdrop && s.backdrop && s.backdrop[p] ? s.backdrop[p] : null);
+    }
+    s.el.style.setProperty('z-index', String(z), 'important');
+    s.layer.style.zIndex = String(z + 1);
+  }
+
+  function seek(t) {
+    t = Math.max(0, Math.min(t, TL.duration - 1e-4));
+    const si = slideAt(t);
+    const s = slides[si];
+    const prev = si > 0 && s.transition && t < s.start + s.transition.duration ? slides[si - 1] : null;
+    const now = prev ? [si - 1, si] : [si];
+    if (now.join() !== shown.join()) {
+      for (const i of shown) {
+        const o = slides[i];
+        if (!now.includes(i) && o && o.el) { place(o, '', {}, 1); setStyle(o, 'z-index', null); o.dim.style.opacity = '0'; }
+      }
+      sections.forEach((el, i) => el.classList.toggle('ss-off', !now.includes(i)));
+      slides.forEach((o, i) => { if (o.layer) o.layer.classList.toggle('ss-off', !now.includes(i)); });
+      shown = now;
+    }
+    current = si;
+    if (!s || !s.el) return `s${si}`;
+    let key = `s${si}`;
+    let moving = false;
+    let tr = null;
+    if (prev && prev.el) {
+      const q = clamp01((t - s.start) / s.transition.duration);
+      tr = transitionStyles(s.transition.effect, q);
+      const ps = slideState(prev, s.start - 1e-4);
+      const pf = focusTransform(prev, ps.focus);
+      place(prev, pf.css, tr.out, 1);
+      key += `|P${ps.key}|${pf.key}|T${q.toFixed(4)}`;
+      moving = true;
+    }
+    const cs = slideState(s, t);
+    const cf = focusTransform(s, cs.focus);
+    place(s, cf.css, tr ? tr.inc : {}, 3);
+    veil.style.opacity = tr ? String(tr.veil) : '0';
+    key += cs.key + '|' + cf.key;
+    moving = moving || cs.moving;
     return moving ? `${key}|t${t.toFixed(4)}` : key;
   }
 

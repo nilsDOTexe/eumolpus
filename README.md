@@ -65,13 +65,18 @@ you. Setup takes about five minutes: [copilot/README.md](copilot/README.md).
 2. **Check:** the **Check** tab lists anything that would go wrong: a step without its
    `[click]`, a missing image, a file from the internet, text that doesn't fit the slide, narration
    that's too fast. Click an entry to jump there.
-3. **Watch and tune:** press <kbd>Space</kbd> to play. Fix the timing on the timeline (below) and
+3. **Acronyms:** the **Words** tab lists every acronym and unknown name in the narration (SAP, KPI,
+   LOTO, product names), says how Kokoro pronounces it now, and plays it in its sentence. One click
+   decides: spell it out (S-A-P), say it as a word, "sounds like …", or keep it. Decide for
+   **All lessons** and it goes into your company's pronunciation list, so the next lesson already
+   gets it right.
+4. **Watch and tune:** press <kbd>Space</kbd> to play. Fix the timing on the timeline (below) and
    the narration text in the **Edit** tab. After **Apply**, Kokoro speaks every passage whose text
    changed again, in full (a passage runs up to the next `[pause]`), so the voice flows naturally.
    That takes a few seconds; the title bar, the preview and the narration panel show it with a
    running timer, and everything updates when it's done. Moving cues or changing pauses needs no
    new speech and is instant.
-4. **Render:** **Render** → choose 720p, 1080p or 4K → **Render video**. You get:
+5. **Render:** **Render** → choose 720p, 1080p or 4K → **Render video**. You get:
 
    | File | What it is |
    |---|---|
@@ -82,21 +87,25 @@ you. Setup takes about five minutes: [copilot/README.md](copilot/README.md).
 
    After a change, only the slides that changed are rendered again.
 
-**Bigger changes:** click **HTML** to download the lesson with all your timeline changes, change
-it (by hand, or attach it in the Copilot chat), and **Upload** it again. Studio shows what changed
-(slides, narration, files) before it applies the new version. Every version is kept in
-**History**, where you can restore or download it.
+**Bigger changes with Copilot:** Copilot still has the version you uploaded, and Studio stores every
+change in the HTML. So click **Export**: download the current version (with all your timeline
+changes), write what Copilot should change, and copy the ready-made message. It tells Copilot to
+continue from this file and keep your changes, and lists the open problems from the Check tab.
+Attach the file in the Copilot chat, paste the message, and **Upload** the file Copilot gives
+back. Studio shows what changed (slides, narration, files) before it applies the new version.
+Every version is kept in **History**, where you can restore or download it.
 
 ## The timeline
 
 | Track | What you can do |
 |---|---|
-| **Slides** | Click a slide for its settings. Drag the hatched start or end to change the silence before or after its narration. Double-click to jump to it. |
-| **Voice** | The narration waveform. Pauses are hatched blocks: drag their end to change the length, click them to change or remove them. |
-| **Words** | Every word at the moment it's spoken. Click a word to insert a pause before it, fix its pronunciation, or (with an element selected in the preview) show, hide or zoom to that element there. Shift-click a second word to change the speed of a passage. |
-| **Cues** | One ◆ per `[click]`, `[show]`, `[hide]`, `[focus]`. Drag it onto another word; hold <kbd>Alt</kbd> to place it freely in time. Right-click to shift it in seconds or remove it. |
+| **Slides** | Click a slide for its settings. The blue strip at a slide's start is its transition: click it to choose another one (fade, dip to black, push, zoom, soft wipe, or a cut), drag its end for the length. Drag the hatched start or end to change the silence before or after its narration. Double-click to jump to it. |
+| **Voice** | The narration waveform. Pauses are hatched blocks: drag their end to change the length, click them to change or remove them. Passages spoken by a second voice are labelled with its name: click to change the voice. |
+| **Words** | Every word at the moment it's spoken. Click a word to insert a pause before it, fix its pronunciation, speak it (or a Shift-clicked passage) with another voice, or (with an element selected in the preview) show, hide, mark or zoom to that element there. Shift-click a second word to change the speed of a passage. |
+| **Cues** | One ◆ per `[click]`, `[show]`, `[hide]`, `[focus]`, `[mark]`. Drag it onto another word; hold <kbd>Alt</kbd> to place it freely in time. Right-click to shift it in seconds or remove it. |
 | **Animations** | One bar per element and animation. Drag the right end for its duration, drag the bar to delay it after its cue, right-click to choose another effect or when it leaves. Your own CSS animations are shown too. |
 | **Camera** | `[focus]` zooms. |
+| **Marks** | `[mark]` highlights: underline, box, circle or highlighter. Right-click the element's bar for the style. |
 
 Click an element in the preview to select it. Every change is saved in the HTML right away and can
 be undone.
@@ -111,9 +120,11 @@ be undone.
 | <kbd>Ctrl</kbd>+wheel | Zoom the timeline |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Apply the narration text |
 
-**Pronunciation:** click a word → **Pronunciation…**, and write how it sounds (`sequel` for SQL)
-or give Kokoro phonemes (`/kˈOkəɹO/`), for this lesson or for all lessons. The list for all
-lessons is in **Settings**, together with the default voice and speed.
+**Pronunciation:** the **Words** tab covers acronyms and names. For any other word, click it in the
+timeline → **Pronunciation…**, and write how it sounds (`sequel` for SQL) or give Kokoro phonemes
+(`/kˈOkəɹO/`), for this lesson or for all lessons. The list for all lessons is in **Settings**,
+together with the default voice and speed: paste a list from your company glossary there
+(`SAP = S A P`, one per line), or download it to share with colleagues.
 
 ## Lesson format
 
@@ -136,7 +147,8 @@ A lesson is plain HTML with your own CSS. SlideSync needs three things:
 
 - `<section data-slide>` is one slide on a 1920 × 1080 stage;
 - `<aside data-narration>` is what Kokoro says;
-- `data-step`, `data-enter`, `[click]`, `[show id]`, `[focus id]`, `[pause]` and friends say
+- `data-step`, `data-enter`, `data-transition`, `[click]`, `[show id]`, `[mark id]`, `[focus id]`,
+  `[voice …]`, `[pause]` and friends say
   what appears when.
 
 The complete reference, for people and for Copilot: [docs/FORMAT.md](docs/FORMAT.md). A full

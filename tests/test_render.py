@@ -28,13 +28,14 @@ def test_render_example_incrementally(example, tmp_path, chromium):
     assert third.rendered_slides == 1 and third.cached_slides == 4
 
 
-def test_segment_hashes_depend_on_the_slide_only(example):
+def test_segment_hashes_depend_on_the_slide_and_its_transition(example):
     p = Project(example)
     tl = p.narrate(FakeEngine())
     a = segment_hashes(p, tl, 1080, 18)
     p.save_source(p.source().replace("four rules apply", "four simple rules apply"))
     b = segment_hashes(p, p.narrate(FakeEngine()), 1080, 18)
-    assert [x == y for x, y in zip(a, b)] == [True, True, False, True, True]
+    # Slide 4 starts with a transition from slide 3, so it shows slide 3 for a moment.
+    assert [x == y for x, y in zip(a, b)] == [True, True, False, False, True]
 
 
 def test_runtime_seeks_deterministically(example, chromium):
@@ -78,6 +79,25 @@ def test_runtime_seeks_deterministically(example, chromium):
         css = pg.evaluate("slidesync.cssAnimations()")
         assert css and css[0]["name"] == "pulse" and css[0]["duration"] is None
         assert pg.evaluate("slidesync.layoutReport()") == []
+
+        # Transitions: both slides show while slide 4 pushes slide 3 out, then only slide 4.
+        s4 = tl["slides"][3]
+        visible = "() => [...document.querySelectorAll('[data-ss-slide]')].filter(e => !e.classList.contains('ss-off')).length"
+        pg.evaluate("t => slidesync.seek(t)", s4["start"] + s4["transition"]["duration"] / 2)
+        assert pg.evaluate(visible) == 2
+        assert "translate(" in pg.evaluate("() => document.querySelector('[data-ss-slide=\"3\"]').style.transform")
+        pg.evaluate("t => slidesync.seek(t)", s4["start"] + s4["transition"]["duration"] + 0.1)
+        assert pg.evaluate(visible) == 1
+        assert pg.evaluate("() => document.querySelector('[data-ss-slide=\"3\"]').style.transform") == ""
+
+        # Marks: drawn after their cue, not before.
+        m = tl["slides"][2]["marks"][0]
+        dash = "() => getComputedStyle(document.querySelector('.ss-marks path')).strokeDashoffset"
+        pg.evaluate("t => slidesync.seek(t)", m["start"] - 0.05)
+        assert pg.evaluate("() => document.querySelector('.ss-marks g').getAttribute('opacity')") == "0"
+        pg.evaluate("t => slidesync.seek(t)", m["start"] + m["in"] + 0.1)
+        assert pg.evaluate(dash) in ("0", "0px")
+        assert errors == []
         assert pg.evaluate("window.__evil === undefined")
         b.close()
     assert not errors, errors

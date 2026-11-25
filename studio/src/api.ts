@@ -1,5 +1,5 @@
 import type {
-  EditCommand, HistoryEntry, Job, LessonState, LessonSummary, RenderInfo, UploadDiff, Voice,
+  EditCommand, HistoryEntry, Job, LessonState, LessonSummary, RenderInfo, Term, UploadDiff, Voice,
 } from './types';
 
 export class ApiError extends Error {
@@ -69,6 +69,7 @@ export const api = {
   render: (id: string, height: number) => call<Job>('POST', `${L(id)}/render`, { height }),
   renders: (id: string) => call<RenderInfo[]>('GET', `${L(id)}/renders`),
   deleteRender: (id: string, rid: string) => call('DELETE', `${L(id)}/renders/${rid}`),
+  terms: (id: string) => call<{ terms: Term[] }>('GET', `${L(id)}/terms`),
   peaks: (id: string) => call<{ perSecond: number; peaks: number[] }>('GET', `${L(id)}/peaks`),
   jobs: (lesson?: string) => call<Job[]>('GET', '/api/jobs' + (lesson ? `?lesson=${lesson}` : '')),
   cancelJob: (jobId: string) => call('POST', `/api/jobs/${jobId}/cancel`),

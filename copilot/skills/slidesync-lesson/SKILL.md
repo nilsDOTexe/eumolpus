@@ -37,10 +37,13 @@ Design rules, so the video looks professional:
 - Draw icons and illustrations as **inline SVG** (simple shapes, the lesson's colors). If you create image files, put them in a `media/` folder and refer to them as `media/name.png`.
 - Every point that the narration introduces gets `data-step` and appears on its `[click]`. Titles may enter at the slide start with `data-enter` and a small `data-delay`.
 - Use the effects with taste: `slide-up` or `fade` for most points, `pop` for a callout, `draw` for an SVG diagram, `zoom` for a big number, `type` for one short closing line. `[focus id]` once or twice in a lesson for a detail worth zooming into.
+- Transitions: set one calm transition for the whole lesson on `<html>` (`data-transition="fade"`), and `data-transition="dip"` on a slide that starts a new chapter. Use `push-left` only for a sequence of slides that belong together. Never mix many different transitions.
+- Marks: `[mark id]` when the narration refers back to something already on the slide ("this number", "the second rule"), at most two or three per slide. Use `data-mark="highlight"` for a phrase in a sentence, `circle` for a number or icon, the default (underline or box) otherwise.
+- Two speakers: only if the user asks for a dialogue or interview. Then use `[voice am_michael] … [/voice]` (or another voice from FORMAT.md) for the second speaker and keep each passage to a few sentences.
 
 Narration rules:
 
-- English, spoken style: short sentences, active voice, "you". Write numbers and abbreviations as they are spoken.
+- English, spoken style: short sentences, active voice, "you". Write numbers as they are spoken. Leave company acronyms as they are written (SAP, KPI): the user decides their pronunciation once in SlideSync's Words tab.
 - One `[click]` per step, placed just before the words that introduce the point.
 - 40 to 120 words per slide.
 
@@ -70,7 +73,8 @@ This writes `lesson.zip` with the HTML and every file it uses (only if the check
 
 ## Changing a lesson
 
-- If the user uploads a `lesson.html` (for example downloaded from SlideSync Studio), **edit that file** instead of writing a new one: Studio stores timing tweaks in it (`[click +0.3]`, `[pause 0.5]`, `data-duration`, `data-delay`, `data-lead-in`, `data-tail`). Keep every one of them that belongs to a part you don't change.
+- If the user uploads a `lesson.html` (usually exported from SlideSync Studio with **Export → for Copilot**), it is the **newest version**: edit that file, not one you wrote earlier in this chat. Studio stores the user's tweaks in it (`[click +0.3]`, `[pause 0.5]`, `[voice …]`, `[mark …]`, `data-duration`, `data-delay`, `data-lead-in`, `data-tail`, `data-transition`, `data-mark`). Keep every one of them that belongs to a part you don't change.
+- The export comes with a message that lists the problems SlideSync found. Fix those as well as what the user asks for.
 - Change only what the user asks for, check again (step 4) and deliver again (step 5).
 
 ## Checking a lesson

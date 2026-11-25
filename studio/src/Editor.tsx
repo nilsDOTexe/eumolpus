@@ -4,20 +4,22 @@ import { Clock, useClock } from './clock';
 import { useServerEvents } from './events';
 import { navigate } from './nav';
 import { CheckPanel, HistoryPanel, Inspector, NarrationPanel, PronunciationDialog, RendersPanel, UploadDialog } from './Panels';
+import { ExportDialog } from './ExportDialog';
 import { Preview } from './Preview';
+import { TermsPanel } from './Terms';
 import { Timeline, type Selection } from './Timeline';
 import { fmtTime, slideAt } from './timelineMath';
 import type { CssAnimation, EditCommand, Job, LayoutIssue, LessonState, UploadDiff } from './types';
 import { Button, Elapsed, Icon, Progress, Spinner, toast } from './ui';
 
-type Tab = 'edit' | 'check' | 'renders' | 'history';
+type Tab = 'edit' | 'words' | 'check' | 'renders' | 'history';
 
 /** What the server is doing after a change; shown in the title bar, the preview and the narration panel. */
 export type Processing = { label: string; speaking: boolean; since: number; slide: number | null };
 
 /** Edits that make Kokoro speak again (new text, voice or speed). The others only re-time. */
 function speaks(cmd: EditCommand): boolean {
-  if (cmd.op === 'setNarration' || cmd.op === 'setSpeed') return true;
+  if (['setNarration', 'setSpeed', 'setVoice', 'setPassageVoice', 'removePassage'].includes(cmd.op)) return true;
   if (cmd.op === 'setSlideAttr' || cmd.op === 'setLessonAttr') return cmd.name === 'voice' || cmd.name === 'speed';
   return false;
 }
@@ -38,6 +40,7 @@ export function Editor({ id }: { id: string }) {
   const [report, setReport] = useState<{ css: CssAnimation[]; layout: LayoutIssue[] }>({ css: [], layout: [] });
   const [upload, setUpload] = useState<UploadDiff | null>(null);
   const [say, setSay] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [version, setVersion] = useState(0); // bumps when renders/history should reload
   const clock = useMemo(() => new Clock(), []);
   const audio = useRef<HTMLAudioElement>(null);
@@ -196,6 +199,7 @@ export function Editor({ id }: { id: string }) {
   }
 
   const errors = state.issues.filter((i) => i.level === 'error').length;
+  const openTerms = Number(state.issues.find((i) => i.kind === 'terms')?.message.match(/^\d+/)?.[0] ?? 0);
   const warnings = state.issues.length - errors + report.layout.length;
   const slide = tl?.slides[Math.min(focusSlide, (tl?.slides.length ?? 1) - 1)];
 
@@ -221,7 +225,7 @@ export function Editor({ id }: { id: string }) {
         <div className="topbar-spacer" />
         <Button icon="undo" variant="ghost" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!state.history.undo || busy} onClick={() => step(-1)} />
         <Button icon="redo" variant="ghost" aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" disabled={!state.history.redo || busy} onClick={() => step(1)} />
-        <a className="btn btn-ghost" href={urls.download(id)} title="Download the HTML with all timeline edits"><Icon name="download" size={17} /><span>HTML</span></a>
+        <Button icon="export" variant="ghost" onClick={() => setExporting(true)} title="Download the current version with all your edits, and a message for Copilot">Export</Button>
         <Button icon="upload" variant="ghost" onClick={() => fileInput.current?.click()} title="Upload a new version of this lesson">Upload</Button>
         <input ref={fileInput} type="file" accept=".html,.htm,.zip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f); e.target.value = ''; }} />
         <Button icon="film" variant="primary" onClick={() => setTab('renders')} disabled={!tl}>{renderJob ? `Rendering ${Math.round(renderJob.progress * 100)}%` : 'Render'}</Button>
@@ -249,6 +253,9 @@ export function Editor({ id }: { id: string }) {
           <aside className="side">
             <nav className="tabs">
               <button type="button" className={tab === 'edit' ? 'active' : ''} onClick={() => setTab('edit')}>Edit</button>
+              <button type="button" className={tab === 'words' ? 'active' : ''} onClick={() => setTab('words')} title="Acronyms and names: how Kokoro says them">
+                Words {openTerms > 0 && <span className="badge warn">{openTerms}</span>}
+              </button>
               <button type="button" className={tab === 'check' ? 'active' : ''} onClick={() => setTab('check')}>
                 Check {errors > 0 ? <span className="badge bad">{errors}</span> : warnings > 0 ? <span className="badge warn">{warnings}</span> : <Icon name="check" size={14} />}
               </button>
@@ -262,7 +269,9 @@ export function Editor({ id }: { id: string }) {
                   <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} lastResult={saved} />
                 </>
               )}
-              {tab === 'check' && <CheckPanel issues={state.issues} layout={report.layout} tl={tl} onGo={(s, key) => {
+              {tab === 'words' && <TermsPanel lessonId={id} voice={tl.slides[0]?.voice ?? 'af_heart'} version={tl.inputs}
+                onGo={(n) => { if (tl.slides[n - 1]) clock.seek(tl.slides[n - 1].start + Math.min(1, tl.slides[n - 1].duration / 2)); }} />}
+              {tab === 'check' && <CheckPanel issues={state.issues} layout={report.layout} tl={tl} onTerms={() => setTab('words')} onGo={(s, key) => {
                 if (s && tl.slides[s - 1]) clock.seek(tl.slides[s - 1].start + Math.min(1, tl.slides[s - 1].duration / 2));
                 if (key !== null) pickInPreview(key);
               }} />}
@@ -290,6 +299,7 @@ export function Editor({ id }: { id: string }) {
         </div>
       )}
       {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setState(s); setNarrateJob(s.narrating); setVersion((v) => v + 1); }} />}
+      {exporting && <ExportDialog id={id} state={state} layout={report.layout} onClose={() => setExporting(false)} />}
       {say && slide && <PronunciationDialog lessonId={id} word={say} voice={slide.voice} onClose={() => setSay(null)} />}
     </div>
   );

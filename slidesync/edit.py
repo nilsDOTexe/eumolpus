@@ -11,17 +11,17 @@ import re
 from typing import Optional
 
 from .lesson import Lesson, parse_lesson, replace, set_attr
-from .narration import NarrationError, format_cue, format_pause, parse_narration
-from .timeline import EFFECTS
+from .narration import NarrationError, Voice, format_cue, format_pause, parse_narration
+from .timeline import EFFECTS, MARKS, MAX_TRANSITION, TRANSITIONS
 
 
 class EditError(ValueError):
     pass
 
 
-SLIDE_ATTRS = {"lead-in", "tail", "voice", "speed"}
-LESSON_ATTRS = {"voice", "speed"}
-ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step"}
+SLIDE_ATTRS = {"lead-in", "tail", "voice", "speed", "transition", "transition-duration"}
+LESSON_ATTRS = {"voice", "speed", "transition", "transition-duration"}
+ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step", "mark", "mark-color"}
 
 
 def apply(source: str, timeline: dict, cmd: dict) -> tuple[str, str]:
@@ -166,11 +166,11 @@ def remove_cue(lesson, timeline, cmd):
 def add_cue(lesson, timeline, cmd):
     slide, ts = _slide(lesson, timeline, cmd)
     kind = cmd.get("kind")
-    if kind not in ("show", "hide", "focus", "unfocus"):
-        raise EditError("kind must be show, hide, focus or unfocus.")
+    if kind not in ("show", "hide", "focus", "unfocus", "mark", "unmark"):
+        raise EditError("kind must be show, hide, focus, unfocus, mark or unmark.")
     source = lesson.source
     target = None
-    if kind != "unfocus":
+    if kind != "unfocus" and not (kind == "unmark" and cmd.get("key") is None):
         el = slide.element(cmd.get("key")) if isinstance(cmd.get("key"), int) else None
         if el is None:
             raise EditError("Unknown element.")
@@ -246,6 +246,74 @@ def set_speed(lesson, timeline, cmd):
     return _set_raw(lesson, slide, raw), f"Change speed, slide {slide.number}"
 
 
+def _voice_name(cmd: dict) -> str:
+    from .models import VOICES
+
+    v = cmd.get("voice")
+    if v not in VOICES:
+        raise EditError(f"Unknown voice {v!r}.")
+    return v
+
+
+def _voice_markers(raw: str) -> list:
+    return [it for it in parse_narration(raw).items if isinstance(it, Voice)]
+
+
+def set_voice(lesson, timeline, cmd):
+    """Speak the selected words with another voice: [voice x] … [/voice]."""
+    slide, ts = _slide(lesson, timeline, cmd)
+    raw = lesson.narration_raw(slide)
+    w1, w2 = cmd.get("from"), cmd.get("to")
+    words = ts["words"]
+    if not all(isinstance(w, int) and 0 <= w < len(words) for w in (w1, w2)) or w1 > w2:
+        raise EditError("Select the words to change.")
+    a, b = words[w1]["src"], words[w2]["srcEnd"]
+    while b < len(raw) and raw[b] in ".,;:!?…\"'”’)":  # keep the sentence's punctuation inside
+        b += 1
+    for m in _voice_markers(raw):
+        if a <= m.span[0] < b:
+            raise EditError("The selection already contains a voice change.")
+    opened = None
+    for m in _voice_markers(raw):
+        if m.span[0] < a:
+            opened = m if m.value is not None else None
+    if opened is not None:
+        raise EditError("These words are already spoken by another voice. Change that passage instead.")
+    voice = _voice_name(cmd)
+    raw = raw[:a] + f"[voice {voice}] " + raw[a:b] + " [/voice]" + raw[b:]
+    return _set_raw(lesson, slide, raw), f"Change voice, slide {slide.number}"
+
+
+def _passage(raw: str, cmd: dict):
+    markers = _voice_markers(raw)
+    k = cmd.get("passage")
+    opens = [i for i, m in enumerate(markers) if m.value is not None]
+    if not isinstance(k, int) or not 0 <= k < len(opens):
+        raise EditError("Unknown voice passage.")
+    i = opens[k]
+    close = markers[i + 1] if i + 1 < len(markers) and markers[i + 1].value is None else None
+    return markers[i], close
+
+
+def set_passage_voice(lesson, timeline, cmd):
+    slide, _ = _slide(lesson, timeline, cmd)
+    raw = lesson.narration_raw(slide)
+    opener, _close = _passage(raw, cmd)
+    a, b = opener.span
+    raw = raw[:a] + f"[voice {_voice_name(cmd)}]" + raw[b:]
+    return _set_raw(lesson, slide, raw), f"Change voice, slide {slide.number}"
+
+
+def remove_passage(lesson, timeline, cmd):
+    slide, _ = _slide(lesson, timeline, cmd)
+    raw = lesson.narration_raw(slide)
+    opener, close = _passage(raw, cmd)
+    if close is not None:
+        raw, _, _ = _remove(raw, *close.span)
+    raw, _, _ = _remove(raw, *opener.span)
+    return _set_raw(lesson, slide, raw), f"Back to the slide's voice, slide {slide.number}"
+
+
 def set_slide_attr(lesson, timeline, cmd):
     slide, _ = _slide(lesson, timeline, cmd)
     name = cmd.get("name")
@@ -287,6 +355,20 @@ def _value(cmd: dict, name: str) -> Optional[str]:
         return f"{_float(cmd, 'value', 0, 30):g}"
     if name == "speed":
         return f"{_float(cmd, 'value', 0.5, 2):g}"
+    if name == "transition-duration":
+        return f"{_float(cmd, 'value', 0, MAX_TRANSITION):g}"
+    if name == "transition":
+        if v not in TRANSITIONS:
+            raise EditError(f"Unknown transition {v!r}.")
+        return v
+    if name == "mark":
+        if v not in MARKS:
+            raise EditError(f"Unknown mark {v!r}.")
+        return v
+    if name == "mark-color":
+        if not re.fullmatch(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d\s.,%]+\)", str(v)):
+            raise EditError("Use a CSS colour such as #e5484d.")
+        return str(v)
     if name in ("out", "step"):
         if not str(v).isdigit() or int(v) < 1:
             raise EditError(f"{name} must be a step number.")
@@ -314,6 +396,9 @@ OPS = {
     "setPause": set_pause,
     "removePause": remove_pause,
     "setSpeed": set_speed,
+    "setVoice": set_voice,
+    "setPassageVoice": set_passage_voice,
+    "removePassage": remove_passage,
     "setSlideAttr": set_slide_attr,
     "setLessonAttr": set_lesson_attr,
     "setElementAttr": set_element_attr,

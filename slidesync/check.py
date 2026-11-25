@@ -14,10 +14,14 @@ from typing import List, Optional
 from urllib.parse import unquote, urlsplit
 
 from .lesson import Lesson, LessonError, is_external, is_local_ref, parse_lesson
-from .narration import NarrationError, line_col, parse_narration
+from .narration import NarrationError, Voice, line_col, parse_narration
+
+SETTINGS = ("data-voice", "data-speed", "data-lead-in", "data-tail", "data-transition", "data-transition-duration")
 
 EFFECT_NAMES = ("fade", "appear", "wipe", "slide-left", "slide-right", "slide-up", "slide-down", "zoom", "pop",
                 "draw", "type")
+TRANSITION_NAMES = ("none", "fade", "dip", "push-left", "push-right", "push-up", "push-down", "zoom", "wipe")
+MARK_NAMES = ("underline", "box", "circle", "highlight")
 WPM_FAST, WPM_SLOW = 200, 110
 LONG_SLIDE = 180.0
 
@@ -103,7 +107,7 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
             add("warning", f"id \"{ident}\" is used {len(where)} times (slides {', '.join(map(str, where))}). "
                            "Cues refer to the element on their own slide.")
 
-    for name in ("data-voice", "data-speed", "data-lead-in", "data-tail"):
+    for name in SETTINGS:
         _check_setting(lesson.html_attrs.get(name), name, None, lesson.html_tag[0] if lesson.html_tag else None,
                        add)
     if lesson.html_attrs.get("data-size") and lesson.size == (1920, 1080) and \
@@ -112,7 +116,7 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
 
     for s in lesson.slides:
         n = s.number
-        for name in ("data-voice", "data-speed", "data-lead-in", "data-tail"):
+        for name in SETTINGS:
             _check_setting(s.attrs.get(name), name, n, s.start, add)
         if s.narration_count > 1:
             add("error", "More than one <aside data-narration> on this slide. Use one per slide.", n, s.start)
@@ -131,6 +135,13 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
             if narr is not None and not narr.spoken_text and not any(c for c in narr.items):
                 add("warning", "The narration is empty: the slide shows silently for its lead-in and tail.", n,
                     s.narration[0])
+            if narr is not None:
+                from .models import VOICES
+
+                for it in narr.items:
+                    if isinstance(it, Voice) and it.value is not None and it.value not in VOICES:
+                        add("error", f"[voice {it.value}]: unknown voice. Examples: af_heart, am_michael, bf_emma, "
+                                     "bm_george.", n, s.narration[0] + it.span[0])
         clicks = narr.clicks if narr else None
 
         steps = {}
@@ -185,7 +196,11 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
                     not (el.id and narr and any(c.kind == "hide" and c.target == el.id for c in narr.cues)):
                 add("warning", f"<{el.tag}> has data-exit but never leaves: add data-out=\"n\" or a [hide id] cue.",
                     n, el.start, el.key)
-            if el.attr("data-enter", ) is not None and el.attr("data-enter").strip().lower() == "draw" and \
+            mark = el.attr("data-mark")
+            if mark is not None and mark.strip().lower() not in MARK_NAMES:
+                add("error", f"<{el.tag}> data-mark=\"{mark}\": unknown mark. Use one of: {', '.join(MARK_NAMES)}.",
+                    n, el.start, el.key)
+            if el.attr("data-enter") is not None and el.attr("data-enter").strip().lower() == "draw" and \
                     el.tag != "svg":
                 add("warning", f"<{el.tag}> data-enter=\"draw\" works on <svg> elements; this one wipes in instead.",
                     n, el.start, el.key)
@@ -233,6 +248,13 @@ def _check_setting(v, name, slide, pos, add) -> None:
     elif name == "data-speed":
         if not _number(v, 0.5, 2.0):
             add("error", f"{name}=\"{v}\": must be a number from 0.5 to 2.", slide, pos)
+    elif name == "data-transition":
+        if v.strip().lower() not in TRANSITION_NAMES:
+            add("error", f"{name}=\"{v}\": unknown transition. Use one of: {', '.join(TRANSITION_NAMES)}.", slide,
+                pos)
+    elif name == "data-transition-duration":
+        if not _number(v, 0, 3):
+            add("error", f"{name}=\"{v}\": must be seconds from 0 to 3.", slide, pos)
     elif not _number(v, 0, 30):
         add("error", f"{name}=\"{v}\": must be seconds from 0 to 30.", slide, pos)
 

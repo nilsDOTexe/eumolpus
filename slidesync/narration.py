@@ -34,8 +34,8 @@ class Text:
 
 @dataclass
 class Cue:
-    kind: str  # click | show | hide | focus | unfocus
-    target: Optional[str]  # element id for show/hide/focus
+    kind: str  # click | show | hide | focus | unfocus | mark | unmark
+    target: Optional[str]  # element id for show/hide/focus/mark (optional for unmark)
     offset: float  # seconds, added to the time of the word the cue sits before
     span: Span
 
@@ -52,10 +52,17 @@ class Speed:
     span: Span
 
 
-Item = Union[Text, Cue, Pause, Speed]  # not "|": the Copilot sandbox may run Python < 3.10
+@dataclass
+class Voice:
+    value: Optional[str]  # Kokoro voice id; None ends the passage ([/voice])
+    span: Span
 
-CUE_KINDS = ("click", "show", "hide", "focus", "unfocus")
-TARGETED = ("show", "hide", "focus")
+
+Item = Union[Text, Cue, Pause, Speed, Voice]  # not "|": the Copilot sandbox may run Python < 3.10
+
+CUE_KINDS = ("click", "show", "hide", "focus", "unfocus", "mark", "unmark")
+TARGETED = ("show", "hide", "focus", "mark")
+VOICE_RE = re.compile(r"^[a-z]{2}_[a-z]+$")
 DEFAULT_PAUSE = 1.0
 SPEED_RANGE = (0.5, 2.0)
 
@@ -159,7 +166,8 @@ def parse_narration(raw: str) -> Narration:
             while it.text and it.text[-1] in " \n":
                 it.text, it.src = it.text[:-1], it.src[:-1]
     items = [it for it in items if not (isinstance(it, Text) and not it.text)]
-    _check_speed_nesting(items)
+    _check_nesting(items, Speed, "speed", "[speed …]")
+    _check_nesting(items, Voice, "voice", "[voice …]")
     return Narration(raw, items)
 
 
@@ -175,10 +183,13 @@ def _marker(m: "re.Match[str]") -> Item:
                 raise NarrationError(f"{text}: [{word} …] needs the id of an element, e.g. [{word} chart].",
                                      m.start())
             target = args.pop(0)
+        elif word == "unmark" and args and ID_RE.match(args[0]) and not re.fullmatch(NUM, args[0]):
+            target = args.pop(0)
         offset = 0.0
         if args:
             if len(args) > 1 or not re.fullmatch(NUM, args[0]) or args[0][0] not in "+-":
-                raise NarrationError(f"{text}: malformed cue. Examples: [click], [click +0.3], [show tip -0.2].",
+                raise NarrationError(f"{text}: malformed cue. Examples: [click], [click +0.3], [show tip -0.2], "
+                                     "[mark tip].",
                                      m.start())
             offset = float(args[0])
         return Cue(word, target, offset, span)
@@ -199,25 +210,34 @@ def _marker(m: "re.Match[str]") -> Item:
         if rest:
             raise NarrationError(f"{text}: [/speed] takes no value.", m.start())
         return Speed(None, span)
+    if word == "voice":
+        if not VOICE_RE.match(rest):
+            raise NarrationError(f"{text}: [voice …] needs a Kokoro voice, e.g. [voice am_michael].", m.start())
+        return Voice(rest, span)
+    if word == "/voice":
+        if rest:
+            raise NarrationError(f"{text}: [/voice] takes no value.", m.start())
+        return Voice(None, span)
     raise NarrationError(
-        f"{text}: unknown cue. Use [click], [show id], [hide id], [focus id], [unfocus], [pause n] "
-        "or [speed n]…[/speed]. Pronunciations look like [word](/phonemes/).", m.start())
+        f"{text}: unknown cue. Use [click], [show id], [hide id], [focus id], [unfocus], [mark id], [unmark], "
+        "[pause n], [speed n]…[/speed] or [voice name]…[/voice]. Pronunciations look like [word](/phonemes/).",
+        m.start())
 
 
-def _check_speed_nesting(items: List[Item]) -> None:
-    open_at: Optional[Speed] = None
+def _check_nesting(items: List[Item], cls, word: str, opener: str) -> None:
+    open_at = None
     for it in items:
-        if isinstance(it, Speed):
+        if isinstance(it, cls):
             if it.value is not None:
                 if open_at is not None:
-                    raise NarrationError("[speed …] opened again before [/speed].", it.span[0])
+                    raise NarrationError(f"{opener} opened again before [/{word}].", it.span[0])
                 open_at = it
             else:
                 if open_at is None:
-                    raise NarrationError("[/speed] without a matching [speed …].", it.span[0])
+                    raise NarrationError(f"[/{word}] without a matching {opener}.", it.span[0])
                 open_at = None
     if open_at is not None:
-        raise NarrationError("[speed …] is never closed with [/speed].", open_at.span[0])
+        raise NarrationError(f"{opener} is never closed with [/{word}].", open_at.span[0])
 
 
 def fmt_num(x: float, sign: bool = False) -> str:

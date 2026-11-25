@@ -74,8 +74,11 @@ Plain English text. Cues in square brackets say when something happens:
 | `[hide id]` | The element with `id="id"` leaves. |
 | `[focus id]` | The camera zooms to the element and dims the rest of the slide. |
 | `[unfocus]` | The camera zooms back out (otherwise it stays until the slide ends). |
+| `[mark id]` | Draws a highlight on the element with `id="id"`: an underline, a box, a circle or a highlighter stroke (see [Marks](#marks)). |
+| `[unmark]`, `[unmark id]` | Removes all marks, or the mark on one element (otherwise marks stay until the slide ends or the element leaves). |
 | `[pause]`, `[pause 1.5]` | Silence, in seconds (default 1). |
 | `[speed 0.9] … [/speed]` | Speak this passage slower or faster (0.5 to 2, relative to the voice speed). |
+| `[voice am_michael] … [/voice]` | Another voice speaks this passage, e.g. a second speaker in a dialogue. |
 | `[word](/phonemes/)` | Kokoro pronunciation for one word, e.g. `[Kokoro](/kˈOkəɹO/)`. |
 | `<!-- … -->` | A comment; not spoken. |
 
@@ -85,6 +88,9 @@ Plain English text. Cues in square brackets say when something happens:
   when you drag a cue freely; you rarely type them.
 - A blank line is a paragraph break: a natural pause in the speech.
 - The narration is English: the voices are American and British English.
+- For a dialogue, give each speaker a voice and keep the passages in order:
+  `[voice am_michael] What do I check first? [/voice] The brakes, always the brakes.`
+  Passages don't nest; `[speed]` may be used inside them.
 - Write numbers and abbreviations the way they should be spoken if Kokoro gets them wrong
   ("twenty twenty-five", "S Q L"), or add them to the pronunciation list in Studio.
 
@@ -119,11 +125,25 @@ Effects for `data-enter` and `data-exit`:
 
 Exits play the effect in reverse.
 
+### Marks
+
+`[mark id]` in the narration draws attention to an element that is already visible, like a trainer
+pointing at it. The mark is drawn in about half a second and stays until `[unmark]`, until the
+element leaves, or until the slide ends.
+
+| Attribute (on the marked element) | Meaning |
+|---|---|
+| `data-mark="underline"` | A line under the text, line by line (default for text: `p`, `li`, headings, `span`, …). |
+| `data-mark="box"` | A rounded frame around the element (default for images, SVGs and boxes). |
+| `data-mark="circle"` | An ellipse drawn around the element. |
+| `data-mark="highlight"` | A highlighter stroke over the text, line by line. |
+| `data-mark-color="#e5484d"` | Its colour (default: red-orange; yellow for `highlight`). The CSS variable `--ss-mark-color` works too, e.g. for all marks of a lesson. |
+
 Rules (the checker enforces them):
 
 - `data-step` numbers count up from 1 without gaps, and the narration has exactly one `[click]` per
   step.
-- `[show]`, `[hide]` and `[focus]` name an `id` on the same slide.
+- `[show]`, `[hide]`, `[focus]` and `[mark]` name an `id` on the same slide.
 - `data-out` names an existing step.
 
 ## Lesson settings
@@ -136,6 +156,23 @@ On `<html>`, or on one `<section data-slide>` to override them for that slide:
 | `data-speed="0.95"` | Speaking speed, 0.5 to 2. |
 | `data-lead-in="0.6"` | Silence before the slide's narration (default 0.6 s). |
 | `data-tail="1"` | Silence after it, before the next slide (default 1 s). |
+| `data-transition="fade"` | How a slide replaces the previous one (default `none`: a cut). On `<html>` for every slide. |
+| `data-transition-duration="0.8"` | Length of the transition in seconds (0 to 3). |
+
+Transitions:
+
+| Transition | Default length | Looks like |
+|---|---|---|
+| `none` | – | a cut |
+| `fade` | 0.6 s | the new slide fades in over the old one |
+| `dip` | 1 s | fades through black: good between chapters |
+| `push-left`, `push-right`, `push-up`, `push-down` | 0.8 s | the new slide pushes the old one out in that direction |
+| `zoom` | 0.7 s | the old slide grows slightly while the new one fades in |
+| `wipe` | 0.8 s | the new slide is revealed left to right with a soft edge |
+
+A transition plays at the start of its slide, during its lead-in, so it adds no time. One
+transition for the whole lesson (`<html data-transition="fade">`) with an occasional `dip` between
+chapters looks calm and professional.
 
 ## Your own CSS animations
 
