@@ -10,11 +10,21 @@ from slidesync.tts import FakeEngine
 
 from conftest import EXAMPLE, lesson_html
 
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    # Thumbnails need a browser; the API tests don't.
+    # Thumbnails need a browser; the API tests don't. Slide pictures are written as tiny fake PNGs.
     monkeypatch.setattr("slidesync.server.app.snapshot", lambda *a, **k: None)
+
+    def fake_snapshots(project, timeline, shots, width=640):
+        for _, target in shots:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(PNG)
+        return [t for _, t in shots]
+
+    monkeypatch.setattr("slidesync.server.app.snapshots", fake_snapshots)
     app = create_app(tmp_path / "home", FakeEngine())
     with TestClient(app) as c:
         yield c
@@ -146,3 +156,46 @@ def test_terms_list_acronyms_and_decisions_clear_the_warning(client):
     st = client.get(f"/api/lessons/{lid}").json()
     assert not any(i.get("kind") == "terms" for i in st["issues"])
     assert st["hasFiles"] is False
+
+
+def wait_for(fn, what="condition"):
+    for _ in range(100):
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.05)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+def test_slide_pictures_follow_visual_changes_only(client):
+    c = client
+    src = lesson_html("<h1>One</h1><aside data-narration>First slide.</aside>",
+                      "<h1>Two</h1><aside data-narration>Second slide.</aside>")
+    lid = c.post("/api/lessons", files={"file": ("p.html", src.encode(), "text/html")}).json()["id"]
+    wait_narrated(c, lid)
+    v1 = wait_for(lambda: c.get(f"/api/lessons/{lid}").json()["slideThumbs"], "slide pictures")
+    r = c.get(f"/api/lessons/{lid}/slides/2.png")
+    assert r.status_code == 200 and r.content == PNG
+    assert c.get(f"/api/lessons/{lid}/slides/3.png").status_code == 404
+
+    # A narration edit keeps the pictures: nothing visual changed.
+    r = c.post(f"/api/lessons/{lid}/edit", json={"op": "setNarration", "slide": 0, "text": "The first slide."})
+    assert r.status_code == 200 and r.json()["slideThumbs"] == v1
+    assert not [j for j in c.get(f"/api/jobs?lesson={lid}").json() if j["kind"] == "thumbs"]
+
+    # A new version with a different slide does make new pictures.
+    new = c.get(f"/api/lessons/{lid}/source").text.replace("<h1>Two</h1>", "<h1>Two, changed</h1>")
+    d = c.post(f"/api/lessons/{lid}/upload", files={"file": ("p.html", new.encode(), "text/html")}).json()
+    assert c.post(f"/api/lessons/{lid}/upload/{d['token']}/apply").status_code == 200
+    wait_narrated(c, lid)
+    wait_for(lambda: (c.get(f"/api/lessons/{lid}").json()["slideThumbs"] or 0) > v1, "new slide pictures")
+
+
+def test_visual_key_ignores_narration_and_timing():
+    from slidesync.server.app import visual_key
+
+    a = '<section data-slide data-lead-in="1"><h1 data-enter="fade">Hi</h1><aside data-narration>Hello [click] there.</aside></section>'
+    b = '<section data-slide data-lead-in="2.5"><h1 data-enter="zoom" data-duration="0.4">Hi</h1><aside data-narration>Hi [pause 1] you.</aside></section>'
+    c = '<section data-slide><h1>Hello</h1></section>'
+    assert visual_key(a) == visual_key(b)
+    assert visual_key(a) != visual_key(c)

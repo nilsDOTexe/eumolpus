@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clock } from './clock';
 import { useClock } from './clock';
-import { clickOrderOk, cueAnchor, dropCue, fmtTime, niceStep, round2 } from './timelineMath';
+import { clickOrderOk, cueAnchor, dropCue, fmtTime, niceStep, packLanes, round2, stickyOffset } from './timelineMath';
 import type { AnimElement, AnimEvent, CssAnimation, Cue, EditCommand, SlideTimeline, Timeline as TL } from './types';
 import { EFFECTS, MARK_STYLES, TRANSITIONS } from './types';
 import { useVoices } from './Settings';
-import { Button, MenuItem, NumberField, Popover } from './ui';
+import { urls } from './api';
+import { Button, Icon, MenuItem, NumberField, Popover, Seg, useTheme } from './ui';
 
 export type Selection =
   | { kind: 'slide'; slide: number }
@@ -15,8 +16,9 @@ export type Selection =
   | { kind: 'words'; slide: number; from: number; to: number }
   | null;
 
-const LABEL_W = 104;
-const H = { ruler: 26, slides: 36, voice: 56, words: 28, cues: 28, lane: 24, camera: 22, marks: 22 };
+const LABEL_W = 112;
+const H = { ruler: 26, slides: 40, voice: 46, words: 25, cues: 28, lane: 22, camera: 24, marks: 24 };
+const HELP = 'Drag a cue onto a word (Alt: free) · drag bar ends for length · click a word for pauses, speed and pronunciation · Ctrl+wheel to zoom';
 
 type Drag =
   | { type: 'cue'; slide: number; cue: number; t: number; free: boolean }
@@ -33,8 +35,14 @@ type Menu = { x: number; y: number; body: 'cue' | 'pause' | 'words' | 'element' 
 /** Short name of a Kokoro voice for the timeline: "am_michael" -> "Michael". */
 const voiceName = (id: string) => (id.split('_')[1] ?? id).replace(/^./, (c) => c.toUpperCase());
 
-export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, selectedKey, wordToSay }: {
+export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, selectedKey, wordToSay, loop, setLoop, thumbs, lessonId, flags }: {
   tl: TL;
+  loop: [number, number] | null;
+  setLoop: (r: [number, number] | null) => void;
+  /** Version of the slide pictures, for the slide bars (null: none yet). */
+  thumbs: number | null;
+  lessonId: string;
+  flags: Record<number, 'bad' | 'warn'>;
   peaks: { perSecond: number; peaks: number[] } | null;
   clock: Clock;
   selection: Selection;
@@ -50,13 +58,8 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
   const [pps, setPps] = useState(60); // pixels per second
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [loop, setLoopState] = useState<[number, number] | null>(null);
-  const setLoop = useCallback((r: [number, number] | null) => {
-    setLoopState(r);
-    clock.setLoop(r);
-    if (r) { clock.seek(r[0]); clock.play(); }
-  }, [clock]);
-  useEffect(() => () => clock.setLoop(null), [clock]);
+  const [free, setFree] = useState(false); // cues land between words instead of snapping to them
+  const theme = useTheme();
   const fitted = useRef(false);
   const dragEnded = useRef(0); // a click right after a drag must not open a menu
   const justDragged = () => Date.now() - dragEnded.current < 300;
@@ -65,7 +68,27 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
   const X = useCallback((sec: number) => sec * pps, [pps]);
   const width = tl.duration * pps + 200;
 
-  const lanes = Math.max(1, ...tl.slides.map((s) => s.elements.length)) + (css.length ? 1 : 0);
+  // Animations share lanes when they don't overlap (labels included), so the track stays compact.
+  const packed = useMemo(() => {
+    const lane = new Map<string, number>();
+    let most = 1;
+    for (const s of tl.slides) {
+      const items: [number, number][] = [];
+      const keys: string[] = [];
+      for (const el of s.elements) {
+        el.events.forEach((ev, k) => {
+          const labelPx = Math.min(el.label.length * 6 + 22, ev.duration * pps + 86); // labels may run 80 px past their bar
+          items.push([ev.start, ev.start + Math.max(ev.duration, labelPx / pps)]);
+          keys.push(`${el.key}-${k}`);
+        });
+      }
+      const r = packLanes(items, 4 / pps);
+      keys.forEach((k, i) => lane.set(k, r.lane[i]));
+      most = Math.max(most, r.lanes);
+    }
+    return { lane, lanes: most };
+  }, [tl, pps]);
+  const lanes = packed.lanes + (css.length ? 1 : 0);
   const hasCamera = tl.slides.some((s) => s.focus.length);
   const hasMarks = tl.slides.some((s) => (s.marks ?? []).length);
   const heights = {
@@ -105,7 +128,10 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
     if (!fitted.current && view.width > 100) {
       fitted.current = true;
       const el = scroller.current!;
-      setPps(Math.min(80, Math.max(12, (el.clientWidth - LABEL_W - 40) / Math.max(tl.duration, 1))));
+      // Close enough to read words and labels; the minimap shows the rest. Start at the playhead.
+      const next = Math.min(80, Math.max(56, (el.clientWidth - LABEL_W - 40) / Math.max(tl.duration, 1)));
+      setPps(next);
+      requestAnimationFrame(() => { el.scrollLeft = Math.max(0, clock.t * next - (el.clientWidth - LABEL_W) * 0.4); });
     }
   }, [view.width, tl.duration]);
   const zoom = useCallback((factor: number, anchorX?: number) => {
@@ -128,13 +154,15 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
   }, [zoom]);
-  // Keep the playhead in view while playing.
+  // Keep the playhead in view: while playing it pages along; a jump (slide strip, keys) centres it.
   useEffect(() => {
     const el = scroller.current;
-    if (!el || !playing) return;
+    if (!el || drag) return;
     const x = X(t);
-    if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - LABEL_W - 40) el.scrollLeft = Math.max(0, x - 80);
-  }, [t, playing, X]);
+    const w = el.clientWidth - LABEL_W;
+    if (x >= el.scrollLeft && x <= el.scrollLeft + w - 40) return;
+    el.scrollLeft = Math.max(0, playing ? x - 80 : x - w * 0.4);
+  }, [t, playing, X]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- waveform ----------------------------------------------------------------------------------
   useEffect(() => {
@@ -149,7 +177,11 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
     const color = getComputedStyle(c).getPropertyValue('--wave').trim() || '#6b8afd';
     g.fillStyle = color;
     const mid = c.height / 2;
+    const cs = getComputedStyle(c);
+    const rest = cs.getPropertyValue('--wave-rest').trim() || color;
+    const playedTo = t * pps - view.left;
     for (let px = 0; px < view.width; px++) {
+      g.fillStyle = px < playedTo ? color : rest;
       const s0 = (view.left + px) / pps;
       const s1 = (view.left + px + 1) / pps;
       const i0 = Math.floor(s0 * peaks.perSecond);
@@ -159,7 +191,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
       const h = Math.max(m > 0 ? 1 : 0, (m / 100) * mid * 0.95);
       g.fillRect(px * dpr, mid - h, Math.max(1, dpr), h * 2);
     }
-  }, [peaks, view, pps]);
+  }, [peaks, view, pps, t, theme]);
 
   // --- dragging ----------------------------------------------------------------------------------
   const timeFromEvent = (e: { clientX: number }) => {
@@ -180,7 +212,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
     if (!drag) return;
     const tt = timeFromEvent(e);
     if (drag.type === 'scrub') { clock.seek(tt); return; }
-    setDrag({ ...drag, t: tt, ...(drag.type === 'cue' ? { free: e.altKey } : {}) } as Drag);
+    setDrag({ ...drag, t: tt, ...(drag.type === 'cue' ? { free: free !== e.altKey } : {}) } as Drag);
   };
 
   const preview = useMemo(() => dragPreview(tl, drag), [tl, drag]);
@@ -214,27 +246,36 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
   return (
     <div className="timeline">
       <div className="timeline-tools">
-        <span className="timeline-time">{fmtTime(t, true)} <span className="muted">/ {fmtTime(tl.duration)}</span></span>
-        {loop ? (
-          <span className="loop-pill">Looping {fmtTime(loop[0], true)}–{fmtTime(loop[1], true)}
-            <Button icon="close" small variant="ghost" aria-label="Stop looping" onClick={() => setLoop(null)} /></span>
-        ) : <span className="hint">Drag ◆ cues onto words (Alt: free) · drag bar ends for duration · click a word for pauses and pronunciation</span>}
+        <h3>Timeline</h3>
+        <Minimap tl={tl} t={t} view={view} pps={pps} flags={flags} onJump={(sec) => {
+          const el = scroller.current;
+          if (el) el.scrollLeft = Math.max(0, sec * pps - (el.clientWidth - LABEL_W) / 2);
+        }} />
+        {loop && (
+          <span className="loop-pill"><Icon name="repeat" size={13} /> Looping {fmtTime(loop[0], true)}–{fmtTime(loop[1], true)}
+            <Button icon="close" small variant="ghost" tip="Stop looping" onClick={() => setLoop(null)} /></span>
+        )}
         <div className="grow" />
-        <Button icon="minus" small variant="ghost" aria-label="Zoom out" onClick={() => zoom(1 / 1.5)} />
-        <Button icon="plus" small variant="ghost" aria-label="Zoom in" onClick={() => zoom(1.5)} />
-        <Button icon="fit" small variant="ghost" aria-label="Fit" onClick={fit} />
+        <Seg value={free ? 'free' : 'snap'} onChange={(v) => setFree(v === 'free')} label="Cue dragging" options={[
+          { value: 'snap', label: 'Snap', title: 'Dragged cues land on the nearest word (hold Alt for free)' },
+          { value: 'free', label: 'Free', title: 'Dragged cues land exactly where you drop them (hold Alt to snap)' },
+        ]} />
+        <Button icon="minus" small variant="ghost" tip="Zoom out" onClick={() => zoom(1 / 1.5)} />
+        <Button icon="plus" small variant="ghost" tip="Zoom in" onClick={() => zoom(1.5)} />
+        <Button icon="fit" small variant="ghost" onClick={fit}>Fit</Button>
+        <Button icon="help" small variant="ghost" tip={HELP} className="tip-left" />
       </div>
       <div className="timeline-scroll" ref={scroller} onScroll={onScroll}
         onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
         <div className="timeline-inner" style={{ width: width + LABEL_W, height: total }}>
           <div className="tl-labels" style={{ height: total }}>
-            <div style={{ top: top.slides, height: heights.slides }}>Slides</div>
-            <div style={{ top: top.voice, height: heights.voice }}>Voice</div>
-            <div style={{ top: top.words, height: heights.words }}>Words</div>
-            <div style={{ top: top.cues, height: heights.cues }}>Cues</div>
-            <div style={{ top: top.anims, height: heights.anims }}>Animations</div>
-            {hasCamera && <div style={{ top: cameraTop, height: heights.camera }}>Camera</div>}
-            {hasMarks && <div style={{ top: marksTop, height: heights.marks }}>Marks</div>}
+            <div style={{ top: top.slides, height: heights.slides }}><Icon name="layers" size={14} />Slides</div>
+            <div style={{ top: top.voice, height: heights.voice }}><Icon name="mic" size={14} />Voice</div>
+            <div style={{ top: top.words, height: heights.words }}><Icon name="text" size={14} />Words</div>
+            <div style={{ top: top.cues, height: heights.cues }}><Icon name="cue" size={14} />Cues</div>
+            <div style={{ top: top.anims, height: heights.anims }}><Icon name="sparkle" size={14} />Animations</div>
+            {hasCamera && <div style={{ top: cameraTop, height: heights.camera }}><Icon name="camera" size={14} />Camera</div>}
+            {hasMarks && <div style={{ top: marksTop, height: heights.marks }}><Icon name="marker" size={14} />Marks</div>}
           </div>
           <div className="tl-content" style={{ left: LABEL_W, width, height: total }}
             onPointerDown={(e) => {
@@ -260,9 +301,12 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               const lead = p?.lead ?? s.leadIn;
               const tail = p?.tail ?? s.tail;
               const sel = selection?.kind === 'slide' && selection.slide === i;
+              const now = t >= s.start && t < end;
+              const w = Math.max(2, X(s.duration) - 3);
+              const labelW = Math.min(w - 6, (thumbs ? 58 : 6) + 26 + s.title.length * 6.4);
               return (
-                <div key={i} className={`tl-slide${sel ? ' selected' : ''}${s.error ? ' has-error' : ''}`}
-                  style={{ top: top.slides + 3, left: X(s.start), width: Math.max(2, X(s.duration) - 2), height: H.slides - 6 }}
+                <div key={i} className={`tl-slide${sel ? ' selected' : now ? ' current' : ''}${s.error || flags[s.number] === 'bad' ? ' has-error' : ''}`}
+                  style={{ top: top.slides + 4, left: X(s.start), width: w, height: H.slides - 8 }}
                   onPointerDown={(e) => { e.stopPropagation(); onSelect({ kind: 'slide', slide: i }); }}
                   onDoubleClick={() => clock.seek(s.start)}
                   onContextMenu={(e) => openMenu(e, { body: 'slide', slide: i, index: i })}>
@@ -281,7 +325,11 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
                     );
                   })()}
                   <div className="tl-tail" style={{ width: X(tail) }} title={`Tail ${tail.toFixed(2)} s`} />
-                  <span className="tl-slide-title">{s.number}. {s.title}</span>
+                  <span className="tl-slide-label" style={{ transform: `translateX(${stickyOffset(X(s.start), w, view.left, labelW)}px)` }}>
+                    {thumbs && w > 90 && <span className="tl-slide-thumb"><img src={urls.slideThumb(lessonId, s.number, thumbs)} alt="" loading="lazy" draggable={false} /></span>}
+                    <span className="tl-slide-num">{s.number}</span>
+                    <span className="tl-slide-title">{s.title}</span>
+                  </span>
                   <div className="tl-handle tl-handle-lead" style={{ left: X(lead) - 4 }} title="Drag: silence before the narration"
                     onPointerDown={(e) => startDrag(e, { type: 'lead', slide: i, t: s.start + s.leadIn, grab: s.start + s.leadIn })} />
                   <div className="tl-handle tl-handle-tail" style={{ right: -4 }} title="Drag: silence after the narration"
@@ -328,9 +376,10 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               if (w.p || !visible(w.start, w.end)) return null;
               const inSel = selWords && selWords.slide === i && k >= selWords.from && k <= selWords.to;
               const playingWord = t >= w.start && t < w.end;
+              const past = !playingWord && w.end <= t && t < s.start + s.duration;
               const target = preview?.type === 'cue' && preview.slide === i && preview.word === k;
               return (
-                <div key={`w${i}-${k}`} className={`tl-word${inSel ? ' selected' : ''}${playingWord ? ' playing' : ''}${target ? ' target' : ''}`}
+                <div key={`w${i}-${k}`} className={`tl-word${inSel ? ' selected' : ''}${playingWord ? ' playing' : past ? ' past' : ''}${target ? ' target' : ''}`}
                   style={{ top: top.words + 4, left: X(w.start), width: Math.max(2, X(w.end - w.start) - 1), height: H.words - 8 }}
                   title={w.text}
                   onPointerDown={(e) => e.stopPropagation()}
@@ -344,7 +393,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
                     openMenu(e, { body: 'words', slide: i, index: k });
                   }}
                   onContextMenu={(e) => { onSelect({ kind: 'words', slide: i, from: k, to: k }); openMenu(e, { body: 'words', slide: i, index: k }); }}>
-                  {X(w.end - w.start) > 18 ? w.text : ''}
+                  {X(w.end - w.start) > Math.min(18, w.text.length * 5 + 6) ? w.text : ''}
                 </div>
               );
             }))}
@@ -355,17 +404,20 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               const time = pv ? pv.time! : c.time;
               if (!visible(time - 1, time + 1)) return null;
               const sel = selection?.kind === 'cue' && selection.slide === i && selection.cue === k;
+              const label = cueLabel(s, c, k);
+              const next = s.cues.reduce((m, x) => (x.time > c.time + 1e-6 && x.time < m ? x.time : m), s.start + s.duration + 1);
+              const tight = X(next - time) < label.length * 6.2 + 26;
               return (
                 <div key={`c${i}-${k}`}>
                   {pv && <div className={`tl-guide${pv.ok ? '' : ' bad'}`} style={{ left: X(time), top: top.words, height: total - top.words }} />}
-                  <div className={`tl-cue kind-${c.kind}${sel ? ' selected' : ''}${pv && !pv.ok ? ' bad' : ''}`}
+                  <div className={`tl-cue kind-${c.kind}${sel ? ' selected' : ''}${pv && !pv.ok ? ' bad' : ''}${tight && !pv ? ' tight' : ''}`}
                     style={{ top: top.cues + 4, left: X(time) - 9 }}
                     title={cueTitle(s, c)}
                     onPointerDown={(e) => { onSelect({ kind: 'cue', slide: i, cue: k }); startDrag(e, { type: 'cue', slide: i, cue: k, t: c.time, free: e.altKey }); }}
                     onContextMenu={(e) => openMenu(e, { body: 'cue', slide: i, index: k })}
                     onDoubleClick={(e) => openMenu(e, { body: 'cue', slide: i, index: k })}>
-                    <span className="diamond" />
-                    <span className="tl-cue-label">{cueLabel(s, c, k)}</span>
+                    <span className="dot" />
+                    <span className="tl-cue-label">{label}</span>
                   </div>
                   {pv && <div className="tl-drag-label" style={{ left: X(time) + 12, top: top.cues - 20 }}>{pv.label}</div>}
                 </div>
@@ -373,7 +425,8 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
             }))}
 
             {/* animations */}
-            {tl.slides.map((s, i) => s.elements.map((el, lane) => el.events.map((ev, k) => {
+            {tl.slides.map((s, i) => s.elements.map((el) => el.events.map((ev, k) => {
+              const lane = packed.lane.get(`${el.key}-${k}`) ?? 0;
               const pv = preview && (preview.type === 'dur' || preview.type === 'delay') && preview.key === el.key && preview.ev === k ? preview : null;
               const start = pv?.start ?? ev.start;
               const dur = pv?.duration ?? ev.duration;
@@ -381,7 +434,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               const sel = selectedKey === el.key;
               return (
                 <div key={`a${el.key}-${k}`} className={`tl-anim type-${ev.type}${sel ? ' selected' : ''}`}
-                  style={{ top: top.anims + 3 + lane * H.lane, left: X(start), width: Math.max(8, X(dur)), height: H.lane - 4 }}
+                  style={{ top: top.anims + 3 + lane * H.lane, left: X(start), width: Math.max(8, X(dur)), height: H.lane - 3 }}
                   title={`${el.label}: ${ev.type === 'enter' ? 'enters' : 'leaves'} with ${ev.effect}, ${dur.toFixed(2)} s${ev.delay ? `, ${ev.delay.toFixed(2)} s after its cue` : ''}`}
                   onPointerDown={(e) => {
                     onSelect({ kind: 'element', slide: i, key: el.key });
@@ -402,7 +455,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               if (!visible(c.start, end)) return null;
               return (
                 <div key={`css${k}`} className="tl-anim type-css" title={`Own CSS animation "${c.name}" on ${c.label}${c.duration === null ? ' (repeats)' : ''}`}
-                  style={{ top: top.anims + 3 + (lanes - 1) * H.lane, left: X(c.start), width: Math.max(8, X(end - c.start)), height: H.lane - 4 }}
+                  style={{ top: top.anims + 3 + (lanes - 1) * H.lane, left: X(c.start), width: Math.max(8, X(end - c.start)), height: H.lane - 3 }}
                   onPointerDown={(e) => e.stopPropagation()}>
                   <span className="tl-anim-label">CSS {c.name}: {c.label}</span>
                 </div>
@@ -448,6 +501,32 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
             close={() => setMenu(null)} onEdit={onEdit} wordToSay={wordToSay} setLoop={setLoop} />
         </Popover>
       )}
+    </div>
+  );
+}
+
+// --- overview of the whole lesson, with the visible part and the playhead --------------------------
+function Minimap({ tl, t, view, pps, flags, onJump }: {
+  tl: TL; t: number; view: { left: number; width: number }; pps: number; flags: Record<number, 'bad' | 'warn'>; onJump: (sec: number) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const D = Math.max(tl.duration, 0.01);
+  const total = D * pps;
+  const jump = (e: React.PointerEvent) => {
+    const r = box.current!.getBoundingClientRect();
+    onJump(((e.clientX - r.left) / r.width) * D);
+  };
+  const pct = (sec: number) => `${(sec / D) * 100}%`;
+  return (
+    <div className="minimap" ref={box} title="The whole lesson. Click or drag to scroll the timeline."
+      onPointerDown={(e) => { (e.currentTarget as Element).setPointerCapture(e.pointerId); jump(e); }}
+      onPointerMove={(e) => { if (e.buttons & 1) jump(e); }}>
+      {tl.slides.map((s, i) => (
+        <span key={i} className={`mm-s${t >= s.start && t < s.start + s.duration ? ' current' : ''}${flags[s.number] === 'bad' ? ' bad' : ''}`}
+          style={{ left: `calc(${pct(s.start)} + 1px)`, width: `calc(${pct(s.duration)} - 2px)` }} />
+      ))}
+      {total > view.width + 1 && <span className="mm-view" style={{ left: `${(view.left / total) * 100}%`, width: `${Math.min(1, view.width / total) * 100}%` }} />}
+      <span className="mm-head" style={{ left: pct(Math.min(t, D)) }} />
     </div>
   );
 }

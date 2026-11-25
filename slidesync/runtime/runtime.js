@@ -9,6 +9,7 @@
  *   slidesync.layoutReport()   elements outside the stage or clipped
  *   slidesync.elementAt(x, y)  element key under a stage point (preview selection)
  *   slidesync.highlight(key)   outline an element (preview), null to clear
+ *   slidesync.rectOf(key)      where an element is on the stage now ({x, y, w, h}), or null
  *
  * Each slide gets a layer above it (marks, focus dimming) that moves with the slide, so slide
  * transitions, camera moves and marks compose.
@@ -576,6 +577,15 @@
       width: `${r.width + 12}px`, height: `${r.height + 12}px` });
   }
 
+  function rectOf(key) {
+    if (key == null || current < 0) return null;
+    const el = slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 && r.height < 1) return null;
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  }
+
   async function waitForAssets() {
     for (const img of document.images) img.loading = 'eager';
     const imgs = Array.from(document.images).map((img) => (img.complete ? null : img.decode().catch(() => null)));
@@ -591,6 +601,6 @@
   })();
 
   window.slidesync = {
-    ready, seek, duration: TL.duration, timeline: TL, slideAt, cssAnimations, layoutReport, elementAt, highlight,
+    ready, seek, duration: TL.duration, timeline: TL, slideAt, cssAnimations, layoutReport, elementAt, highlight, rectOf,
   };
 })();

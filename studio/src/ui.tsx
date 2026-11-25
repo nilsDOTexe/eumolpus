@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 // --- icons (24px grid, stroke) ---------------------------------------------------------------
 const paths: Record<string, ReactNode> = {
@@ -29,12 +29,32 @@ const paths: Record<string, ReactNode> = {
   fit: <><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></>,
   more: <><circle cx="5" cy="12" r="1.5" fill="currentColor" /><circle cx="12" cy="12" r="1.5" fill="currentColor" /><circle cx="19" cy="12" r="1.5" fill="currentColor" /></>,
   sliders: <><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></>,
+  pen: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>,
+  book: <><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z" /><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" /></>,
+  checkCircle: <><circle cx="12" cy="12" r="9" /><path d="m8.5 12 2.5 2.5 4.5-5" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  moon: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,
+  help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2.2-2.4 3.7M12 17h.01" /></>,
+  expand: <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />,
+  repeat: <><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></>,
+  transition: <><rect x="3" y="5" width="8" height="14" rx="1.5" /><rect x="13" y="5" width="8" height="14" rx="1.5" strokeDasharray="2 2" /></>,
+  search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  down: <path d="m6 9 6 6 6-6" />,
+  layers: <><path d="m12 2 10 5-10 5L2 7z" /><path d="m2 17 10 5 10-5" /><path d="m2 12 10 5 10-5" /></>,
+  text: <path d="M4 7V4h16v3M9 20h6M12 4v16" />,
+  cue: <><circle cx="12" cy="12" r="4" /><path d="M12 2v4M12 18v4" /></>,
+  sparkle: <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5" />,
+  camera: <><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><circle cx="12" cy="13" r="3.5" /></>,
+  marker: <><path d="m9 11-6 6v3h9l3-3" /><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" /></>,
+  grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; size?: number }) {
   return (
     <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {paths[name]}
     </svg>
   );
@@ -45,15 +65,86 @@ type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: string;
   variant?: 'default' | 'primary' | 'ghost' | 'danger';
   small?: boolean;
+  /** A short tooltip (also the accessible name of icon-only buttons). */
+  tip?: string;
 };
 
-export function Button({ icon, variant = 'default', small, children, className = '', ...rest }: BtnProps) {
+export function Button({ icon, variant = 'default', small, children, className = '', tip, ...rest }: BtnProps) {
   return (
-    <button type="button" className={`btn btn-${variant}${small ? ' btn-sm' : ''}${children ? '' : ' btn-icon'} ${className}`} {...rest}>
-      {icon && <Icon name={icon} size={small ? 15 : 17} />}
-      {children && <span>{children}</span>}
+    <button type="button" className={`btn btn-${variant}${small ? ' btn-sm' : ''}${children ? '' : ' btn-icon'} ${className}`}
+      data-tip={tip} aria-label={rest['aria-label'] ?? (!children ? tip : undefined)} {...rest}>
+      {icon && <Icon name={icon} size={small ? 15 : 16} />}
+      {children && <span className="label">{children}</span>}
     </button>
   );
+}
+
+/** A segmented control: one of a few options. */
+export function Seg<T extends string | number>({ value, options, onChange, className = '', label }: {
+  value: T | null; options: { value: T; label: ReactNode; title?: string; disabled?: boolean }[]; onChange: (v: T) => void; className?: string; label?: string;
+}) {
+  return (
+    <div className={`seg ${className}`} role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={String(o.value)} type="button" role="radio" aria-checked={o.value === value} title={o.title} disabled={o.disabled}
+          className={o.value === value ? 'active' : ''} onClick={() => onChange(o.value)}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
+
+// --- theme: light / dark, following the system until the user picks one ---------------------------
+type Theme = 'light' | 'dark';
+const THEME_KEY = 'slidesync.theme';
+const themeListeners = new Set<() => void>();
+const dark = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+let pageTheme: Theme | null | undefined; // used only when localStorage is blocked
+
+function storedTheme(): Theme | null {
+  if (pageTheme !== undefined) return pageTheme;
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === 'light' || v === 'dark' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyTheme() {
+  const t = storedTheme();
+  if (t) document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
+
+export function currentTheme(): Theme {
+  return storedTheme() ?? (dark?.matches ? 'dark' : 'light');
+}
+
+export function setTheme(t: Theme) {
+  try {
+    if (t === (dark?.matches ? 'dark' : 'light')) localStorage.removeItem(THEME_KEY); // back to following the system
+    else localStorage.setItem(THEME_KEY, t);
+  } catch { /* storage blocked: the choice lasts for this page only */
+    pageTheme = t;
+  }
+  applyTheme();
+  themeListeners.forEach((l) => l());
+}
+
+if (typeof document !== 'undefined') {
+  applyTheme();
+  dark?.addEventListener('change', () => themeListeners.forEach((l) => l()));
+}
+
+export function useTheme(): Theme {
+  return useSyncExternalStore((fn) => { themeListeners.add(fn); return () => { themeListeners.delete(fn); }; }, currentTheme);
+}
+
+export function ThemeButton() {
+  const theme = useTheme();
+  return <Button icon={theme === 'dark' ? 'sun' : 'moon'} variant="ghost" tip={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+    onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />;
 }
 
 // --- modal -------------------------------------------------------------------------------------
@@ -172,13 +263,14 @@ export function Toasts() {
   }, []);
   return (
     <div className="toasts" role="status">
-      {list.map((t) => <div key={t.id} className={`toast toast-${t.kind}`}>{t.text}</div>)}
+      {list.map((t) => <div key={t.id} className={`toast toast-${t.kind}`}><Icon name={t.kind === 'error' ? 'error' : 'checkCircle'} size={16} />{t.text}</div>)}
     </div>
   );
 }
 
 export function Progress({ value }: { value: number }) {
-  return <div className="progress"><div className="progress-bar" style={{ width: `${Math.round(value * 100)}%` }} /></div>;
+  return <div className="progress" role="progressbar" aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
+    <div className="progress-bar" style={{ width: `${Math.round(value * 100)}%` }} /></div>;
 }
 
 export function fmtBytes(n: number): string {
@@ -193,6 +285,8 @@ export function timeAgo(t: number): string {
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 2 * 86400) return 'yesterday';
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} days ago`;
   return new Date(t * 1000).toLocaleDateString();
 }
 

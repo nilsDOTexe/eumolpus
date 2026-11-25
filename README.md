@@ -59,6 +59,11 @@ you. Setup takes about five minutes: [copilot/README.md](copilot/README.md).
 
 ## Make a video
 
+Studio shows the slides on the left (with the transition between each pair), the preview in the
+middle, and the panels on the right: **Edit**, **Words**, **Check**, **Videos** and **History**. The
+timeline runs along the bottom. It follows your system's light or dark mode; the moon/sun button
+switches it.
+
 1. **Import:** drop the lesson (`.html`, or a `.zip` with the HTML and its images) into the
    library. Kokoro starts speaking it right away (about a third of real time on a laptop CPU;
    everything it has spoken is cached).
@@ -70,8 +75,10 @@ you. Setup takes about five minutes: [copilot/README.md](copilot/README.md).
    decides: spell it out (S-A-P), say it as a word, "sounds like …", or keep it. Decide for
    **All lessons** and it goes into your company's pronunciation list, so the next lesson already
    gets it right.
-4. **Watch and tune:** press <kbd>Space</kbd> to play. Fix the timing on the timeline (below) and
-   the narration text in the **Edit** tab. After **Apply**, Kokoro speaks every passage whose text
+4. **Watch and tune:** press <kbd>Space</kbd> to play, or click a slide on the left to jump to it.
+   Fix the timing on the timeline (below) and the narration text in the **Edit** tab. Click an
+   element in the preview to select it: a small toolbar under it changes how it enters, and the
+   narration panel offers `[show]`, `[mark]` and `[focus]` for it. After **Apply**, Kokoro speaks every passage whose text
    changed again, in full (a passage runs up to the next `[pause]`), so the voice flows naturally.
    That takes a few seconds; the title bar, the preview and the narration panel show it with a
    running timer, and everything updates when it's done. Moving cues or changing pauses needs no
@@ -99,16 +106,16 @@ Every version is kept in **History**, where you can restore or download it.
 
 | Track | What you can do |
 |---|---|
-| **Slides** | Click a slide for its settings. The blue strip at a slide's start is its transition: click it to choose another one (fade, dip to black, push, zoom, soft wipe, or a cut), drag its end for the length. Drag the hatched start or end to change the silence before or after its narration. Double-click to jump to it. |
+| **Slides** | Click a slide for its settings (or its picture in the slide list). The blue strip at a slide's start is its transition: click it to choose another one (fade, dip to black, push, zoom, soft wipe, or a cut), drag its end for the length. Drag the hatched start or end to change the silence before or after its narration. Double-click to jump to it. |
 | **Voice** | The narration waveform. Pauses are hatched blocks: drag their end to change the length, click them to change or remove them. Passages spoken by a second voice are labelled with its name: click to change the voice. |
 | **Words** | Every word at the moment it's spoken. Click a word to insert a pause before it, fix its pronunciation, speak it (or a Shift-clicked passage) with another voice, or (with an element selected in the preview) show, hide, mark or zoom to that element there. Shift-click a second word to change the speed of a passage. |
-| **Cues** | One ◆ per `[click]`, `[show]`, `[hide]`, `[focus]`, `[mark]`. Drag it onto another word; hold <kbd>Alt</kbd> to place it freely in time. Right-click to shift it in seconds or remove it. |
-| **Animations** | One bar per element and animation. Drag the right end for its duration, drag the bar to delay it after its cue, right-click to choose another effect or when it leaves. Your own CSS animations are shown too. |
+| **Cues** | One dot per `[click]`, `[show]`, `[hide]`, `[focus]`, `[mark]`. Drag it onto another word; with **Free** (or holding <kbd>Alt</kbd>) it lands exactly where you drop it. Right-click to shift it in seconds or remove it. |
+| **Animations** | One bar per element and animation; bars share a row when they don't overlap. Drag the right end for its duration, drag the bar to delay it after its cue, right-click to choose another effect or when it leaves. Your own CSS animations are shown too. |
 | **Camera** | `[focus]` zooms. |
 | **Marks** | `[mark]` highlights: underline, box, circle or highlighter. Right-click the element's bar for the style. |
 
-Click an element in the preview to select it. Every change is saved in the HTML right away and can
-be undone.
+The strip above the tracks shows the whole lesson: click or drag it to scroll. Every change is saved
+in the HTML right away and can be undone.
 
 | Key | Does |
 |---|---|
@@ -119,6 +126,7 @@ be undone.
 | <kbd>Delete</kbd> | Remove the selected pause or cue |
 | <kbd>Ctrl</kbd>+wheel | Zoom the timeline |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Apply the narration text |
+| <kbd>Esc</kbd> | Deselect |
 
 **Pronunciation:** the **Words** tab covers acronyms and names. For any other word, click it in the
 timeline → **Pronunciation…**, and write how it sounds (`sequel` for SQL) or give Kokoro phonemes

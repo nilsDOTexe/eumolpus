@@ -361,6 +361,12 @@ def prune_segments(project: Project, keep: set[str]) -> int:
 
 def snapshot(project: Project, timeline: dict, t: float, target: Path, width: int = 640) -> Path:
     """One still frame (PNG) at time t, e.g. a library thumbnail."""
+    snapshots(project, timeline, [(t, target)], width)
+    return target
+
+
+def snapshots(project: Project, timeline: dict, shots: list[tuple[float, Path]], width: int = 640) -> list[Path]:
+    """Still frames (PNG) at several times, in one browser session: thumbnails of the lesson and its slides."""
     lesson = project.lesson()
     nonce = new_nonce()
     page_html = build_page(lesson, timeline, "render", nonce)
@@ -389,11 +395,12 @@ def snapshot(project: Project, timeline: dict, t: float, target: Path, width: in
                 await page.route("**/*", route)
                 await page.goto(ORIGIN, wait_until="load")
                 await page.evaluate("slidesync.ready")
-                await page.evaluate("t => slidesync.seek(t)", t)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                await page.screenshot(path=str(target))
+                for t, target in shots:
+                    await page.evaluate("t => slidesync.seek(t)", t)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    await page.screenshot(path=str(target))
             finally:
                 await browser.close()
 
     asyncio.run(run())
-    return target
+    return [target for _, target in shots]

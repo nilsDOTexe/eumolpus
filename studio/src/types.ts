@@ -133,7 +133,7 @@ export interface Issue {
 export interface Job {
   id: string;
   lesson: string;
-  kind: 'narrate' | 'render';
+  kind: 'narrate' | 'render' | 'thumbs';
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   progress: number;
   message: string;
@@ -177,6 +177,8 @@ export interface LessonState {
   transition: string | null;
   transitionDuration: string | null;
   hasFiles: boolean;
+  /** Version of the slide pictures (null until they exist). */
+  slideThumbs: number | null;
   label?: string;
   error?: string;
 }

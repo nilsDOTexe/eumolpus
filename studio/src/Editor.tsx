@@ -6,11 +6,13 @@ import { navigate } from './nav';
 import { CheckPanel, HistoryPanel, Inspector, NarrationPanel, PronunciationDialog, RendersPanel, UploadDialog } from './Panels';
 import { ExportDialog } from './ExportDialog';
 import { Preview } from './Preview';
+import { SlideStrip, slideFlags } from './SlideStrip';
 import { TermsPanel } from './Terms';
 import { Timeline, type Selection } from './Timeline';
 import { fmtTime, slideAt } from './timelineMath';
-import type { CssAnimation, EditCommand, Job, LayoutIssue, LessonState, UploadDiff } from './types';
-import { Button, Elapsed, Icon, Progress, Spinner, toast } from './ui';
+import type { AnimElement, CssAnimation, EditCommand, Job, LayoutIssue, LessonState, SlideTimeline, UploadDiff } from './types';
+import { EFFECTS, MARK_STYLES } from './types';
+import { Button, Elapsed, Icon, Progress, Spinner, ThemeButton, toast } from './ui';
 
 type Tab = 'edit' | 'words' | 'check' | 'renders' | 'history';
 
@@ -42,10 +44,19 @@ export function Editor({ id }: { id: string }) {
   const [say, setSay] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [version, setVersion] = useState(0); // bumps when renders/history should reload
+  const [loop, setLoopState] = useState<[number, number] | null>(null);
   const clock = useMemo(() => new Clock(), []);
   const audio = useRef<HTMLAudioElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const previewBox = useRef<HTMLDivElement>(null);
   const tl = state?.timeline ?? null;
+
+  const setLoop = useCallback((r: [number, number] | null) => {
+    setLoopState(r);
+    clock.setLoop(r);
+    if (r) { clock.seek(r[0]); clock.play(); }
+  }, [clock]);
+  useEffect(() => () => clock.setLoop(null), [clock]);
 
   const load = useCallback(async () => {
     try {
@@ -71,6 +82,11 @@ export function Editor({ id }: { id: string }) {
 
   useEffect(() => { clock.setAudio(audio.current); }, [clock, tl?.inputs]);
 
+  useEffect(() => {
+    if (state) document.title = `${state.meta.title} · SlideSync Studio`;
+    return () => { document.title = 'SlideSync Studio'; };
+  }, [state?.meta.title]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useServerEvents((e) => {
     if (e.type === 'job' && e.job.lesson === id) {
       const live = ['queued', 'running'].includes(e.job.status);
@@ -78,10 +94,10 @@ export function Editor({ id }: { id: string }) {
         setRenderJob(live ? e.job : null);
         if (e.job.status === 'done') { toast('Video ready.'); setVersion((v) => v + 1); setTab('renders'); }
         if (e.job.status === 'failed') toast(`Render failed: ${e.job.error}`, 'error');
-      } else {
+      } else if (e.job.kind === 'narrate') {
         setNarrateJob(live ? e.job : null);
         if (!live) load();
-      }
+      } else if (!live) load(); // new slide pictures
     }
     if (e.type === 'lesson' && e.id === id && !busy) load();
   });
@@ -128,6 +144,11 @@ export function Editor({ id }: { id: string }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
+      if (e.key === 'Escape' && el.tagName === 'SELECT' && !document.querySelector('.modal')) {
+        el.blur(); // after choosing in a dropdown, Escape still clears the selection
+        setSelection(null); setSelectedKey(null);
+        return;
+      }
       if (el.closest('input, textarea, select, [contenteditable]') || document.querySelector('.modal')) return;
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === ' ') { e.preventDefault(); if (!speakingRef.current) clock.toggle(); }
@@ -190,58 +211,90 @@ export function Editor({ id }: { id: string }) {
     }
   };
 
+  const goToSlide = (i: number) => {
+    if (!tl?.slides[i]) return;
+    clock.seek(tl.slides[i].start + Math.min(0.05, tl.slides[i].duration / 2));
+    select({ kind: 'slide', slide: i });
+  };
+
   if (notFound) {
-    return <div className="center-page"><h2>Lesson not found</h2><Button onClick={() => navigate('/')}>Back to the library</Button></div>;
+    return <div className="center-page"><h2>Lesson not found</h2><Button onClick={() => navigate('/')}>Back to the lessons</Button></div>;
   }
-  if (!state) return <div className="center-page muted">Loading…</div>;
+  if (!state) return <div className="center-page muted"><Spinner size={22} /></div>;
   if (state.error) {
     return <div className="center-page"><h2>This lesson can't be read</h2><p className="note note-error">{state.error}</p><Button onClick={() => navigate('/')}>Back</Button></div>;
   }
 
   const errors = state.issues.filter((i) => i.level === 'error').length;
   const openTerms = Number(state.issues.find((i) => i.kind === 'terms')?.message.match(/^\d+/)?.[0] ?? 0);
-  const warnings = state.issues.length - errors + report.layout.length;
+  const warnings = state.issues.filter((i) => i.level === 'warning' && i.kind !== 'terms').length + report.layout.length;
   const slide = tl?.slides[Math.min(focusSlide, (tl?.slides.length ?? 1) - 1)];
+  const flags = tl ? slideFlags(tl, state.issues, report.layout) : {};
+  const selEl = selection?.kind === 'element' && tl ? tl.slides[selection.slide]?.elements.find((e) => e.key === selection.key) ?? null : null;
+  const selSlide = selection?.kind === 'element' && tl ? tl.slides[selection.slide] : null;
 
   return (
     <div className="editor">
       <header className="topbar">
-        <Button icon="back" variant="ghost" onClick={() => navigate('/')} aria-label="Library" />
-        <div className="title-block">
-          <h1>{state.meta.title}</h1>
-          {activity ? (
-            <span className="activity"><Spinner size={12} /> {activity.label} {activity.since ? <Elapsed since={activity.since} /> : null}</span>
-          ) : <span className="muted saved">{saved}</span>}
+        <div className="tb-left">
+          <Button icon="back" variant="ghost" tip="All lessons" onClick={() => navigate('/')} />
+          <div className="title-block">
+            <h1 title={state.meta.title}>{state.meta.title}</h1>
+            {activity ? (
+              <span className="activity" role="status"><Spinner size={12} /> {activity.label} {activity.since ? <Elapsed since={activity.since} /> : null}</span>
+            ) : <span className="saved"><Icon name="checkCircle" size={14} />{saved || 'Saved'}</span>}
+          </div>
         </div>
-        <div className="topbar-spacer" />
-        <div className="transport">
-          <Button icon="prev" variant="ghost" aria-label="Previous slide" disabled={!tl}
-            onClick={() => tl && clock.seek(tl.slides[Math.max(0, (clock.t - tl.slides[current].start > 0.5 ? current : current - 1))].start)} />
-          <Button icon={playing ? 'pause' : 'play'} variant="primary" className="play" aria-label={playing ? 'Pause' : 'Play'}
-            title={speaking ? 'Wait until the new narration is ready' : undefined} disabled={!tl || speaking} onClick={() => clock.toggle()} />
-          <Button icon="next" variant="ghost" aria-label="Next slide" disabled={!tl} onClick={() => tl && tl.slides[current + 1] && clock.seek(tl.slides[current + 1].start)} />
-          <Clocktext clock={clock} total={tl?.duration ?? 0} />
+        <nav className="modes" aria-label="Panels">
+          <ModeButton tab="edit" current={tab} set={setTab} icon="pen">Edit</ModeButton>
+          <ModeButton tab="words" current={tab} set={setTab} icon="book" title="Acronyms and names: how Kokoro says them">
+            Words {openTerms > 0 && <span className="badge warn">{openTerms}</span>}
+          </ModeButton>
+          <ModeButton tab="check" current={tab} set={setTab} icon="checkCircle">
+            Check {errors > 0 ? <span className="badge bad">{errors}</span> : warnings > 0 ? <span className="badge warn">{warnings}</span> : null}
+          </ModeButton>
+          <ModeButton tab="renders" current={tab} set={setTab} icon="film">Videos</ModeButton>
+          <ModeButton tab="history" current={tab} set={setTab} icon="clock">History</ModeButton>
+        </nav>
+        <div className="tb-right">
+          <Button icon="undo" variant="ghost" tip="Undo · Ctrl Z" disabled={!state.history.undo || busy} onClick={() => step(-1)} />
+          <Button icon="redo" variant="ghost" tip="Redo · Ctrl Shift Z" disabled={!state.history.redo || busy} onClick={() => step(1)} />
+          <ThemeButton />
+          <span className="vsep" />
+          <Button icon="download" tip="The lesson with your edits, and a message for Copilot" onClick={() => setExporting(true)}>Export</Button>
+          <Button icon="upload" tip="Upload a new version from Copilot" onClick={() => fileInput.current?.click()}>Upload</Button>
+          <input ref={fileInput} type="file" accept=".html,.htm,.zip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f); e.target.value = ''; }} />
+          <Button icon="film" variant="primary" className="tip-left" tip={errors ? 'Fix the errors in Check first' : 'Make the video'} onClick={() => setTab('renders')} disabled={!tl}>
+            {renderJob ? `Rendering ${Math.round(renderJob.progress * 100)}%` : 'Render'}
+          </Button>
         </div>
-        <div className="topbar-spacer" />
-        <Button icon="undo" variant="ghost" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!state.history.undo || busy} onClick={() => step(-1)} />
-        <Button icon="redo" variant="ghost" aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" disabled={!state.history.redo || busy} onClick={() => step(1)} />
-        <Button icon="export" variant="ghost" onClick={() => setExporting(true)} title="Download the current version with all your edits, and a message for Copilot">Export</Button>
-        <Button icon="upload" variant="ghost" onClick={() => fileInput.current?.click()} title="Upload a new version of this lesson">Upload</Button>
-        <input ref={fileInput} type="file" accept=".html,.htm,.zip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f); e.target.value = ''; }} />
-        <Button icon="film" variant="primary" onClick={() => setTab('renders')} disabled={!tl}>{renderJob ? `Rendering ${Math.round(renderJob.progress * 100)}%` : 'Render'}</Button>
       </header>
 
       {tl ? (
         <div className="editor-body">
-          <div className="stage-col">
-            <Preview lessonId={id} version={tl.inputs} size={tl.size} clock={clock} selectedKey={selectedKey}
-              onSelect={pickInPreview} onReport={setReport} />
+          <SlideStrip lessonId={id} tl={tl} state={state} flags={flags} clock={clock} current={current} thumbs={state.slideThumbs}
+            onPick={goToSlide} onTransition={(i) => { select({ kind: 'slide', slide: i }); }} />
+
+          <section className="panel stage" aria-label="Preview">
+            <div className="stage-head">
+              <StageCrumb clock={clock} slide={tl.slides[current]} />
+              <div className="grow" />
+              <Button icon="expand" variant="ghost" small tip="Full screen" className="tip-left"
+                onClick={() => previewBox.current?.requestFullscreen?.().catch(() => null)} />
+            </div>
+            <div className="stage-canvas" ref={previewBox}>
+              <Preview lessonId={id} version={tl.inputs} size={tl.size} clock={clock} selectedKey={selectedKey}
+                onSelect={pickInPreview} onReport={setReport}
+                toolbar={!playing && selectedKey !== null && selSlide && !speaking
+                  ? <ElementTools el={selEl} slide={selSlide} onEdit={edit} onClose={() => select(null)} /> : null} />
+            </div>
+            <Player clock={clock} tl={tl} current={current} playing={playing} speaking={speaking} loop={loop} setLoop={setLoop} />
             {speaking && activity && (
               <div className="processing-overlay" role="status">
                 <div className="processing-card">
                   <Spinner size={22} />
                   <div>
-                    <strong>{activity.label}</strong>
+                    <b>{activity.label}</b>
                     <span>Kokoro is speaking the changed text. Preview, audio and timeline update when it's done.</span>
                   </div>
                   {activity.since ? <Elapsed since={activity.since} /> : null}
@@ -249,24 +302,17 @@ export function Editor({ id }: { id: string }) {
               </div>
             )}
             <audio ref={audio} src={urls.narration(id, tl.inputs)} preload="auto" />
-          </div>
-          <aside className="side">
-            <nav className="tabs">
-              <button type="button" className={tab === 'edit' ? 'active' : ''} onClick={() => setTab('edit')}>Edit</button>
-              <button type="button" className={tab === 'words' ? 'active' : ''} onClick={() => setTab('words')} title="Acronyms and names: how Kokoro says them">
-                Words {openTerms > 0 && <span className="badge warn">{openTerms}</span>}
-              </button>
-              <button type="button" className={tab === 'check' ? 'active' : ''} onClick={() => setTab('check')}>
-                Check {errors > 0 ? <span className="badge bad">{errors}</span> : warnings > 0 ? <span className="badge warn">{warnings}</span> : <Icon name="check" size={14} />}
-              </button>
-              <button type="button" className={tab === 'renders' ? 'active' : ''} onClick={() => setTab('renders')}>Videos</button>
-              <button type="button" className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>History</button>
-            </nav>
+          </section>
+
+          <aside className="panel side" aria-label={tab}>
             <div className="side-body">
               {tab === 'edit' && slide && (
                 <>
-                  <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} />
-                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} lastResult={saved} />
+                  {selection && selection.kind !== 'slide' && selection.kind !== 'words' && (
+                    <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} />
+                  )}
+                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} lastResult={saved} element={selEl} />
+                  <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults />
                 </>
               )}
               {tab === 'words' && <TermsPanel lessonId={id} voice={tl.slides[0]?.voice ?? 'af_heart'} version={tl.inputs}
@@ -275,27 +321,28 @@ export function Editor({ id }: { id: string }) {
                 if (s && tl.slides[s - 1]) clock.seek(tl.slides[s - 1].start + Math.min(1, tl.slides[s - 1].duration / 2));
                 if (key !== null) pickInPreview(key);
               }} />}
-              {tab === 'renders' && <RendersPanel id={id} job={renderJob} canRender={errors === 0} version={version} />}
+              {tab === 'renders' && <RendersPanel id={id} job={renderJob} canRender={errors === 0} version={version} updated={state.meta.updated} />}
               {tab === 'history' && <HistoryPanel id={id} version={version} onRestore={(vid) => {
                 process({ label: `Restoring version ${vid}…`, speaking: true, slide: null }, () => api.restore(id, vid),
                   () => `Restored version ${vid}`);
               }} />}
             </div>
           </aside>
-          <div className="timeline-row">
+
+          <div className="panel timeline-row">
             <Timeline tl={tl} peaks={peaks} clock={clock} selection={selection} onSelect={select} onEdit={edit}
-              css={report.css} selectedKey={selectedKey}
+              css={report.css} selectedKey={selectedKey} loop={loop} setLoop={setLoop} thumbs={state.slideThumbs} lessonId={id} flags={flags}
               wordToSay={(s, w) => setSay(tl.slides[s].words[w].text)} />
           </div>
         </div>
       ) : (
         <div className="center-page">
-          <Icon name="mic" size={36} />
+          <span className="brand-mark" style={{ width: 48, height: 48, borderRadius: 14 }}><Icon name="mic" size={24} /></span>
           <h2>Kokoro is speaking the lesson…</h2>
           <p className="muted">{narrateJob?.message || 'Starting'}</p>
           <div style={{ width: 320 }}><Progress value={narrateJob?.progress ?? 0} /></div>
           <p className="hint">This takes a while the first time. Later, only passages whose text changed are spoken again.</p>
-          {state.issues.filter((i) => i.level === 'error').length > 0 && <CheckPanel issues={state.issues} layout={[]} tl={null} onGo={() => null} />}
+          {state.issues.filter((i) => i.level === 'error').length > 0 && <div style={{ width: 'min(520px, 100%)' }}><CheckPanel issues={state.issues} layout={[]} tl={null} onGo={() => null} /></div>}
         </div>
       )}
       {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setState(s); setNarrateJob(s.narrating); setVersion((v) => v + 1); }} />}
@@ -305,7 +352,87 @@ export function Editor({ id }: { id: string }) {
   );
 }
 
-function Clocktext({ clock, total }: { clock: Clock; total: number }) {
+function ModeButton({ tab, current, set, icon, title, children }: {
+  tab: Tab; current: Tab; set: (t: Tab) => void; icon: string; title?: string; children: React.ReactNode;
+}) {
+  return (
+    <button type="button" className={current === tab ? 'active' : ''} aria-pressed={current === tab} title={title} onClick={() => set(tab)}>
+      <Icon name={icon} size={15} />{children}
+    </button>
+  );
+}
+
+/** "3 · Four rules on the floor · click 2 of 4" */
+function StageCrumb({ clock, slide }: { clock: Clock; slide: SlideTimeline | undefined }) {
+  const clicks = slide ? slide.cues.filter((c) => c.kind === 'click') : [];
+  const done = useClock(clock, (c) => clicks.filter((x) => x.time <= c.t).length);
+  if (!slide) return null;
+  return (
+    <span className="crumb">
+      <b>{slide.number}</b><span>{slide.title || `Slide ${slide.number}`}</span>
+      {clicks.length > 0 && <span className="muted">· click {done} of {clicks.length}</span>}
+    </span>
+  );
+}
+
+function Player({ clock, tl, current, playing, speaking, loop, setLoop }: {
+  clock: Clock; tl: NonNullable<LessonState['timeline']>; current: number; playing: boolean; speaking: boolean;
+  loop: [number, number] | null; setLoop: (r: [number, number] | null) => void;
+}) {
   const t = useClock(clock, (c) => Math.floor(c.t * 10) / 10);
-  return <span className="clock">{fmtTime(t, true)} <span className="muted">/ {fmtTime(total)}</span></span>;
+  const s = tl.slides[current];
+  const looping = !!loop && !!s && Math.abs(loop[0] - s.start) < 0.01 && Math.abs(loop[1] - (s.start + s.duration)) < 0.01;
+  return (
+    <div className="player">
+      <Button icon={playing ? 'pause' : 'play'} variant="primary" className="play tip-up" tip={speaking ? 'Wait until the new narration is ready' : playing ? 'Pause · Space' : 'Play · Space'}
+        disabled={speaking} onClick={() => clock.toggle()} />
+      <span className="clock">{fmtTime(t, true)} <span className="muted">/ {fmtTime(tl.duration)}</span></span>
+      <span className="vs" />
+      <Button icon="prev" variant="ghost" small className="tip-up" tip="Previous slide · Page Up"
+        onClick={() => clock.seek(tl.slides[Math.max(0, (clock.t - tl.slides[current].start > 0.5 ? current : current - 1))].start)} />
+      <Button icon="next" variant="ghost" small className="tip-up" tip="Next slide · Page Down" disabled={!tl.slides[current + 1]}
+        onClick={() => tl.slides[current + 1] && clock.seek(tl.slides[current + 1].start)} />
+      <Button icon="repeat" variant="ghost" small className={`tip-up${looping ? ' on' : ''}`} tip={looping ? 'Stop looping' : 'Loop this slide'}
+        aria-pressed={looping} onClick={() => setLoop(looping || !s ? null : [s.start, s.start + s.duration])} />
+    </div>
+  );
+}
+
+/** Quick settings for the element selected in the preview. */
+function ElementTools({ el, slide, onEdit, onClose }: {
+  el: AnimElement | null; slide: SlideTimeline; onEdit: (cmd: EditCommand) => Promise<boolean>; onClose: () => void;
+}) {
+  if (!el) {
+    return (
+      <>
+        <span className="el-name">Selected</span>
+        <span className="el-at"><small>Not animated.</small>Click a word in the timeline to show it there.</span>
+        <span className="vsep" />
+        <Button icon="close" variant="ghost" small tip="Deselect · Esc" onClick={onClose} />
+      </>
+    );
+  }
+  const enter = el.events.find((e) => e.type === 'enter');
+  const mark = (slide.marks ?? []).find((m) => m.key === el.key);
+  const at = el.step ? `step ${el.step}` : enter?.cue != null ? `[show]` : enter ? 'slide start' : null;
+  return (
+    <>
+      <span className={`el-name${el.id ? ' id' : ''}`} title={`<${el.tag}${el.id ? ` id="${el.id}"` : ''}> ${el.label}`}>{el.id ? `#${el.id}` : el.label}</span>
+      <label className="el-field">Enters
+        <select value={el.enter} onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'enter', value: e.target.value })}>
+          {EFFECTS.map((f) => <option key={f}>{f}</option>)}
+        </select>
+      </label>
+      {at && <span className="el-at"><small>at</small>{at}</span>}
+      {mark && (
+        <label className="el-field">Mark
+          <select value={mark.style} onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'mark', value: e.target.value })}>
+            {MARK_STYLES.map((m) => <option key={m}>{m}</option>)}
+          </select>
+        </label>
+      )}
+      <span className="vsep" />
+      <Button icon="close" variant="ghost" small tip="Deselect · Esc" onClick={onClose} />
+    </>
+  );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clickOrderOk, dropCue, fmtTime, gapBefore, nearestWord, niceStep, wordAt } from './timelineMath';
+import { clickOrderOk, dropCue, fmtTime, gapBefore, nearestWord, niceStep, packLanes, stickyOffset, wordAt } from './timelineMath';
 import type { SlideTimeline } from './types';
 
 const w = (text: string, start: number, end: number, p = false) => ({ text, start, end, src: 0, srcEnd: 0, p });
@@ -78,5 +78,28 @@ describe('narration dedent', () => {
     const d = dedentNarration('Hello [click] world.');
     expect(d.text).toBe('Hello [click] world.');
     expect(d.toRaw('Hi.')).toBe('Hi.');
+  });
+});
+
+describe('packLanes', () => {
+  it('puts items that do not overlap on the same lane', () => {
+    expect(packLanes([[0, 1], [1, 2], [2, 3]])).toEqual({ lane: [0, 0, 0], lanes: 1 });
+  });
+  it('opens a new lane only for overlaps, and reuses freed lanes', () => {
+    const r = packLanes([[0, 2], [1, 3], [2.5, 4], [3.5, 5]]);
+    expect(r.lane).toEqual([0, 1, 0, 1]);
+    expect(r.lanes).toBe(2);
+  });
+  it('respects the gap and the input order of the result', () => {
+    expect(packLanes([[1.05, 2], [0, 1]], 0.1).lane).toEqual([1, 0]);
+    expect(packLanes([], 0)).toEqual({ lane: [], lanes: 1 });
+  });
+});
+
+describe('stickyOffset', () => {
+  it('keeps the label at the clip start until the clip scrolls out of view', () => {
+    expect(stickyOffset(100, 400, 0, 150)).toBe(0);
+    expect(stickyOffset(100, 400, 180, 150)).toBe(80);
+    expect(stickyOffset(100, 400, 600, 150)).toBe(250);
   });
 });

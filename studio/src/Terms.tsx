@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { playSample } from './Settings';
 import type { Term } from './types';
-import { Button, Icon, toast } from './ui';
+import { Button, Icon, Seg, toast } from './ui';
 
 type Choice = 'spell' | 'word' | 'keep' | 'custom';
 type Scope = 'all' | 'lesson';
@@ -71,30 +71,34 @@ export function TermsPanel({ lessonId, voice, version, onGo }: {
     }
   };
 
-  if (!terms) return <p className="muted">Looking for acronyms and names…</p>;
+  const open = terms?.filter((t) => !t.entry) ?? [];
+  const head = (
+    <>
+      <div className="pane-head"><h2>Words</h2>{open.length > 0 && <span className="badge warn">{open.length} to decide</span>}</div>
+      <p className="pane-sub">Acronyms and names Kokoro may say differently than your company does. Decide once:
+        with <b>All lessons</b> the choice goes into your company's pronunciation list (Settings).</p>
+    </>
+  );
+  if (!terms) return <>{head}<p className="muted">Looking for acronyms and names…</p></>;
   if (!terms.length) {
-    return <div className="check-ok"><Icon name="check" size={22} /> No acronyms or unknown names in the narration.</div>;
+    return <>{head}<div className="check-ok"><Icon name="checkCircle" size={20} /> No acronyms or unusual names in the narration.</div></>;
   }
-  const open = terms.filter((t) => !t.entry);
   const noVoice = terms.every((t) => t.said === null);
+  // Open decisions first, then the decided ones.
+  const sorted = [...terms].sort((a, b) => Number(!!a.entry) - Number(!!b.entry));
   return (
     <div className="terms">
-      <p className="hint">Acronyms and names Kokoro may say differently than your company does. Decide once:
-        with <b>All lessons</b> the decision goes into your company's pronunciation list (Settings) and applies everywhere.</p>
-      <div className="row gap-s terms-bar">
-        <span className="muted">Save for</span>
-        <div className="seg">
-          <button type="button" className={scope === 'all' ? 'active' : ''} onClick={() => setScope('all')}>All lessons</button>
-          <button type="button" className={scope === 'lesson' ? 'active' : ''} onClick={() => setScope('lesson')}>This lesson</button>
-        </div>
-        <div className="grow" />
-        {open.filter((t) => t.kind === 'acronym').length > 1 && (
-          <Button small disabled={!!busy} title="Keep how Kokoro says every acronym that has no decision yet"
-            onClick={() => decide(open.filter((t) => t.kind === 'acronym').map((t) => ({ term: t, value: t.text })))}>Keep the rest as they are</Button>
-        )}
+      {head}
+      <div className="terms-bar">
+        <span className="muted" style={{ fontSize: 12 }}>Save for</span>
+        <Seg value={scope} onChange={setScope} label="Save for" options={[{ value: 'all', label: 'All lessons' }, { value: 'lesson', label: 'This lesson' }]} />
       </div>
-      {noVoice && <p className="note">The voice engine isn't available, so SlideSync can't tell how Kokoro says these words.</p>}
-      {terms.map((t) => (
+      {open.filter((t) => t.kind === 'acronym').length > 1 && (
+        <Button small disabled={!!busy} tip="Keep how Kokoro says every acronym that has no decision yet"
+          onClick={() => decide(open.filter((t) => t.kind === 'acronym').map((t) => ({ term: t, value: t.text })))}>Keep the rest as they are</Button>
+      )}
+      {noVoice && <p className="note note-info">The voice engine isn't available, so SlideSync can't tell how Kokoro says these words.</p>}
+      {sorted.map((t) => (
         <TermRow key={t.text} term={t} lessonId={lessonId} voice={voice} busy={busy === t.text || busy === '*'}
           onDecide={(value) => decide([{ term: t, value }])} onGo={onGo} />
       ))}
@@ -119,18 +123,16 @@ function TermRow({ term: t, lessonId, voice, busy, onDecide, onGo }: {
     { c: 'keep', label: t.kind === 'acronym' ? 'keep' : 'sounds right', title: 'Keep how Kokoro says it now' },
   ];
   return (
-    <div className={`term${t.entry ? ' decided' : ''}`}>
+    <div className={`term${t.entry ? ' decided' : ' open'}`}>
       <div className="term-head">
         <strong className="term-text">{t.text}</strong>
-        <span className="tag">{t.kind === 'acronym' ? 'acronym' : 'name'}</span>
+        <span className="tag">{t.kind === 'acronym' ? 'Acronym' : 'Name'}</span>
+        {t.entry && <span className="term-state ok"><Icon name="check" size={13} /> {t.entry.scope === 'all' ? 'all lessons' : 'this lesson'}</span>}
         <span className="muted term-where">{t.count}× · slide{t.slides.length > 1 ? 's' : ''}{' '}
           {t.slides.map((n, i) => <button type="button" key={n} className="linklike" onClick={() => onGo(n)}>{n}{i < t.slides.length - 1 ? ',' : ''}</button>)}</span>
-        <div className="grow" />
-        {t.entry ? <span className="term-state ok"><Icon name="check" size={13} /> {t.entry.scope === 'all' ? 'all lessons' : 'this lesson'}</span>
-          : <span className="term-state open">needs a decision</span>}
       </div>
       <div className="term-now">
-        <Button icon="volume" small variant="ghost" onClick={() => listen(null)} aria-label="Listen to how Kokoro says it now" />
+        <Button icon="volume" small variant="ghost" tip="How Kokoro says it now" onClick={() => listen(null)} />
         <span>{t.said ? <>Kokoro {SAID[t.said]}</> : 'How Kokoro says it now'}{t.example ? <span className="muted"> · “{t.example}”</span> : null}</span>
       </div>
       <div className="term-options">

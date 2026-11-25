@@ -59,7 +59,8 @@ export function LexiconEditor({ lesson }: { lesson?: string }) {
   };
   return (
     <div className="lexicon">
-      <table>
+      {rows.length === 0 && paste === null && <p className="hint">No pronunciations yet. Add words one by one, or paste a list.</p>}
+      {rows.length > 0 && <table>
         <thead><tr><th>Word</th><th>Say it as</th><th /></tr></thead>
         <tbody>
           {rows.map(([k, v], i) => (
@@ -75,7 +76,7 @@ export function LexiconEditor({ lesson }: { lesson?: string }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table>}
       {paste !== null && (
         <div className="lexicon-paste">
           <textarea autoFocus rows={6} value={paste} onChange={(e) => setPaste(e.target.value)}
@@ -139,8 +140,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <h3>Default voice</h3>
       <p className="hint">Used by lessons that don't set <code>data-voice</code> or <code>data-speed</code> themselves.</p>
       {s && (
-        <div className="row gap">
-          <select value={s.voice} onChange={(e) => save({ ...s, voice: e.target.value })}>
+        <div className="settings-voice">
+          <select value={s.voice} aria-label="Default voice" onChange={(e) => save({ ...s, voice: e.target.value })}>
             {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
           <NumberField value={s.speed} min={0.5} max={2} step={0.05} suffix="×" onCommit={(v) => save({ ...s, speed: v ?? 1 })} />

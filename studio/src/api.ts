@@ -79,6 +79,7 @@ export const api = {
 
 export const urls = {
   thumbnail: (id: string, v: number | string) => `${L(id)}/thumbnail.png?v=${v}`,
+  slideThumb: (id: string, n: number, v: number) => `${L(id)}/slides/${n}.png?v=${v}`,
   narration: (id: string, v: string) => `${L(id)}/narration.wav?v=${v}`,
   preview: (id: string, v: string) => `/lessons/${encodeURIComponent(id)}/view/?v=${v}`,
   download: (id: string, zip = false) => `${L(id)}/download${zip ? '?zip=1' : ''}`,

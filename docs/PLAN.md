@@ -17,6 +17,12 @@ second voice for passages (`[voice x] … [/voice]`), the **Words** tab for acro
 (one-click pronunciation decisions into the company list), and **Export** with a ready-made
 message for Copilot. See docs/FORMAT.md and the README.
 
+**2.2 (2026-11-26):** Studio redesign ("Paper", light and dark): a slide list with a picture of each
+slide (made by the server, remade only when the slides look different), a toolbar under the
+element selected in the preview, the panels as a switch at the top, narration first in the Edit
+tab, a compact timeline (shared animation rows, an overview strip, Snap/Free), and a library with
+search, filters and "continue where you left off". Keys work again after clicking the preview.
+
 **In one sentence:** you drop a finished HTML lesson (slides + narration in one file) into a
 local web app. SlideSync voices it with Kokoro, shows every animation on a timeline where
 you can drag it and add pauses, and renders an MP4.

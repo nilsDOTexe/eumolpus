@@ -125,3 +125,25 @@ export function dedentNarration(raw: string) {
   };
   return { text, toText, toRaw };
 }
+
+/**
+ * Greedy lane packing: the lowest lane whose last item ended before this one starts (with `gap`).
+ * Items are [start, end] in any order; returns each item's lane and the number of lanes.
+ */
+export function packLanes(items: [number, number][], gap = 0): { lane: number[]; lanes: number } {
+  const order = items.map((_, i) => i).sort((a, b) => items[a][0] - items[b][0] || items[a][1] - items[b][1]);
+  const ends: number[] = [];
+  const lane = new Array<number>(items.length).fill(0);
+  for (const i of order) {
+    const [s, e] = items[i];
+    let l = ends.findIndex((end) => end + gap <= s);
+    if (l < 0) { l = ends.length; ends.push(e); } else ends[l] = e;
+    lane[i] = l;
+  }
+  return { lane, lanes: Math.max(1, ends.length) };
+}
+
+/** Left offset that keeps a label (labelW px) inside a clip [x, x + w] while the view starts at viewLeft. */
+export function stickyOffset(x: number, w: number, viewLeft: number, labelW: number): number {
+  return Math.max(0, Math.min(viewLeft - x, w - labelW));
+}

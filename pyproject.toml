@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slidesync"
-version = "2.1.0"
+version = "2.2.0"
 description = "Narrated training videos from HTML lessons: Kokoro voice, timeline editor, MP4 render"
 readme = "README.md"
 requires-python = ">=3.10"

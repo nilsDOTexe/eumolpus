@@ -7,8 +7,10 @@ image's compose file; nothing here talks to the internet.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
+import re
 import shutil
 import time
 import wave
@@ -26,7 +28,7 @@ from ..edit import EditError, apply
 from ..lesson import LessonError
 from ..page import build_page, csp, new_nonce, runtime_file
 from ..project import read_lexicon, write_lexicon
-from ..render import RenderError, RenderOptions, lesson_file, referenced_files, render, snapshot
+from ..render import RenderError, RenderOptions, lesson_file, referenced_files, render, snapshot, snapshots
 from ..terms import describe, find_terms, unreviewed
 from ..timeline import apply_lexicon
 from ..tts import Engine, FakeEngine
@@ -35,6 +37,22 @@ from .library import Library, LibraryError, UserSettings, read_upload
 
 STATIC = Path(__file__).with_name("static")
 HEIGHTS = {720: "720p", 1080: "1080p", 2160: "4K"}
+SLIDE_THUMB_WIDTH = 384
+
+_NARRATION_RE = re.compile(r"<aside\b[^>]*\bdata-narration\b.*?</aside>", re.S | re.I)
+_DATA_ATTR_RE = re.compile(r"\sdata-[\w-]+(?:=(?:\"[^\"]*\"|'[^']*'|[^\s>]+))?")
+
+
+def visual_key(source: str) -> str:
+    """What the slides look like, without narration and timing: slide thumbnails stay valid while only those change."""
+    text = _DATA_ATTR_RE.sub("", _NARRATION_RE.sub("", source))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
+
+
+def atomic_json(path: Path, data: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    tmp.replace(path)
 
 
 def create_app(home: Path, engine: Engine) -> FastAPI:
@@ -77,9 +95,44 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             "narrating": _job_json(jobs.active(lesson_id, "narrate")),
             "size": list(lesson.size), "voice": lesson.setting(None, "voice"), "speed": lesson.setting(None, "speed"),
             "transition": lesson.setting(None, "transition"),
+            "slideThumbs": slide_thumbs(lesson_id, p, tl),
             "hasFiles": bool(referenced_files(p.folder, lesson)),
             "transitionDuration": lesson.setting(None, "transition-duration"),
         }
+
+    def thumbs_manifest(p) -> dict:
+        try:
+            return json.loads((p.state / "slides" / "index.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def slide_thumbs(lesson_id: str, p, tl: Optional[dict]) -> Optional[int]:
+        """Version of the slide thumbnails (for cache-busting URLs); starts a job when they are missing or out of date."""
+        m = thumbs_manifest(p)
+        if tl and (m.get("key") != visual_key(p.source()) or m.get("count") != len(tl["slides"])):
+            if not (jobs.active(lesson_id, "thumbs") or jobs.active(lesson_id, "narrate")):
+                jobs.submit("thumbs", lesson_id)
+        return m.get("version") if m.get("ok") else None
+
+    def make_thumbs(p, tl: dict, lesson_thumb: bool) -> None:
+        """The library thumbnail and one picture per slide (its last frame, with every step shown)."""
+        key = visual_key(p.source())
+        folder = p.state / "slides"
+        shots = [(s["start"] + max(s["duration"] - 0.05, 0), folder / f"{i + 1}.png") for i, s in enumerate(tl["slides"])]
+        ok = False
+        try:
+            snapshots(p, tl, shots, SLIDE_THUMB_WIDTH)
+            ok = True
+        except Exception as e:  # noqa: BLE001 - missing thumbnails must not fail the job
+            print(f"slide thumbnails failed: {e}")
+        if lesson_thumb:
+            try:
+                first = tl["slides"][0]
+                snapshot(p, tl, first["start"] + first["duration"] - 0.05, p.state / "thumbnail.png", 640)
+            except Exception as e:  # noqa: BLE001
+                print(f"thumbnail failed: {e}")
+        folder.mkdir(parents=True, exist_ok=True)
+        atomic_json(folder / "index.json", {"key": key, "count": len(tl["slides"]), "ok": ok, "version": int(time.time() * 1000)})
 
     def _job_json(job):
         return job.to_json() if job else None
@@ -102,12 +155,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         p = lib.project(ctx.lesson)
         tl = p.narrate(engine, progress=lambda d, n: ctx.progress(0.95 * d / max(n, 1), f"Narrating slide {d + 1} of {n}"
                                                                    if d < n else "Narrated"))
-        ctx.progress(0.97, "Thumbnail")
-        try:
-            first = tl["slides"][0]
-            snapshot(p, tl, first["start"] + first["duration"] - 0.05, p.state / "thumbnail.png", 640)
-        except Exception as e:  # noqa: BLE001 - a missing thumbnail must not fail the narration
-            print(f"thumbnail failed: {e}")
+        ctx.progress(0.97, "Thumbnails")
+        make_thumbs(p, tl, lesson_thumb=True)
         changed(ctx.lesson)
         return {"duration": tl["duration"], "synthesized": tl.get("synthesized", 0)}
 
@@ -130,7 +179,18 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         changed(ctx.lesson)
         return info
 
+    def run_thumbs(ctx: JobContext) -> dict:
+        p = lib.project(ctx.lesson)
+        tl = p.cached_timeline(engine)
+        if not tl:
+            return {"skipped": True}
+        ctx.progress(0.2, "Slide pictures")
+        make_thumbs(p, tl, lesson_thumb=not (p.state / "thumbnail.png").is_file())
+        changed(ctx.lesson)
+        return {"slides": len(tl["slides"])}
+
     jobs.register("narrate", run_narrate)
+    jobs.register("thumbs", run_thumbs)
     jobs.register("render", run_render)
 
     # --- status and settings -----------------------------------------------------------------
@@ -277,6 +337,13 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         if not p.is_file():
             raise HTTPException(404, "No thumbnail yet.")
         return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/lessons/{lesson_id}/slides/{number}.png")
+    def slide_thumbnail(lesson_id: str, number: int):
+        p = project(lesson_id).state / "slides" / f"{number}.png"
+        if not p.is_file():
+            raise HTTPException(404, "No picture of this slide yet.")
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=31536000, immutable"})
 
     @app.get("/api/lessons/{lesson_id}/narration.wav")
     def narration(lesson_id: str):
