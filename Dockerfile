@@ -1,4 +1,5 @@
 # SlideSync: Studio web app + Kokoro + Chromium + FFmpeg, CPU only, fully offline at runtime.
+# Licenses of everything in this image: /app/THIRD_PARTY_NOTICES.md and /app/licenses/.
 #   docker compose up -d      then open http://localhost:8080
 
 # --- 1. Studio front end ---------------------------------------------------------------------
@@ -12,6 +13,8 @@ RUN npm run build
 
 # --- 2. Runtime ------------------------------------------------------------------------------
 FROM python:3.12-slim-bookworm
+LABEL org.opencontainers.image.licenses="MIT AND GPL-3.0-or-later AND GPL-2.0-or-later AND LGPL-2.1-or-later AND Apache-2.0" \
+      org.opencontainers.image.description="SlideSync: narrated training videos from HTML lessons. Third-party licenses: /app/THIRD_PARTY_NOTICES.md"
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -29,7 +32,9 @@ RUN apt-get update \
 WORKDIR /app
 # CPU-only PyTorch first, so `pip install .` doesn't pull the CUDA build.
 RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.6"
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE THIRD_PARTY_NOTICES.md ./
+COPY licenses ./licenses
+COPY studio/src/fonts/OFL.txt ./licenses/OFL-1.1-Geist.txt
 COPY slidesync ./slidesync
 COPY --from=studio /src/slidesync/server/static ./slidesync/server/static
 RUN pip install . \

@@ -32,6 +32,7 @@ def skill_files(skill: Path) -> dict[str, bytes]:
     for name in SHARED:
         files[f"scripts/slidesync/{name}"] = (ROOT / "slidesync" / name).read_bytes()
     files["FORMAT.md"] = (ROOT / "docs" / "FORMAT.md").read_bytes()
+    files["LICENSE"] = (ROOT / "LICENSE").read_bytes()  # the checker is a copy of SlideSync's MIT code
     for p in sorted(EXAMPLE.rglob("*")):
         rel = p.relative_to(EXAMPLE)
         if p.is_file() and ".slidesync" not in rel.parts:

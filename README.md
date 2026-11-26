@@ -24,7 +24,7 @@ without any AI service: the lesson comes finished from you or from Copilot.
 **Contents:** [Install](#install) · [Copilot agent](#the-copilot-agent) ·
 [Make a video](#make-a-video) · [The timeline](#the-timeline) · [Lesson format](#lesson-format) ·
 [How it works](#how-it-works) · [Command line](#command-line) ·
-[Troubleshooting](#troubleshooting) · [Development](#development)
+[Troubleshooting](#troubleshooting) · [Development](#development) · [License](#license)
 
 ## Install
 
@@ -169,7 +169,8 @@ A lesson is plain HTML with your own CSS. SlideSync needs three things:
   what appears when.
 
 The complete reference, for people and for Copilot: [docs/FORMAT.md](docs/FORMAT.md). A full
-example with every effect: [examples/forklift-safety/lesson.html](examples/forklift-safety/lesson.html).
+example with every effect: [examples/forklift-safety/lesson.html](examples/forklift-safety/lesson.html)
+(its content and figures are made up for the demo; it is not real safety training).
 
 ## How it works
 
@@ -245,3 +246,17 @@ python copilot/make_skills.py                     # rebuild the Copilot skill af
 CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to
 `ghcr.io/<owner>/slidesync` from `main` and `v*` tags, and renders the example inside it. A test
 fails if `copilot/upload/slidesync-lesson.zip` is out of date.
+
+## License
+
+SlideSync is under the [MIT License](LICENSE). It is provided as is, without warranty: check the
+videos you make with it before you use them for training.
+
+The Docker image also contains third-party software under its own licenses, among them the
+Kokoro-82M voice model (Apache-2.0), eSpeak NG (GPL-3.0) and FFmpeg (GPL). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list and how to get their source
+code.
+
+SlideSync is an independent project, not affiliated with or endorsed by Microsoft or Docker.
+Microsoft 365, Copilot, PowerPoint and Windows are trademarks of the Microsoft group of companies;
+Docker is a trademark of Docker, Inc.
