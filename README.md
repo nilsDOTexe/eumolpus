@@ -7,7 +7,10 @@ SlideSync turns one HTML file into a finished training video. It voices the narr
 reaches it, and renders an MP4 with subtitles. A timeline shows every animation and every word, so
 you can drag a cue to another word or add a pause, without touching the HTML.
 
-![SlideSync Studio](docs/studio.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/studio-dark.png">
+  <img src="docs/studio.png" alt="SlideSync Studio: the slide list, the preview with a selected element, the narration and the timeline">
+</picture>
 
 ```
  Copilot agent ─────────► lesson.html ─────────► SlideSync Studio ─────────► video.mp4
@@ -67,6 +70,12 @@ switches it.
 1. **Import:** drop the lesson (`.html`, or a `.zip` with the HTML and its images) into the
    library. Kokoro starts speaking it right away (about a third of real time on a laptop CPU;
    everything it has spoken is cached).
+
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
+     <img src="docs/library.png" alt="The library: continue where you left off, search, status filters and the import tile">
+   </picture>
+
 2. **Check:** the **Check** tab lists anything that would go wrong: a step without its
    `[click]`, a missing image, a file from the internet, text that doesn't fit the slide, narration
    that's too fast. Click an entry to jump there.
@@ -219,7 +228,7 @@ docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /wo
 | `studio/` | Studio web app (React + TypeScript + Vite); `npm run build` writes into `slidesync/server/static` |
 | `copilot/` | The Agent Builder prompt, the skill source (`skills/`) and the packaged skill (`upload/`) |
 | `examples/` | Example lesson |
-| `docs/` | Lesson format, plan, screenshot |
+| `docs/` | Lesson format, plan, screenshots |
 | `tests/` | Python tests (fake voice, real Chromium); `studio/src/*.test.ts` for the timeline math |
 
 ```bash
