@@ -7,7 +7,7 @@ import type { Selection } from './Timeline';
 import { dedentNarration, fmtTime, wordAt } from './timelineMath';
 import type { AnimElement, EditCommand, HistoryEntry, Issue, Job, LayoutIssue, LessonState, RenderInfo, SlideTimeline, Timeline, UploadDiff } from './types';
 import { EFFECTS, MARK_STYLES, TRANSITIONS } from './types';
-import { Button, Elapsed, Icon, Modal, NumberField, Progress, Seg, Spinner, fmtBytes, timeAgo, toast } from './ui';
+import { Button, Icon, Modal, NumberField, Progress, Seg, Spinner, fmtBytes, timeAgo, toast } from './ui';
 import type { Processing } from './Editor';
 
 // --- narration editor -------------------------------------------------------------------------
@@ -36,15 +36,14 @@ function highlight(raw: string, now: [number, number] | null): ReactNode[] {
   return out;
 }
 
-export function NarrationPanel({ slide, clock, onEdit, processing, lastResult, element }: {
+export function NarrationPanel({ slide, clock, onEdit, processing, element }: {
   slide: SlideTimeline; clock: Clock; onEdit: (cmd: EditCommand) => Promise<boolean>;
-  processing: Processing | null; lastResult: string;
+  processing: Processing | null;
   /** The element selected in the preview: offers [show], [mark] and [focus] for it. */
   element?: AnimElement | null;
 }) {
   const busy = processing !== null;
   const speakingHere = !!processing?.speaking && (processing.slide === null || processing.slide === slide.index);
-  const [applied, setApplied] = useState(false); // show the result line right after an apply
   const shown = useMemo(() => dedentNarration(slide.narration), [slide.narration]);
   const [draft, setDraft] = useState(shown.text);
   const [error, setError] = useState<string | null>(null);
@@ -54,8 +53,6 @@ export function NarrationPanel({ slide, clock, onEdit, processing, lastResult, e
   const nowWord = useClock(clock, (c) => (c.t >= slide.start && c.t < slide.start + slide.duration ? wordAt(slide, c.t) : null));
 
   useEffect(() => { setDraft(shown.text); setError(null); }, [slide.index, shown]);
-  useEffect(() => { if (dirty) setApplied(false); }, [dirty]);
-  useEffect(() => { setApplied(false); }, [slide.index]);
 
   const now: [number, number] | null = !dirty && nowWord !== null
     ? [shown.toText(slide.words[nowWord].src), shown.toText(slide.words[nowWord].srcEnd)] : null;
@@ -73,7 +70,6 @@ export function NarrationPanel({ slide, clock, onEdit, processing, lastResult, e
     setError(null);
     const ok = await onEdit({ op: 'setNarration', slide: slide.index, text: shown.toRaw(draft) });
     if (!ok) setError('Not applied: see the message above.');
-    setApplied(ok);
   };
   const insert = (token: string) => {
     const el = area.current;
@@ -95,14 +91,6 @@ export function NarrationPanel({ slide, clock, onEdit, processing, lastResult, e
       </div>
       {slide.error && <div className="note note-error"><Icon name="error" size={15} /> {slide.error}</div>}
       {!slide.hasNarration && !dirty && <p className="hint">This slide has no narration yet. Type it here; it is added to the HTML as <code>&lt;aside data-narration&gt;</code>.</p>}
-      {speakingHere && processing && (
-        <div className="note note-processing" role="status">
-          <Spinner size={15} />
-          <span><b>Kokoro is speaking the new text…</b> <Elapsed since={processing.since} /><br />
-            Changed passages are spoken in full, so this takes a few seconds.</span>
-        </div>
-      )}
-      {!busy && applied && !dirty && lastResult && <div className="note note-done"><Icon name="check" size={15} /> {lastResult}</div>}
       <div className={`code-edit${speakingHere ? ' is-processing' : ''}`}>
         <div className="code-mirror" ref={mirror} aria-hidden="true">{nodes}</div>
         <textarea ref={area} value={draft} spellCheck readOnly={busy} aria-busy={busy} aria-label={`Narration of slide ${slide.number}`}
@@ -452,7 +440,10 @@ export function HistoryPanel({ id, version, onRestore }: { id: string; version: 
             return (
               <li key={e.id} className={`kind-${e.kind}${current ? ' current' : ''}${idx > h.pos ? ' undone' : ''}`}>
                 <span className="hist-dot" />
-                <div className="hist-text"><b title={e.label}>{e.label}</b><small>{timeAgo(e.time)}{current ? ' · current' : idx > h.pos ? ' · undone' : ''}</small></div>
+                <div className="hist-text"><b title={e.label}>{e.label}</b>
+                  <small>{timeAgo(e.time)}{current ? ' · current' : idx > h.pos ? ' · undone' : ''}
+                    {e.kind === 'upload' && <span className="hist-kind"><Icon name="upload" size={10} />{idx === 0 ? 'imported' : 'new version'}</span>}
+                    {e.kind === 'restore' && <span className="hist-kind"><Icon name="history" size={10} />restored</span>}</small></div>
                 <div className="hist-actions">
                   {!current && <Button small onClick={() => onRestore(e.id)}>Restore</Button>}
                   <a className="btn btn-ghost btn-sm btn-icon tip-left" href={urls.historyVersion(id, e.id)} data-tip="Download this version" aria-label="Download this version"><Icon name="download" size={15} /></a>

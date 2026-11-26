@@ -159,7 +159,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <Button small onClick={() => clear(['voice'])}>Clear</Button></div>
           <div><span>Rendered slides (incremental render)</span><strong>{fmtBytes(usage.segments)}</strong>
             <Button small onClick={() => clear(['segments'])}>Clear</Button></div>
-          <div><span>Finished videos</span><strong>{fmtBytes(usage.renders)}</strong><span className="muted">delete them per lesson</span></div>
+          <div><span>Finished videos</span><strong>{fmtBytes(usage.renders)}</strong><span className="muted" style={{ fontSize: 12 }}>in each lesson's Videos</span></div>
         </div>
       ) : <p className="muted">Measuring…</p>}
     </Modal>

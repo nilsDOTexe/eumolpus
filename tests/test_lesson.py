@@ -12,7 +12,7 @@ def test_example_structure():
     assert s2.title == "Check three things before you drive"
     steps = [e for e in s2.elements if e.attr("data-step")]
     assert [e.attr("data-step") for e in steps] == ["1", "2", "3"]
-    assert steps[0].label.startswith("1 Brakes")
+    assert steps[0].label.startswith("1 · Brakes · Press the pedal")
     assert "[click]" in L.narration_raw(s2)
     assert L.slides[2].by_id("truck").tag == "svg"
     assert L.setting(s2, "voice") == "af_heart"
@@ -53,3 +53,18 @@ def test_resources_and_urls():
     assert urls == ["fonts/f.woff2", "https://x.org/a.png", "media/b.png", "s.css"]
     assert is_external("https://x.org/a.png") and is_external("//cdn/x.js")
     assert is_local_ref("media/b.png") and not is_local_ref("data:image/png;base64,xx") and not is_local_ref("#x")
+
+
+def test_labels_separate_blocks_and_cut_at_words():
+    from slidesync.lesson import parse_lesson
+
+    les = parse_lesson(lesson_html(
+        '<div data-step="1"><h3>Brakes</h3><p>Press the <b>pedal</b> firmly.</p></div>'
+        '<h1>Forklift<br>safety</h1>'
+        '<p>Three checks, four rules, and one habit that prevents most accidents.</p>'
+        '<aside data-narration>Hi [click] there.</aside>'))
+    labels = [e.label for e in les.slides[0].elements]
+    assert labels[0] == "Brakes · Press the pedal"  # blocks: " · "; inline <b>: a space (labels stop at 24+ chars)
+    assert "Forklift safety" in labels                         # <br> doesn't split a heading
+    long = next(x for x in labels if x.startswith("Three"))
+    assert long.endswith("…") and len(long) <= 41 and not long[:-1].endswith(" ")

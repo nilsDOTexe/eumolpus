@@ -28,6 +28,19 @@ DEFAULT_SIZE = (1920, 1080)
 CSS_URL_RE = re.compile(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3""", re.IGNORECASE)
 
 
+# Tags that start a new block of text: an element's label joins text from different blocks with " · ".
+BLOCK_TAGS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "dl", "dt", "dd", "figure", "figcaption",
+              "blockquote", "header", "footer", "article", "section", "aside", "table", "tr", "td", "th", "hr", "pre"}
+
+
+def _short(label: str, limit: int = 40) -> str:
+    """At most `limit` characters, cut at a word boundary with an ellipsis."""
+    if len(label) <= limit:
+        return label
+    cut = label[:limit].rsplit(" ", 1)[0].rstrip(" ·,;:")
+    return cut + "…"
+
+
 class LessonError(ValueError):
     pass
 
@@ -150,6 +163,7 @@ class _Parser(HTMLParser):
         self.in_title = False
         self.heading = 0  # depth of an open h1-h3 while the slide has no title yet
         self.pending: List[Element] = []  # elements still waiting for a text label
+        self.block_break = False  # a block started or ended since the last text: labels join parts with " · "
         self.in_style = False
 
     def pos(self) -> int:
@@ -164,6 +178,8 @@ class _Parser(HTMLParser):
         self._start(tag, attrs, void=tag in VOID)
 
     def _start(self, tag: str, attrs, void: bool) -> None:
+        if tag in BLOCK_TAGS:
+            self.block_break = True
         start = self.pos()
         text = self.get_starttag_text() or ""
         end = start + len(text)
@@ -212,6 +228,8 @@ class _Parser(HTMLParser):
                 self.heading = 1
 
     def handle_endtag(self, tag):
+        if tag in BLOCK_TAGS:
+            self.block_break = True
         L = self.lesson
         if tag == "title":
             self.in_title = False
@@ -255,8 +273,10 @@ class _Parser(HTMLParser):
             return
         if self.heading and not self.slide.title:
             self.slide.title = text[:80]
+        sep = " · " if self.block_break else " "
+        self.block_break = False
         for el in self.pending:  # labels collect text until they are long enough to recognize
-            el.label = (el.label + " " + text).strip()[:40]
+            el.label = _short(el.label + sep + text if el.label else text)
         self.pending = [el for el in self.pending if len(el.label) < 24]
 
     def _resources(self, tag: str, a: Dict[str, Optional[str]], pos: int) -> None:

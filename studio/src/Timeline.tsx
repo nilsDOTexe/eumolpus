@@ -18,6 +18,8 @@ export type Selection =
 
 const LABEL_W = 112;
 const H = { ruler: 26, slides: 40, voice: 46, words: 25, cues: 28, lane: 22, camera: 24, marks: 24 };
+/** Room an animation label takes on the timeline (it is cut off with … beyond 260 px). */
+const labelWidth = (label: string) => Math.min(260, label.length * 6 + 24);
 const HELP = 'Drag a cue onto a word (Alt: free) · drag bar ends for length · click a word for pauses, speed and pronunciation · Ctrl+wheel to zoom';
 
 type Drag =
@@ -77,8 +79,8 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
       const keys: string[] = [];
       for (const el of s.elements) {
         el.events.forEach((ev, k) => {
-          const labelPx = Math.min(el.label.length * 6 + 22, ev.duration * pps + 86); // labels may run 80 px past their bar
-          items.push([ev.start, ev.start + Math.max(ev.duration, labelPx / pps)]);
+          // The label continues past a short bar, so a lane must have room for it.
+          items.push([ev.start, ev.start + Math.max(ev.duration, labelWidth(el.label) / pps)]);
           keys.push(`${el.key}-${k}`);
         });
       }
@@ -129,7 +131,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
       fitted.current = true;
       const el = scroller.current!;
       // Close enough to read words and labels; the minimap shows the rest. Start at the playhead.
-      const next = Math.min(80, Math.max(56, (el.clientWidth - LABEL_W - 40) / Math.max(tl.duration, 1)));
+      const next = Math.min(110, Math.max(88, (el.clientWidth - LABEL_W - 40) / Math.max(tl.duration, 1)));
       setPps(next);
       requestAnimationFrame(() => { el.scrollLeft = Math.max(0, clock.t * next - (el.clientWidth - LABEL_W) * 0.4); });
     }
@@ -273,7 +275,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
             <div style={{ top: top.voice, height: heights.voice }}><Icon name="mic" size={14} />Voice</div>
             <div style={{ top: top.words, height: heights.words }}><Icon name="text" size={14} />Words</div>
             <div style={{ top: top.cues, height: heights.cues }}><Icon name="cue" size={14} />Cues</div>
-            <div style={{ top: top.anims, height: heights.anims }}><Icon name="sparkle" size={14} />Animations</div>
+            <div style={{ top: top.anims, height: H.lane + 6 }}><Icon name="sparkle" size={14} />Animations</div>
             {hasCamera && <div style={{ top: cameraTop, height: heights.camera }}><Icon name="camera" size={14} />Camera</div>}
             {hasMarks && <div style={{ top: marksTop, height: heights.marks }}><Icon name="marker" size={14} />Marks</div>}
           </div>
@@ -379,7 +381,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               const past = !playingWord && w.end <= t && t < s.start + s.duration;
               const target = preview?.type === 'cue' && preview.slide === i && preview.word === k;
               return (
-                <div key={`w${i}-${k}`} className={`tl-word${inSel ? ' selected' : ''}${playingWord ? ' playing' : past ? ' past' : ''}${target ? ' target' : ''}`}
+                <div key={`w${i}-${k}`} className={`tl-word${X(w.end - w.start) < 9 ? ' tiny' : ''}${inSel ? ' selected' : ''}${playingWord ? ' playing' : past ? ' past' : ''}${target ? ' target' : ''}`}
                   style={{ top: top.words + 4, left: X(w.start), width: Math.max(2, X(w.end - w.start) - 1), height: H.words - 8 }}
                   title={w.text}
                   onPointerDown={(e) => e.stopPropagation()}
@@ -393,7 +395,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
                     openMenu(e, { body: 'words', slide: i, index: k });
                   }}
                   onContextMenu={(e) => { onSelect({ kind: 'words', slide: i, from: k, to: k }); openMenu(e, { body: 'words', slide: i, index: k }); }}>
-                  {X(w.end - w.start) > Math.min(18, w.text.length * 5 + 6) ? w.text : ''}
+                  {X(w.end - w.start) >= w.text.length * 5.6 + 7 ? w.text : ''}
                 </div>
               );
             }))}
@@ -442,7 +444,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
                     else e.stopPropagation();
                   }}
                   onContextMenu={(e) => { onSelect({ kind: 'element', slide: i, key: el.key }); openMenu(e, { body: 'element', slide: i, index: el.key, ev: k }); }}>
-                  <span className="tl-anim-label">{ev.type === 'exit' ? '↗ ' : ''}{el.label}</span>
+                  <span className="tl-anim-label" style={{ '--bar': `${Math.max(8, X(dur))}px` } as React.CSSProperties}>{ev.type === 'exit' ? '↗ ' : ''}{el.label}</span>
                   <div className="tl-handle tl-handle-end" onPointerDown={(e) => { onSelect({ kind: 'element', slide: i, key: el.key }); startDrag(e, { type: 'dur', slide: i, key: el.key, ev: k, t: ev.start + ev.duration }); }} />
                   {pv && <div className="tl-drag-label">{pv.label}</div>}
                 </div>
@@ -457,7 +459,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
                 <div key={`css${k}`} className="tl-anim type-css" title={`Own CSS animation "${c.name}" on ${c.label}${c.duration === null ? ' (repeats)' : ''}`}
                   style={{ top: top.anims + 3 + (lanes - 1) * H.lane, left: X(c.start), width: Math.max(8, X(end - c.start)), height: H.lane - 3 }}
                   onPointerDown={(e) => e.stopPropagation()}>
-                  <span className="tl-anim-label">CSS {c.name}: {c.label}</span>
+                  <span className="tl-anim-label" style={{ '--bar': `${Math.max(8, X(end - c.start))}px` } as React.CSSProperties}>CSS {c.name}: {c.label}</span>
                 </div>
               );
             })}
@@ -696,8 +698,8 @@ function TimelineMenu({ menu, tl, selection, selectedKey, close, onEdit, wordToS
         <div className="menu-sep" />
         <div className="menu-sub">Speed {range.from === range.to ? 'of this word' : 'of the selection'} <span className="muted">(Shift-click to select more)</span></div>
         <div className="menu-chips">
-          {[0.8, 0.9, 1.1, 1.2].map((v) => (
-            <button key={v} type="button" className="chip" onClick={() => run({ op: 'setSpeed', slide: menu.slide, from: range.from, to: range.to, speed: v })}>{v}×</button>
+          {[0.8, 0.9, 1, 1.1, 1.2].map((v) => (
+            <button key={v} type="button" className="chip" onClick={() => run({ op: 'setSpeed', slide: menu.slide, from: range.from, to: range.to, speed: v })}>{v.toFixed(1)}×</button>
           ))}
         </div>
         <div className="menu-sep" />

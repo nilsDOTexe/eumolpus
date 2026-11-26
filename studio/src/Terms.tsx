@@ -71,7 +71,8 @@ export function TermsPanel({ lessonId, voice, version, onGo }: {
     }
   };
 
-  const open = terms?.filter((t) => !t.entry) ?? [];
+  // Like the server's warning: acronyms need a decision; names are optional.
+  const open = terms?.filter((t) => !t.entry && t.kind === 'acronym') ?? [];
   const head = (
     <>
       <div className="pane-head"><h2>Words</h2>{open.length > 0 && <span className="badge warn">{open.length} to decide</span>}</div>
@@ -85,7 +86,8 @@ export function TermsPanel({ lessonId, voice, version, onGo }: {
   }
   const noVoice = terms.every((t) => t.said === null);
   // Open decisions first, then the decided ones.
-  const sorted = [...terms].sort((a, b) => Number(!!a.entry) - Number(!!b.entry));
+  const rank = (t: Term) => (t.entry ? 2 : t.kind === 'acronym' ? 0 : 1);
+  const sorted = [...terms].sort((a, b) => rank(a) - rank(b));
   return (
     <div className="terms">
       {head}
@@ -123,11 +125,12 @@ function TermRow({ term: t, lessonId, voice, busy, onDecide, onGo }: {
     { c: 'keep', label: t.kind === 'acronym' ? 'keep' : 'sounds right', title: 'Keep how Kokoro says it now' },
   ];
   return (
-    <div className={`term${t.entry ? ' decided' : ' open'}`}>
+    <div className={`term${t.entry ? ' decided' : t.kind === 'acronym' ? ' open' : ''}`}>
       <div className="term-head">
         <strong className="term-text">{t.text}</strong>
         <span className="tag">{t.kind === 'acronym' ? 'Acronym' : 'Name'}</span>
         {t.entry && <span className="term-state ok"><Icon name="check" size={13} /> {t.entry.scope === 'all' ? 'all lessons' : 'this lesson'}</span>}
+        {!t.entry && t.kind === 'name' && <span className="term-state muted">optional</span>}
         <span className="muted term-where">{t.count}× · slide{t.slides.length > 1 ? 's' : ''}{' '}
           {t.slides.map((n, i) => <button type="button" key={n} className="linklike" onClick={() => onGo(n)}>{n}{i < t.slides.length - 1 ? ',' : ''}</button>)}</span>
       </div>

@@ -151,14 +151,32 @@ export function ThemeButton() {
 export function Modal({ title, onClose, children, footer, wide }: {
   title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Focus moves into the dialog, Tab stays inside it, and focus returns to the opener afterwards.
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const opener = document.activeElement as HTMLElement | null;
+    const focusable = () => Array.from(box.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? []);
+    const body = box.current?.querySelector<HTMLElement>('.modal-body');
+    const inBody = focusable().filter((el) => body?.contains(el));
+    (body?.querySelector<HTMLElement>('[autofocus]') ?? inBody[0] ?? focusable().find((el) => !el.closest('.modal-head')) ?? box.current)?.focus();
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close.current();
+      if (e.key !== 'Tab') return;
+      const els = focusable();
+      if (!els.length) return;
+      const first = els[0], last = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
     window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+    return () => { window.removeEventListener('keydown', k); opener?.focus?.(); };
+  }, []);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={box} tabIndex={-1} className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-head">
           <h2>{title}</h2>
           <Button icon="close" variant="ghost" onClick={onClose} aria-label="Close" />
@@ -215,11 +233,23 @@ export function MenuItem({ children, onClick, active, danger, disabled, hint }: 
 }
 
 // --- number field that commits on Enter or blur -------------------------------------------------
+let measure: CanvasRenderingContext2D | null | undefined; // one canvas to measure text widths
 export function NumberField({ value, onCommit, step = 0.1, min, max, suffix, placeholder, disabled }: {
   value: number | null; onCommit: (v: number | null) => void; step?: number; min?: number; max?: number;
   suffix?: string; placeholder?: string; disabled?: boolean;
 }) {
   const [text, setText] = useState(value === null ? '' : String(value));
+  const input = useRef<HTMLInputElement>(null);
+  const [unitLeft, setUnitLeft] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el || !suffix) return;
+    const cs = getComputedStyle(el);
+    const ctx = (measure ??= document.createElement('canvas').getContext('2d'));
+    if (!ctx) return;
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    setUnitLeft(parseFloat(cs.paddingLeft) + ctx.measureText(text).width + 4);
+  }, [text, suffix]);
   useEffect(() => { setText(value === null ? '' : String(value)); }, [value]);
   const commit = () => {
     if (text.trim() === '') { if (value !== null) onCommit(null); return; }
@@ -231,10 +261,11 @@ export function NumberField({ value, onCommit, step = 0.1, min, max, suffix, pla
   };
   return (
     <span className="numfield">
-      <input type="number" value={text} step={step} min={min} max={max} placeholder={placeholder} disabled={disabled}
+      <input ref={input} type="number" value={text} step={step} min={min} max={max} placeholder={placeholder} disabled={disabled}
         onChange={(e) => setText(e.target.value)} onBlur={commit}
         onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
-      {suffix && <span className="numfield-suffix">{suffix}</span>}
+      {/* The unit sits right after the number (digits are tabular, so 1ch each), not at the far edge. */}
+      {suffix && text !== '' && unitLeft !== null && <span className="numfield-suffix" style={{ left: unitLeft }}>{suffix}</span>}
     </span>
   );
 }

@@ -252,7 +252,7 @@ function StatusLine({ lesson: l }: { lesson: LessonSummary }) {
   }
   return (
     <div className="card-foot">
-      {s === 'unrendered' ? <span className="pill">No video yet</span> : <span className="pill ok"><Icon name="check" size={12} />Rendered {timeAgo(l.lastRender!.created)}</span>}
+      {s === 'unrendered' ? <span className="pill">No video yet</span> : <span className="pill ok" title={`Last video: ${timeAgo(l.lastRender!.created)}`}><Icon name="check" size={12} />Rendered</span>}
       {s === 'changed' && <span className="pill warn" title="Edited after the last video was rendered">Changed since</span>}
     </div>
   );

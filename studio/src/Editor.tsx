@@ -311,7 +311,7 @@ export function Editor({ id }: { id: string }) {
                   {selection && selection.kind !== 'slide' && selection.kind !== 'words' && (
                     <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} />
                   )}
-                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} lastResult={saved} element={selEl} />
+                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} element={selEl} />
                   <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults />
                 </>
               )}
