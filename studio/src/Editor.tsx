@@ -276,19 +276,18 @@ export function Editor({ id }: { id: string }) {
             onPick={goToSlide} onTransition={(i) => { select({ kind: 'slide', slide: i }); }} />
 
           <section className="panel stage" aria-label="Preview">
-            <div className="stage-head">
-              <StageCrumb clock={clock} slide={tl.slides[current]} />
-              <div className="grow" />
-              <Button icon="expand" variant="ghost" small tip="Full screen" className="tip-left"
-                onClick={() => previewBox.current?.requestFullscreen?.().catch(() => null)} />
-            </div>
             <div className="stage-canvas" ref={previewBox}>
               <Preview lessonId={id} version={tl.inputs} size={tl.size} clock={clock} selectedKey={selectedKey}
                 onSelect={pickInPreview} onReport={setReport}
                 toolbar={!playing && selectedKey !== null && selSlide && !speaking
                   ? <ElementTools el={selEl} slide={selSlide} onEdit={edit} onClose={() => select(null)} /> : null} />
             </div>
-            <Player clock={clock} tl={tl} current={current} playing={playing} speaking={speaking} loop={loop} setLoop={setLoop} />
+            <div className="stage-bar">
+              <StageCrumb clock={clock} slide={tl.slides[current]} />
+              <Player clock={clock} tl={tl} current={current} playing={playing} speaking={speaking} loop={loop} setLoop={setLoop} />
+              <Button icon="expand" variant="ghost" small tip="Full screen" className="tip-up tip-left fs"
+                onClick={() => previewBox.current?.requestFullscreen?.().catch(() => null)} />
+            </div>
             {speaking && activity && (
               <div className="processing-overlay" role="status">
                 <div className="processing-card">
