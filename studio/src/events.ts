@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react';
 import type { Job } from './types';
 
-export type ServerEvent = { type: 'job'; job: Job } | { type: 'lesson'; id: string };
+/** Progress of the narration an edit, undo or restore waits for. */
+export type Speaking = { type: 'speaking'; id: string; message: string; progress: number; passages: number; slides: number[]; done: boolean; eta: number | null };
+
+export type ServerEvent = { type: 'job'; job: Job } | { type: 'lesson'; id: string } | Speaking;
 
 type Listener = (e: ServerEvent) => void;
 const listeners = new Set<Listener>();

@@ -142,6 +142,8 @@ export interface Job {
   created: number;
   started: number | null;
   finished: number | null;
+  /** When the job should be done (epoch seconds), if it can tell. */
+  eta?: number | null;
   params: string;
 }
 
@@ -252,7 +254,9 @@ export type EditCommand =
   | { op: 'removePassage'; slide: number; passage: number }
   | { op: 'setSlideAttr'; slide: number; name: 'lead-in' | 'tail' | 'voice' | 'speed' | 'transition' | 'transition-duration'; value: string | number | null }
   | { op: 'setLessonAttr'; name: 'voice' | 'speed' | 'transition' | 'transition-duration'; value: string | number | null }
-  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step' | 'mark' | 'mark-color'; value: string | number | null };
+  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step' | 'mark' | 'mark-color'; value: string | number | null }
+  /** Several settings at once (one undo step, one narration). Only setSlideAttr and setLessonAttr. */
+  | { op: 'batch'; commands: EditCommand[] };
 
 export const TRANSITIONS: { id: string; label: string; duration: number }[] = [
   { id: 'none', label: 'Cut', duration: 0 },

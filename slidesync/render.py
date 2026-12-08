@@ -74,11 +74,31 @@ def ffmpeg_exe() -> str:
         raise RenderError("FFmpeg not found. Install ffmpeg (the Docker image includes it).") from e
 
 
-def _run(args: list[str]) -> None:
-    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *args], capture_output=True,
-                       text=True)
-    if r.returncode != 0:
-        raise RenderError(f"FFmpeg failed: {r.stderr.strip()[-800:]}")
+def _check(opts: "RenderOptions") -> None:
+    if opts.cancel is not None and opts.cancel.is_set():
+        raise Cancelled("Render cancelled.")
+
+
+def _run(args: list[str], opts: Optional["RenderOptions"] = None) -> None:
+    """Run FFmpeg; with `opts`, a cancel stops it within a fraction of a second."""
+    if opts is not None:
+        _check(opts)
+    proc = subprocess.Popen([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *args],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    try:
+        while True:
+            try:
+                _out, err = proc.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if opts is not None:
+                    _check(opts)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    if proc.returncode != 0:
+        raise RenderError(f"FFmpeg failed: {err.strip()[-800:]}")
 
 
 def _has_encoder(name: str) -> bool:
@@ -164,7 +184,13 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
     opts = opts or RenderOptions()
     t_start = time.time()
     opts.progress(0.0, "Narrating")
-    timeline = project.narrate(engine, progress=lambda d, n: opts.progress(0.1 * d / max(n, 1), "Narrating"))
+
+    def narrating(st) -> None:
+        _check(opts)  # Kokoro can take minutes: stop between passages
+        opts.progress(0.1 * st.fraction, st.message)
+
+    timeline = project.narrate(engine, progress=narrating)
+    _check(opts)
     lesson = project.lesson()
     errors = check(lesson, project.folder).errors
     if errors:
@@ -198,7 +224,7 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
         lst = tmp / "segments.txt"
         lst.write_text("".join(f"file '{(seg_dir / f'{h}.mp4').as_posix()}'\n" for h in hashes), encoding="utf-8")
         silent = tmp / "video.mp4"
-        _run(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(silent)])
+        _run(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(silent)], opts)
         meta = tmp / "chapters.txt"
         meta.write_text(_chapters(timeline), encoding="utf-8")
         opts.progress(0.95, "Adding narration")
@@ -206,7 +232,7 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
         _run(["-i", str(silent), "-i", str(project.narration_wav()), "-f", "ffmetadata", "-i", str(meta),
               "-map", "0:v", "-map", "1:a", "-map_metadata", "2", "-map_chapters", "2", "-c:v", "copy",
               "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k",
-              "-movflags", "+faststart", str(video)])
+              "-movflags", "+faststart", str(video)], opts)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -219,17 +245,17 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
     res.files["srt"], res.files["vtt"] = srt, vtt
     opts.progress(0.97, "Narration audio")
     wav = out_dir / f"{stem}-narration.wav"
-    _run(["-i", str(project.narration_wav()), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", str(wav)])
+    _run(["-i", str(project.narration_wav()), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", str(wav)], opts)
     res.files["wav"] = wav
     if _has_encoder("libmp3lame"):
         mp3 = out_dir / f"{stem}-narration.mp3"
-        _run(["-i", str(wav), "-c:a", "libmp3lame", "-b:a", "160k", str(mp3)])
+        _run(["-i", str(wav), "-c:a", "libmp3lame", "-b:a", "160k", str(mp3)], opts)
         res.files["mp3"] = mp3
     opts.progress(0.99, "Thumbnail")
     thumb = out_dir / f"{stem}.png"
     first = timeline["slides"][0]
     _run(["-ss", f"{max(0.0, first['duration'] - 0.2):.3f}", "-i", str(video), "-frames:v", "1",
-          "-vf", "scale=1280:-2", str(thumb)])
+          "-vf", "scale=1280:-2", str(thumb)], opts)
     res.files["thumbnail"] = thumb
     res.seconds = time.time() - t_start
     opts.progress(1.0, "Done")

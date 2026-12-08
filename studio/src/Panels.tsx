@@ -127,9 +127,69 @@ export function NarrationPanel({ slide, clock, onEdit, processing, element }: {
 
 // --- inspector ---------------------------------------------------------------------------------
 /** Settings of the selection. With `lessonDefaults`, a slide's settings plus the lesson-wide ones (folded). */
-export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaults }: {
+type SettingCmd = Extract<EditCommand, { op: 'setSlideAttr' | 'setLessonAttr' }>;
+
+/** Voice and speed. Changes wait for Apply: trying a voice and a speed costs one narration, not one each.
+ *  Listen plays the choice that is not applied yet. */
+function SpeechFields({ kind, voice, speed, voices, busy, listenText, lessonVoice, onApply }: {
+  kind: 'slide' | 'lesson'; voice: string; speed: number | null; voices: { id: string; name: string }[]; busy: boolean;
+  listenText: string; lessonVoice?: string | null;
+  /** The changed settings, as edit commands; resolves true once applied. */
+  onApply: (changes: { voice?: string; speed?: number | null }) => Promise<boolean>;
+}) {
+  const [dv, setDv] = useState<string | null>(null); // null: voice unchanged
+  const [ds, setDs] = useState<number | null | undefined>(undefined); // undefined: speed unchanged
+  const shownVoice = dv ?? voice;
+  const shownSpeed = ds !== undefined ? ds : speed;
+  const voiceChanged = dv !== null && dv !== voice;
+  const speedChanged = ds !== undefined && ds !== speed;
+  const dirty = voiceChanged || speedChanged;
+  const revert = () => { setDv(null); setDs(undefined); };
+  const apply = async () => {
+    if (await onApply({ ...(voiceChanged ? { voice: dv! } : {}), ...(speedChanged ? { speed: ds } : {}) })) revert();
+  };
+  const listen = () => playSample(listenText, shownVoice || undefined, shownSpeed ?? undefined);
+  const what = voiceChanged && speedChanged ? 'Voice and speed' : voiceChanged ? 'Voice' : 'Speed';
+  return (
+    <>
+      <label className="field wide"><span className="field-label">Voice {kind === 'slide' && (shownVoice === lessonVoice || !lessonVoice) ? <span>lesson voice</span> : null}</span>
+        <div className="voice-row">
+          <select value={shownVoice} disabled={busy} onChange={(e) => setDv(e.target.value)}>
+            {kind === 'lesson' && <option value="">Default (Settings)</option>}
+            {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
+          <Button icon="volume" tip={dirty ? 'Listen to the new choice' : 'Listen'} className="tip-left" onClick={listen} />
+        </div>
+      </label>
+      <div className="field wide">Speed
+        <div className="speed-row">
+          {kind === 'slide' && <Seg value={shownSpeed !== null && [0.9, 1, 1.1, 1.2].includes(shownSpeed) ? shownSpeed : null} label="Speed"
+            options={[0.9, 1, 1.1, 1.2].map((v) => ({ value: v, label: `${v.toFixed(1)}×`, disabled: busy }))}
+            onChange={(v) => setDs(v)} />}
+          <NumberField value={shownSpeed} placeholder={kind === 'lesson' ? 'default' : undefined} min={0.5} max={2} step={0.05} suffix="×"
+            disabled={busy} onCommit={(v) => setDs(kind === 'slide' && v === null ? speed : v)} />
+        </div>
+      </div>
+      {dirty && (
+        <div className="apply-row dirty">
+          <Icon name="pen" size={14} />
+          <span>{busy ? 'Waiting for the narration to update…' : `${what} not applied yet. Listen first, then apply: Kokoro speaks the ${kind === 'slide' ? 'slide' : 'lesson'} once.`}</span>
+          <Button small variant="ghost" disabled={busy} onClick={revert}>Revert</Button>
+          <Button small variant="primary" disabled={busy} onClick={apply}>Apply</Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function batch(cmds: SettingCmd[]): EditCommand {
+  return cmds.length === 1 ? cmds[0] : { op: 'batch', commands: cmds };
+}
+
+export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaults, busy = false }: {
   tl: Timeline; state: LessonState; selection: Selection; onEdit: (cmd: EditCommand) => Promise<boolean>; onSelect: (s: Selection) => void;
   lessonDefaults?: boolean;
+  /** A change is being processed: voice and speed wait, so two changes never run at once. */
+  busy?: boolean;
 }) {
   const voices = useVoices();
   const [defaultsOpen, setDefaultsOpen] = useState(false);
@@ -192,22 +252,12 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
             {lessonDefaults && overrides > 0 && <><div className="grow" /><span className="pill">{overrides} own setting{overrides > 1 ? 's' : ''}</span></>}
           </div>
           <div className="fields">
-            <label className="field wide"><span className="field-label">Voice {s.voice === state.voice || !state.voice ? <span>lesson voice</span> : null}</span>
-              <div className="voice-row">
-                <select value={s.voice} onChange={(e) => onEdit({ op: 'setSlideAttr', slide: s.index, name: 'voice', value: e.target.value === state.voice ? null : e.target.value })}>
-                  {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
-                <Button icon="volume" tip="Listen" className="tip-left" onClick={() => playSample(s.title || 'This is how this slide sounds.', s.voice, s.speed)} />
-              </div>
-            </label>
-            <div className="field wide">Speed
-              <div className="speed-row">
-                <Seg value={[0.9, 1, 1.1, 1.2].includes(s.speed) ? s.speed : null} label="Speed"
-                  options={[0.9, 1, 1.1, 1.2].map((v) => ({ value: v, label: `${v.toFixed(1)}×` }))}
-                  onChange={(v) => onEdit({ op: 'setSlideAttr', slide: s.index, name: 'speed', value: v })} />
-                <NumberField value={s.speed} min={0.5} max={2} step={0.05} suffix="×"
-                  onCommit={(v) => onEdit({ op: 'setSlideAttr', slide: s.index, name: 'speed', value: v })} />
-              </div>
-            </div>
+            <SpeechFields key={`slide-${s.index}`} kind="slide" voice={s.voice} speed={s.speed} voices={voices} busy={busy}
+              lessonVoice={state.voice} listenText={s.title || 'This is how this slide sounds.'}
+              onApply={(c) => onEdit(batch([
+                ...(c.voice !== undefined ? [{ op: 'setSlideAttr', slide: s.index, name: 'voice', value: c.voice === state.voice ? null : c.voice } as SettingCmd] : []),
+                ...(c.speed !== undefined ? [{ op: 'setSlideAttr', slide: s.index, name: 'speed', value: c.speed } as SettingCmd] : []),
+              ]))} />
             {s.index > 0 && <>
               <label className="field">Transition in<select value={s.transition?.effect ?? 'none'}
                 onChange={(e) => onEdit({ op: 'setSlideAttr', slide: s.index, name: 'transition', value: e.target.value === (state.transition ?? 'none') ? null : e.target.value })}>
@@ -235,12 +285,12 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
             ) : (
               <>
                 <div className="fields">
-                  <label className="field wide">Voice<select value={state.voice ?? ''} onChange={(e) => onEdit({ op: 'setLessonAttr', name: 'voice', value: e.target.value || null })}>
-                    <option value="">Default (Settings)</option>
-                    {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
-                  <label className="field">Speed<NumberField value={state.speed ? Number(state.speed) : null} placeholder="default" min={0.5} max={2} step={0.05} suffix="×"
-                    onCommit={(v) => onEdit({ op: 'setLessonAttr', name: 'speed', value: v })} /></label>
-                  <span />
+                  <SpeechFields key="lesson" kind="lesson" voice={state.voice ?? ''} speed={state.speed ? Number(state.speed) : null} voices={voices}
+                    busy={busy} listenText={tl.slides[0]?.title || 'This is how the lesson sounds.'}
+                    onApply={(c) => onEdit(batch([
+                      ...(c.voice !== undefined ? [{ op: 'setLessonAttr', name: 'voice', value: c.voice || null } as SettingCmd] : []),
+                      ...(c.speed !== undefined ? [{ op: 'setLessonAttr', name: 'speed', value: c.speed } as SettingCmd] : []),
+                    ]))} />
                   <label className="field">Transitions<select value={state.transition ?? 'none'} onChange={(e) => onEdit({ op: 'setLessonAttr', name: 'transition', value: e.target.value === 'none' ? null : e.target.value })}>
                     {TRANSITIONS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
                   <label className="field">Length<NumberField value={state.transitionDuration ? Number(state.transitionDuration) : null}
@@ -349,6 +399,7 @@ export function RendersPanel({ id, job, canRender, version, updated }: { id: str
   const [height, setHeight] = useState(1080);
   const [playing, setPlaying] = useState<string | null>(null);
   useEffect(() => { api.renders(id).then(setRenders).catch(() => setRenders([])); }, [id, version]);
+  const stopping = job?.message === 'Cancelling…';
   const start = async () => {
     try {
       await api.render(id, height);
@@ -373,10 +424,11 @@ export function RendersPanel({ id, job, canRender, version, updated }: { id: str
         <p className="hint" style={{ margin: 0 }}>{canRender ? 'MP4 with .srt and .vtt subtitles. Only slides that changed since the last video are rendered again.' : 'Fix the errors in Check first.'}</p>
       </div>
       {job && (
-        <div className="render-job" role="status">
+        <div className={`render-job${stopping ? ' stopping' : ''}`} role="status">
           <div className="row gap-s"><Spinner size={14} /><strong>{job.status === 'queued' ? 'Waiting…' : job.message}</strong><div className="grow" />
-            <span className="mono">{Math.round(job.progress * 100)}%{eta(job) ? ` · ${eta(job)} left` : ''}</span>
-            <Button small variant="ghost" icon="close" tip="Cancel" className="tip-left" onClick={() => api.cancelJob(job.id)} /></div>
+            {!stopping && <span className="mono">{Math.round(job.progress * 100)}%{eta(job) ? ` · ${eta(job)} left` : ''}</span>}
+            <Button small variant="ghost" icon="close" tip={stopping ? 'Cancelling…' : 'Cancel'} className="tip-left" disabled={stopping}
+              onClick={() => api.cancelJob(job.id).catch((e) => toast((e as Error).message, 'error'))} /></div>
           <Progress value={job.progress} />
         </div>
       )}

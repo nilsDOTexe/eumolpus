@@ -135,6 +135,44 @@ class CachedEngine:
         return s
 
 
+class SpeechRate:
+    """How many seconds Kokoro needs per character on this computer, for time estimates.
+
+    A running average over the passages spoken so far, kept in a small JSON file so the first
+    estimate after a restart is already a good one.
+    """
+
+    def __init__(self, path: Path | None = None):
+        self.path = Path(path) if path else None
+        self._lock = threading.Lock()
+        self._rate: float | None = None
+        if self.path and self.path.is_file():
+            try:
+                v = float(json.loads(self.path.read_text(encoding="utf-8"))["secondsPerChar"])
+                self._rate = v if v > 0 else None
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
+
+    @property
+    def seconds_per_char(self) -> float | None:
+        return self._rate
+
+    def record(self, chars: int, seconds: float) -> None:
+        if chars < 1 or seconds <= 0:
+            return
+        r = seconds / chars
+        with self._lock:
+            self._rate = r if self._rate is None else 0.7 * self._rate + 0.3 * r
+            if self.path:
+                try:
+                    self.path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = self.path.with_suffix(".tmp")
+                    tmp.write_text(json.dumps({"secondsPerChar": self._rate}), encoding="utf-8")
+                    tmp.replace(self.path)
+                except OSError:
+                    pass  # an estimate is not worth failing a narration for
+
+
 class FakeEngine:
     """Deterministic stand-in for tests and UI development (SLIDESYNC_FAKE_TTS=1).
 

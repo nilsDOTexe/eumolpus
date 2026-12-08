@@ -199,3 +199,50 @@ def test_visual_key_ignores_narration_and_timing():
     c = '<section data-slide><h1>Hello</h1></section>'
     assert visual_key(a) == visual_key(b)
     assert visual_key(a) != visual_key(c)
+
+
+def test_an_edit_reports_what_kokoro_speaks_and_narrate_jobs_estimate_time(client):
+    c = client
+    src = lesson_html("<h1>One</h1><aside data-narration>First slide. [pause] Still the first.</aside>",
+                      "<h1>Two</h1><aside data-narration>Second slide.</aside>")
+    lid = c.post("/api/lessons", files={"file": ("p.html", src.encode(), "text/html")}).json()["id"]
+    wait_narrated(c, lid)
+    job = [j for j in c.get(f"/api/jobs?lesson={lid}").json() if j["kind"] == "narrate"][0]
+    assert "eta" in job
+
+    events = []
+    unsubscribe = c.app.state.bus.subscribe(events.append)
+    try:
+        r = c.post(f"/api/lessons/{lid}/edit", json={"op": "setNarration", "slide": 1, "text": "The second slide."})
+    finally:
+        unsubscribe()
+    assert r.status_code == 200
+    speaking = [e for e in events if e["type"] == "speaking" and e["id"] == lid]
+    assert speaking[0]["message"] == "Speaking 1 changed passage" and speaking[0]["slides"] == [2]
+    assert speaking[-1]["done"] is True
+
+
+def test_narration_does_not_wait_behind_a_render(client, monkeypatch):
+    import threading
+
+    gate = threading.Event()
+
+    def slow_render(*a, **k):
+        gate.wait(10)
+        raise RuntimeError("stopped by the test")
+
+    monkeypatch.setattr("slidesync.server.app.render", slow_render)
+    c = client
+    src = lesson_html("<h1>One</h1><aside data-narration>First slide.</aside>")
+    lid = c.post("/api/lessons", files={"file": ("p.html", src.encode(), "text/html")}).json()["id"]
+    wait_narrated(c, lid)
+    job = c.post(f"/api/lessons/{lid}/render", json={"height": 720}).json()
+    try:
+        wait_for(lambda: c.get(f"/api/jobs?lesson={lid}").json()[0]["status"] == "running", "render running")
+        c.put(f"/api/lexicon?lesson={lid}", json={"entries": {"slide": "slyde"}})
+        wait_narrated(c, lid)  # while the render is still running
+        assert c.post(f"/api/jobs/{job['id']}/cancel").status_code == 200
+        r = [j for j in c.get(f"/api/jobs?lesson={lid}").json() if j["id"] == job["id"]][0]
+        assert r["status"] == "running" and r["message"] == "Cancelling…"
+    finally:
+        gate.set()

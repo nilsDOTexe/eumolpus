@@ -24,7 +24,14 @@ LESSON_ATTRS = {"voice", "speed", "transition", "transition-duration"}
 ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step", "mark", "mark-color"}
 
 
+# Edits that may go together in one "batch" (one undo step, one narration): settings only, so the
+# timeline the later ones see is still right after the earlier ones are applied.
+BATCHABLE = {"setSlideAttr", "setLessonAttr"}
+
+
 def apply(source: str, timeline: dict, cmd: dict) -> tuple[str, str]:
+    if cmd.get("op") == "batch":
+        return _batch(source, timeline, cmd)
     lesson = parse_lesson(source)
     op = cmd.get("op")
     fn = OPS.get(op)
@@ -38,6 +45,20 @@ def apply(source: str, timeline: dict, cmd: dict) -> tuple[str, str]:
     except (ValueError, NarrationError) as e:
         raise EditError(f"This edit would break the lesson: {e}") from e
     return new, label
+
+
+def _batch(source: str, timeline: dict, cmd: dict) -> tuple[str, str]:
+    """Several setting changes at once, e.g. a slide's voice and speed: Kokoro speaks the slide only once."""
+    cmds = cmd.get("commands")
+    if not isinstance(cmds, list) or not cmds:
+        raise EditError("A batch needs a list of commands.")
+    labels = []
+    for c in cmds:
+        if not isinstance(c, dict) or c.get("op") not in BATCHABLE:
+            raise EditError(f"Only {', '.join(sorted(BATCHABLE))} can be batched.")
+        source, label = apply(source, timeline, c)
+        labels.append(label)
+    return source, "; ".join(labels)
 
 
 # --- helpers ---------------------------------------------------------------------------------

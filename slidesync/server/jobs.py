@@ -1,8 +1,10 @@
 """Background jobs (narrate, render) with progress, persisted in SQLite.
 
-One worker thread runs jobs one after another: Kokoro and Chromium already use all CPU cores, so
-running two heavy jobs at once would only make both slower. Every change is published on the
-event bus, which Studio follows over Server-Sent Events.
+Jobs run in lanes, one job at a time per lane: Kokoro and Chromium already use all CPU cores, so
+running two of the same kind at once would only make both slower. Renders have a lane of their own,
+so a long render never holds up narration: after a pronunciation change during a render, the lesson
+can still be played and edited. Every change is published on the event bus, which Studio follows
+over Server-Sent Events.
 """
 
 from __future__ import annotations
@@ -65,12 +67,16 @@ class JobContext:
         self.cancel = threading.Event()
         self._last = 0.0
 
-    def progress(self, fraction: float, message: str = "") -> None:
+    def progress(self, fraction: float, message: str = "", eta: Optional[float] = None) -> None:
+        """`eta`: seconds left, when the job can tell. Stored as the time it should be done, so Studio can count down."""
+        if self.cancel.is_set():
+            return  # keep showing "Cancelling…"
         now = time.time()
         if now - self._last < 0.25 and fraction < 1.0:
             return
         self._last = now
-        self.manager._update(self.id, progress=round(max(0.0, min(1.0, fraction)), 4), message=message)
+        self.manager._update(self.id, progress=round(max(0.0, min(1.0, fraction)), 4), message=message,
+                             eta=None if eta is None else round(now + eta, 1))
 
 
 class JobManager:
@@ -78,7 +84,8 @@ class JobManager:
         self.db_path = Path(db)
         self.bus = bus
         self.runners: dict[str, Runner] = {}
-        self._q: "queue.Queue[str]" = queue.Queue()
+        self.lanes: dict[str, str] = {}  # job kind -> lane
+        self._queues: dict[str, "queue.Queue[str]"] = {}
         self._lock = threading.Lock()
         self._contexts: dict[str, JobContext] = {}
         self._db = sqlite3.connect(self.db_path, check_same_thread=False)
@@ -86,15 +93,20 @@ class JobManager:
         with self._lock:
             self._db.execute("""create table if not exists jobs (
                 id text primary key, lesson text, kind text, status text, progress real, message text,
-                params text, result text, error text, created real, started real, finished real)""")
+                params text, result text, error text, created real, started real, finished real, eta real)""")
+            if "eta" not in [r[1] for r in self._db.execute("pragma table_info(jobs)")]:  # databases from older versions
+                self._db.execute("alter table jobs add column eta real")
             self._db.execute("update jobs set status='failed', error='Interrupted by a restart', finished=? "
                              "where status in ('queued','running')", (time.time(),))
             self._db.commit()
-        self._thread = threading.Thread(target=self._work, name="slidesync-jobs", daemon=True)
-        self._thread.start()
 
-    def register(self, kind: str, runner: Runner) -> None:
+    def register(self, kind: str, runner: Runner, lane: str = "main") -> None:
         self.runners[kind] = runner
+        self.lanes[kind] = lane
+        if lane not in self._queues:
+            q: "queue.Queue[str]" = queue.Queue()
+            self._queues[lane] = q
+            threading.Thread(target=self._work, args=(q,), name=f"slidesync-jobs-{lane}", daemon=True).start()
 
     def _row(self, job_id: str) -> Optional[Job]:
         with self._lock:
@@ -124,11 +136,11 @@ class JobManager:
             raise ValueError(f"unknown job kind {kind}")
         job_id = uuid.uuid4().hex[:12]
         with self._lock:
-            self._db.execute("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)",
+            self._db.execute("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                              (job_id, lesson, kind, "queued", 0.0, "Waiting", json.dumps(params or {}), None, None,
-                              time.time(), None, None))
+                              time.time(), None, None, None))
             self._db.commit()
-        self._q.put(job_id)
+        self._queues[self.lanes[kind]].put(job_id)
         job = self._row(job_id)
         self.bus.publish({"type": "job", "job": job.to_json()})
         return job
@@ -142,6 +154,8 @@ class JobManager:
             ctx.cancel.set()
         if job.status == "queued":
             self._update(job_id, status="cancelled", message="Cancelled", finished=time.time())
+        else:  # it stops at its next check, usually within a second: show that it heard
+            self._update(job_id, message="Cancelling…")
         return True
 
     def delete_for_lesson(self, lesson: str) -> None:
@@ -162,9 +176,9 @@ class JobManager:
         if job:
             self.bus.publish({"type": "job", "job": job.to_json()})
 
-    def _work(self) -> None:
+    def _work(self, q: "queue.Queue[str]") -> None:
         while True:
-            job_id = self._q.get()
+            job_id = q.get()
             job = self._row(job_id)
             if job is None or job.status != "queued":
                 continue

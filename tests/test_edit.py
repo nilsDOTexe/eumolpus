@@ -113,3 +113,14 @@ def test_unknown_things_are_rejected():
                 {"op": "moveCue", "slide": 0, "cue": 9, "word": 0}, {"op": "insertPause", "slide": 0, "word": 0, "seconds": 99}):
         with pytest.raises(EditError):
             apply(SRC, t, cmd)
+
+
+def test_batch_sets_voice_and_speed_in_one_step():
+    t = build(parse_lesson(SRC), FakeEngine()).timeline
+    new, label = apply(SRC, t, {"op": "batch", "commands": [
+        {"op": "setSlideAttr", "slide": 1, "name": "voice", "value": "am_adam"},
+        {"op": "setSlideAttr", "slide": 1, "name": "speed", "value": 1.2}]})
+    assert 'data-voice="am_adam"' in new and 'data-speed="1.2"' in new
+    assert label == "Set voice, slide 2; Set speed, slide 2"
+    with pytest.raises(EditError):
+        apply(SRC, t, {"op": "batch", "commands": [{"op": "setNarration", "slide": 0, "text": "x"}]})

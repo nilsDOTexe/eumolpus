@@ -11,7 +11,9 @@ import hashlib
 import io
 import json
 import re
+import os
 import shutil
+import threading
 import time
 import wave
 from pathlib import Path
@@ -53,6 +55,18 @@ def atomic_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
     tmp.replace(path)
+
+
+def lower_priority() -> None:
+    """Run the calling thread, and the Chromium and FFmpeg processes it starts, at a lower CPU priority.
+
+    A render keeps every core busy for minutes; at normal priority, Studio itself, playback and
+    Kokoro would have to fight it for the CPU. Linux only (that's where the Docker image runs).
+    """
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+    except (AttributeError, OSError):
+        pass
 
 
 def create_app(home: Path, engine: Engine) -> FastAPI:
@@ -150,17 +164,25 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     def changed(lesson_id: str) -> None:
         bus.publish({"type": "lesson", "id": lesson_id})
 
+    def speaking(lesson_id: str):
+        """Progress of a narration that an edit, undo or restore waits for (not a job): sent as events."""
+        def report(st) -> None:
+            bus.publish({"type": "speaking", "id": lesson_id, "message": st.message, "progress": st.fraction,
+                         "passages": st.passages, "slides": st.slides, "done": st.done,
+                         "eta": None if st.eta is None else round(time.time() + st.eta, 1)})
+        return report
+
     # --- jobs ----------------------------------------------------------------------------------
     def run_narrate(ctx: JobContext) -> dict:
         p = lib.project(ctx.lesson)
-        tl = p.narrate(engine, progress=lambda d, n: ctx.progress(0.95 * d / max(n, 1), f"Narrating slide {d + 1} of {n}"
-                                                                   if d < n else "Narrated"))
-        ctx.progress(0.97, "Thumbnails")
+        tl = p.narrate(engine, progress=lambda st: ctx.progress(0.95 * st.fraction, st.message, st.eta))
+        ctx.progress(0.97, "Slide pictures")
         make_thumbs(p, tl, lesson_thumb=True)
         changed(ctx.lesson)
         return {"duration": tl["duration"], "synthesized": tl.get("synthesized", 0)}
 
     def run_render(ctx: JobContext) -> dict:
+        lower_priority()
         p = lib.project(ctx.lesson)
         height = int(ctx.params.get("height", 1080))
         rid = time.strftime("%Y%m%d-%H%M%S") + f"-{HEIGHTS.get(height, height)}"
@@ -191,7 +213,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
     jobs.register("narrate", run_narrate)
     jobs.register("thumbs", run_thumbs)
-    jobs.register("render", run_render)
+    jobs.register("render", run_render, lane="render")
 
     # --- status and settings -----------------------------------------------------------------
     @app.get("/api/status")
@@ -423,7 +445,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             new, label = apply(p.source(), tl, cmd)
             p.save_source(new)
             lib.history(lesson_id).record(new, label)
-            p.narrate(engine)
+            p.narrate(engine, speaking(lesson_id))
         lib.touch(lesson_id)
         return {**lesson_state(lesson_id), "label": label}
 
@@ -447,7 +469,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
                 raise HTTPException(409, "Nothing to undo." if delta < 0 else "Nothing to redo.")
             source, entry = r
             p.save_source(source)
-            p.narrate(engine)
+            p.narrate(engine, speaking(lesson_id))
         lib.touch(lesson_id)
         return {**lesson_state(lesson_id), "label": entry["label"]}
 
@@ -485,7 +507,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         with p.lock:
             p.save_source(src)
             h.record(src, f"Restored version {vid}", "restore")
-            p.narrate(engine)
+            p.narrate(engine, speaking(lesson_id))
         lib.touch(lesson_id)
         return lesson_state(lesson_id)
 

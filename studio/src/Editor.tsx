@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, urls } from './api';
 import { Clock, useClock } from './clock';
-import { useServerEvents } from './events';
+import { useServerEvents, type Speaking } from './events';
 import { navigate } from './nav';
 import { CheckPanel, HistoryPanel, Inspector, NarrationPanel, PronunciationDialog, RendersPanel, UploadDialog } from './Panels';
 import { ExportDialog } from './ExportDialog';
@@ -12,7 +12,7 @@ import { Timeline, type Selection } from './Timeline';
 import { fmtTime, slideAt } from './timelineMath';
 import type { AnimElement, CssAnimation, EditCommand, Job, LayoutIssue, LessonState, SlideTimeline, UploadDiff } from './types';
 import { EFFECTS, MARK_STYLES } from './types';
-import { Button, Elapsed, Icon, Progress, Spinner, ThemeButton, toast } from './ui';
+import { Button, Elapsed, Icon, Progress, Remaining, Spinner, ThemeButton, toast } from './ui';
 
 type Tab = 'edit' | 'words' | 'check' | 'renders' | 'history';
 
@@ -21,6 +21,7 @@ export type Processing = { label: string; speaking: boolean; since: number; slid
 
 /** Edits that make Kokoro speak again (new text, voice or speed). The others only re-time. */
 function speaks(cmd: EditCommand): boolean {
+  if (cmd.op === 'batch') return cmd.commands.some(speaks);
   if (['setNarration', 'setSpeed', 'setVoice', 'setPassageVoice', 'removePassage'].includes(cmd.op)) return true;
   if (cmd.op === 'setSlideAttr' || cmd.op === 'setLessonAttr') return cmd.name === 'voice' || cmd.name === 'speed';
   return false;
@@ -34,6 +35,7 @@ export function Editor({ id }: { id: string }) {
   const [selectedKey, setSelectedKey] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>('edit');
   const [processing, setProcessing] = useState<Processing | null>(null);
+  const [speak, setSpeak] = useState<Speaking | null>(null); // what Kokoro is speaking for that change
   const busy = processing !== null;
   const speakingRef = useRef(false); // for the keyboard handler
   const [saved, setSaved] = useState<string>('');
@@ -99,11 +101,16 @@ export function Editor({ id }: { id: string }) {
         if (!live) load();
       } else if (!live) load(); // new slide pictures
     }
+    if (e.type === 'speaking' && e.id === id) setSpeak(e.done ? null : e);
     if (e.type === 'lesson' && e.id === id && !busy) load();
   });
 
   /** Run one server change that may make Kokoro speak again, with visible progress. */
+  const processingRef = useRef(false);
   const process = useCallback(async (p: Omit<Processing, 'since'>, call: () => Promise<LessonState>, done: (s: LessonState, secs: number) => string) => {
+    // One change at a time: a second one while Kokoro is still speaking the first would overlap with it.
+    if (processingRef.current) { toast('Wait until the current change is done.'); return false; }
+    processingRef.current = true;
     const since = Date.now();
     if (p.speaking) clock.pause(); // the audio that is loaded is about to be replaced
     setProcessing({ ...p, since });
@@ -118,7 +125,9 @@ export function Editor({ id }: { id: string }) {
       setSaved('');
       return false;
     } finally {
+      processingRef.current = false;
       setProcessing(null);
+      setSpeak(null);
     }
   }, [clock]);
 
@@ -126,7 +135,7 @@ export function Editor({ id }: { id: string }) {
     const speaking = speaks(cmd);
     const slide = 'slide' in cmd ? cmd.slide : null;
     return process(
-      { label: speaking ? 'Speaking the new narration…' : 'Saving…', speaking, slide },
+      { label: speaking ? 'Checking what changed…' : 'Saving…', speaking, slide },
       () => api.edit(id, cmd),
       (s, secs) => (speaking ? `Narration updated in ${secs.toFixed(1)} s` : `Saved · ${s.label ?? ''}`),
     );
@@ -178,10 +187,12 @@ export function Editor({ id }: { id: string }) {
   const current = useClock(clock, (c) => (tl ? slideAt(tl, c.t) : 0));
   // Something is being processed: an edit in this window, or a narration job (pronunciation
   // change, new upload, new default voice) running on the server.
-  const activity: { label: string; since: number | null; progress?: number } | null = processing
-    ? { label: processing.label, since: processing.since }
+  // The server says which passages Kokoro speaks (only changed ones; the rest is cached) and how long that should take.
+  const activity: { label: string; since: number | null; progress?: number; eta?: number | null } | null = processing
+    ? { label: (processing.speaking && speak?.message) || processing.label, since: processing.since, progress: speak?.progress, eta: speak?.eta }
     : narrateJob && tl
-      ? { label: `Updating the narration… ${Math.round(narrateJob.progress * 100)}%`, since: narrateJob.started ? narrateJob.started * 1000 : null, progress: narrateJob.progress }
+      ? { label: narrateJob.status === 'queued' ? 'Waiting to update the narration…' : narrateJob.message || 'Updating the narration…',
+          since: narrateJob.started ? narrateJob.started * 1000 : null, progress: narrateJob.progress, eta: narrateJob.eta }
       : null;
   const speaking = (processing?.speaking ?? false) || (!!narrateJob && !!tl);
   speakingRef.current = speaking;
@@ -241,7 +252,8 @@ export function Editor({ id }: { id: string }) {
           <div className="title-block">
             <h1 title={state.meta.title}>{state.meta.title}</h1>
             {activity ? (
-              <span className="activity" role="status"><Spinner size={12} /> {activity.label} {activity.since ? <Elapsed since={activity.since} /> : null}</span>
+              <span className="activity" role="status"><Spinner size={12} /> {activity.label}{' '}
+                {activity.eta ? <Remaining until={activity.eta} /> : activity.since ? <Elapsed since={activity.since} /> : null}</span>
             ) : <span className="saved"><Icon name="checkCircle" size={14} />{saved || 'Saved'}</span>}
           </div>
         </div>
@@ -265,7 +277,7 @@ export function Editor({ id }: { id: string }) {
           <Button icon="upload" tip="Upload a new version from Copilot" onClick={() => fileInput.current?.click()}>Upload</Button>
           <input ref={fileInput} type="file" accept=".html,.htm,.zip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f); e.target.value = ''; }} />
           <Button icon="film" variant="primary" className="tip-left" tip={errors ? 'Fix the errors in Check first' : 'Make the video'} onClick={() => setTab('renders')} disabled={!tl}>
-            {renderJob ? `Rendering ${Math.round(renderJob.progress * 100)}%` : 'Render'}
+            {renderJob ? (renderJob.message === 'Cancelling…' ? 'Cancelling…' : `Rendering ${Math.round(renderJob.progress * 100)}%`) : 'Render'}
           </Button>
         </div>
       </header>
@@ -294,7 +306,9 @@ export function Editor({ id }: { id: string }) {
                   <Spinner size={22} />
                   <div>
                     <b>{activity.label}</b>
-                    <span>Kokoro is speaking the changed text. Preview, audio and timeline update when it's done.</span>
+                    <span>{activity.eta ? <><Remaining until={activity.eta} />. </> : null}
+                      Only passages whose text changed are spoken again. Preview, audio and timeline update when it's done.</span>
+                    {activity.progress !== undefined && activity.progress > 0 && <Progress value={activity.progress} />}
                   </div>
                   {activity.since ? <Elapsed since={activity.since} /> : null}
                 </div>
@@ -308,10 +322,10 @@ export function Editor({ id }: { id: string }) {
               {tab === 'edit' && slide && (
                 <>
                   {selection && selection.kind !== 'slide' && selection.kind !== 'words' && (
-                    <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} />
+                    <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} busy={speaking} />
                   )}
                   <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} element={selEl} />
-                  <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults />
+                  <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults busy={speaking} />
                 </>
               )}
               {tab === 'words' && <TermsPanel lessonId={id} voice={tl.slides[0]?.voice ?? 'af_heart'} version={tl.inputs}
@@ -338,7 +352,7 @@ export function Editor({ id }: { id: string }) {
         <div className="center-page">
           <span className="brand-mark" style={{ width: 48, height: 48, borderRadius: 14 }}><Icon name="mic" size={24} /></span>
           <h2>Kokoro is speaking the lesson…</h2>
-          <p className="muted">{narrateJob?.message || 'Starting'}</p>
+          <p className="muted">{narrateJob?.message || 'Starting'}{narrateJob?.eta ? <> · <Remaining until={narrateJob.eta} /></> : null}</p>
           <div style={{ width: 320 }}><Progress value={narrateJob?.progress ?? 0} /></div>
           <p className="hint">This takes a while the first time. Later, only passages whose text changed are spoken again.</p>
           {state.issues.filter((i) => i.level === 'error').length > 0 && <div style={{ width: 'min(520px, 100%)' }}><CheckPanel issues={state.issues} layout={[]} tl={null} onGo={() => null} /></div>}

@@ -25,6 +25,7 @@ from ..lesson import LessonError, parse_lesson
 from ..narration import NarrationError, parse_narration
 from ..project import Project, atomic_write
 from ..timeline import Settings
+from ..tts import SpeechRate
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
 MAX_UNZIPPED = 1_000_000_000
@@ -110,6 +111,7 @@ class Library:
         self.lessons_dir = self.home / "lessons"
         self.lessons_dir.mkdir(parents=True, exist_ok=True)
         self.lexicon_path = self.home / "lexicon.txt"
+        self.speech_rate = SpeechRate(self.home / "speech-rate.json")  # how fast Kokoro is on this computer
         self._projects: dict[str, Project] = {}
 
     # --- settings ----------------------------------------------------------------------------
@@ -143,7 +145,8 @@ class Library:
         folder = self.folder(lesson_id)
         p = self._projects.get(lesson_id)
         if p is None:
-            p = Project(folder, HTML_NAME, global_lexicon=self.lexicon_path, settings=self._project_settings())
+            p = Project(folder, HTML_NAME, global_lexicon=self.lexicon_path, settings=self._project_settings(),
+                        speech_rate=self.speech_rate)
             self._projects[lesson_id] = p
         return p
 

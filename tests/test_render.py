@@ -101,3 +101,48 @@ def test_runtime_seeks_deterministically(example, chromium):
         assert pg.evaluate("window.__evil === undefined")
         b.close()
     assert not errors, errors
+
+
+class _SlowEngine(FakeEngine):
+    """Fake voice that takes a while and cancels the render after its first passage."""
+
+    cache_id = "slow-fake"
+
+    def __init__(self, cancel):
+        self.cancel, self.calls = cancel, 0
+
+    def synthesize(self, text, voice, speed):
+        self.calls += 1
+        self.cancel.set()
+        return super().synthesize(text, voice, speed)
+
+
+def test_cancel_stops_during_narration(example, tmp_path):
+    import threading
+
+    import pytest
+
+    from slidesync.render import Cancelled
+
+    cancel = threading.Event()
+    engine = _SlowEngine(cancel)
+    with pytest.raises(Cancelled):
+        render(Project(example), engine, tmp_path / "out", RenderOptions(height=720, cancel=cancel))
+    assert engine.calls == 1  # stopped before the next passage, not after the whole lesson
+
+
+def test_cancel_stops_a_running_ffmpeg(tmp_path):
+    import threading
+    import time
+
+    import pytest
+
+    from slidesync.render import Cancelled, _run
+
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    t = time.monotonic()
+    with pytest.raises(Cancelled):  # 60 s of video: far longer than the test waits
+        _run(["-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30", "-t", "60", "-c:v", "libx264", "-preset", "slow",
+              str(tmp_path / "x.mp4")], RenderOptions(cancel=cancel))
+    assert time.monotonic() - t < 3

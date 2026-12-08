@@ -326,6 +326,23 @@ export function Spinner({ size = 16 }: { size?: number }) {
 }
 
 /** Whole seconds since `since` (ms timestamp), updated every 200 ms. */
+/** Time left until `until` (epoch seconds), counting down; "almost done" once it has passed. */
+export function Remaining({ until }: { until: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, []);
+  const left = until - now / 1000;
+  return <span className="remaining">{left < 1 ? 'almost done' : `about ${fmtLeft(left)} left`}</span>;
+}
+
+export function fmtLeft(s: number): string {
+  if (s < 60) return `${Math.ceil(s)} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
 export function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {

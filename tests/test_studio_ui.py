@@ -98,6 +98,20 @@ def test_studio_end_to_end(studio, tmp_path):
         page.get_by_role("button", name="Undo · Ctrl Z").click()
         expect(page.locator(".saved")).to_contain_text("Undid")
 
+        # Voice and speed wait for Apply, then go in as one change (one narration, one undo step).
+        group = page.locator(".group", has=page.locator(".group-head h3", has_text="Slide 3")).first
+        voice = group.locator(".voice-row select")
+        other = voice.evaluate("s => [...s.options].map(o => o.value).find(v => v !== s.value)")
+        voice.select_option(other)
+        group.get_by_role("radio", name="1.2×").click()
+        expect(group.locator(".apply-row.dirty")).to_contain_text("Voice and speed not applied yet")
+        expect(page.locator(".saved")).to_contain_text("Undid")  # nothing sent yet
+        group.locator(".apply-row").get_by_role("button", name="Apply").click()
+        expect(page.locator(".saved")).to_contain_text("Narration updated")
+        expect(group.locator(".apply-row.dirty")).to_have_count(0)
+        expect(voice).to_have_value(other)
+        expect(group.get_by_role("radio", name="1.2×")).to_have_attribute("aria-checked", "true")
+
         # Element toolbar: click an animated element in the preview.
         frame = page.frame_locator(".preview-stage iframe").first
         rect = frame.locator("[data-ss-slide='2'] li").first.bounding_box()
@@ -117,6 +131,7 @@ def test_studio_end_to_end(studio, tmp_path):
             if name == "Videos":
                 expect(page.get_by_role("button", name="Render video")).to_be_enabled()
         expect(page.locator(".history li").first).to_contain_text("Set enter")
+        expect(page.locator(".history li", has_text="Set voice, slide 3; Set speed, slide 3")).to_have_count(1)
         assert page.locator(".history li").count() >= 2
 
         # Theme: dark, and it stays after a reload.

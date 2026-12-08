@@ -57,7 +57,8 @@ def cmd_narrate(a) -> int:
         return 1
     p = _project(a.lesson)
     t = time.time()
-    tl = p.narrate(engine(), progress=lambda d, n: print(f"\rnarrating {d}/{n}", end="", flush=True))
+    tl = p.narrate(engine(), progress=lambda st: print(f"\r{st.message}" + (f", about {st.eta:.0f} s left" if st.eta and not st.done else "")
+                                                     + " " * 10, end="", flush=True))
     print()
     for s in tl["slides"]:
         cues = ", ".join(f"{c['kind']}@{c['time'] - s['start']:.2f}" for c in s["cues"]) or "-"

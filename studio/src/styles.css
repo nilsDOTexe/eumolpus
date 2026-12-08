@@ -278,6 +278,7 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .processing-card div { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
 .processing-card b { font-size: 13.5px; }
 .processing-card span { color: var(--text-2); }
+.processing-card .progress { display: block; margin-top: 6px; }
 
 .stage-canvas:fullscreen { background: #0b0b0a; padding: 0; }
 .stage-canvas:fullscreen .preview-stage { border-radius: 0; box-shadow: none; }
@@ -302,6 +303,7 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; }
 .field { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-2); font-weight: 500; }
 .field.wide { grid-column: 1 / -1; }
+.fields > .apply-row { grid-column: 1 / -1; margin-top: 0; flex-wrap: wrap; }
 .field-label { display: flex; justify-content: space-between; gap: 8px; }
 .field-label span { color: var(--muted); font-weight: 400; }
 .field select, .field input { width: 100%; font-weight: 400; color: var(--text); }
@@ -389,6 +391,7 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .render-box .seg { width: 100%; }
 .render-job { padding: 12px; border-radius: 12px; background: var(--sky-soft); display: grid; gap: 8px; font-size: 13px; margin-bottom: 16px; }
 .render-job .row strong { font-weight: 600; }
+.render-job.stopping { opacity: 0.7; }
 .renders-list { display: grid; gap: 0; }
 .render-item { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .render-item .thumb { cursor: pointer; }
@@ -611,7 +614,7 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 /* ---------------------------------------------------------------- feedback */
 .spinner { display: inline-block; flex: none; border-radius: 50%; border: 2px solid var(--accent-ring); border-top-color: var(--accent); animation: spin .8s linear infinite; vertical-align: -2px; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.elapsed { font: 500 12px var(--mono); color: var(--muted); white-space: nowrap; }
+.elapsed, .remaining { font: 500 12px var(--mono); color: var(--muted); white-space: nowrap; }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes pop-in { from { opacity: 0; transform: scale(.97); } }
 @keyframes drop-in { from { opacity: 0; transform: translateY(-8px); } }
