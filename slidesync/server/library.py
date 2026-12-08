@@ -15,6 +15,7 @@ import json
 import re
 import secrets
 import shutil
+import tempfile
 import time
 import zipfile
 from dataclasses import asdict, dataclass
@@ -29,6 +30,10 @@ from ..tts import SpeechRate
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
 MAX_UNZIPPED = 1_000_000_000
+MAX_FILE = 200_000_000  # one file in a zip, as really extracted
+MAX_RATIO = 500  # a file bigger than RATIO_FROM that is compressed more than this is a zip bomb
+RATIO_FROM = 20_000_000
+INCOMING_TTL = 3600  # seconds a staged upload is kept
 MAX_FILES = 5000
 HTML_NAME = "lesson.html"
 
@@ -44,8 +49,50 @@ class UserSettings:
 
 
 def slugify(text: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-    return s[:48].strip("-") or "lesson"
+    s = re.sub(r"[^a-z0-9]+", "-", re.sub(r"['\u2019]", "", text.lower())).strip("-")
+    if len(s) > 48:  # cut between words
+        cut = s[:49].rfind("-")
+        s = s[:cut] if cut > 0 else s[:48]
+    return s.strip("-") or "lesson"
+
+
+class Blob:
+    """One file unpacked from an upload. Kept in memory up to 8 MB, on disk beyond, so a large zip never has to
+    fit into memory. Compares equal to its bytes (tests)."""
+    SPOOL = 8 << 20
+
+    def __init__(self) -> None:
+        self.f = tempfile.SpooledTemporaryFile(max_size=self.SPOOL)
+        self.size = 0
+
+    def write(self, chunk: bytes) -> None:
+        self.f.write(chunk)
+        self.size += len(chunk)
+
+    def chunks(self):
+        self.f.seek(0)
+        while chunk := self.f.read(1 << 20):
+            yield chunk
+
+    def read(self) -> bytes:
+        return b"".join(self.chunks())
+
+    def copy_to(self, path: Path) -> None:
+        with open(path, "wb") as out:
+            for chunk in self.chunks():
+                out.write(chunk)
+
+    def same_as(self, path: Path) -> bool:
+        if path.stat().st_size != self.size:
+            return False
+        with open(path, "rb") as f:
+            return all(f.read(len(c)) == c for c in self.chunks())
+
+    def __eq__(self, other) -> bool:
+        return self.read() == other if isinstance(other, (bytes, bytearray)) else NotImplemented
+
+    def __len__(self) -> int:
+        return self.size
 
 
 @dataclass
@@ -53,44 +100,68 @@ class Package:
     """An uploaded lesson: the HTML source and its media files (paths relative to the HTML)."""
     name: str
     source: str
-    files: dict  # relative posix path -> bytes
+    files: dict  # relative posix path -> Blob
 
 
-def read_upload(filename: str, data: bytes) -> Package:
+def read_upload(filename: str, data) -> Package:
+    """data: the uploaded bytes, or a binary file (Starlette's spooled upload: a large zip stays on disk)."""
     name = Path(filename or "lesson.html").name
     if name.lower().endswith((".html", ".htm")):
-        return Package(name, _decode(data, name), {})
+        return Package(name, _decode(data if isinstance(data, (bytes, bytearray)) else data.read(), name), {})
     if not name.lower().endswith(".zip"):
         raise LibraryError("Upload an .html file or a .zip with the lesson and its media.")
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = zipfile.ZipFile(io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data)
     except zipfile.BadZipFile as e:
         raise LibraryError("The zip file is damaged.") from e
-    infos = [i for i in z.infolist() if not i.is_dir() and not _junk(i.filename)]
-    if len(infos) > MAX_FILES or sum(i.file_size for i in infos) > MAX_UNZIPPED:
+    # Windows tools write "dir\\file": use "/" everywhere
+    entries = [(i, i.filename.replace("\\", "/")) for i in z.infolist()]
+    infos = [(i, n) for i, n in entries if not i.is_dir() and not n.endswith("/") and not _junk(n)]
+    if len(infos) > MAX_FILES or sum(i.file_size for i, _ in infos) > MAX_UNZIPPED:
         raise LibraryError("The zip is too large (at most 5000 files and 1 GB).")
-    htmls = [i for i in infos if i.filename.lower().endswith((".html", ".htm"))]
+    for i, n in infos:
+        if i.file_size > MAX_FILE or (i.file_size > RATIO_FROM and i.file_size > MAX_RATIO * max(i.compress_size, 1)):
+            raise LibraryError(f"{n} is too large or looks like a zip bomb.")
+    htmls = [(i, n) for i, n in infos if n.lower().endswith((".html", ".htm"))]
     if not htmls:
         raise LibraryError("The zip contains no .html file.")
 
-    def rank(i):
-        p = PurePosixPath(i.filename)
+    def rank(e):
+        p = PurePosixPath(e[1])
         return (len(p.parts), p.name.lower() != "lesson.html", p.name.lower() != "index.html", p.name)
     main = sorted(htmls, key=rank)[0]
-    root = PurePosixPath(main.filename).parent
+    root = PurePosixPath(main[1]).parent
+    budget = [MAX_UNZIPPED]  # what may still be extracted, counted on the bytes really read
     files = {}
-    for i in infos:
-        p = PurePosixPath(i.filename)
-        if i is main:
+    for i, name in infos:
+        p = PurePosixPath(name)
+        if i is main[0]:
             continue
         try:
             rel = p.relative_to(root) if str(root) != "." else p
         except ValueError:
             continue  # outside the lesson's folder in the zip
-        if any(part in ("..", "") for part in rel.parts) or rel.parts[0] == ".slidesync" or p.is_absolute():
+        if any(part in ("..", "") or ":" in part for part in rel.parts) or rel.parts[0] == ".slidesync" or p.is_absolute():
             continue
-        files[str(rel)] = z.read(i)
-    return Package(PurePosixPath(main.filename).name, _decode(z.read(main), main.filename), files)
+        files[str(rel)] = _extract(z, i, name, budget)
+    html = _extract(z, main[0], main[1], budget).read()
+    return Package(PurePosixPath(main[1]).name, _decode(html, main[1]), files)
+
+
+def _extract(z: zipfile.ZipFile, info: zipfile.ZipInfo, name: str, budget: list) -> Blob:
+    """Unpack one entry, counting the bytes that really come out (the sizes in the zip header can lie)."""
+    out = Blob()
+    try:
+        with z.open(info) as f:
+            while chunk := f.read(1 << 20):
+                out.write(chunk)
+                budget[0] -= len(chunk)
+                if out.size > MAX_FILE or budget[0] < 0:
+                    raise LibraryError(f"{name} is too large (the zip must unpack to less than 1 GB, "
+                                       "with files under 200 MB).")
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as e:
+        raise LibraryError(f"The zip file is damaged ({name}).") from e
+    return out
 
 
 def _junk(name: str) -> bool:
@@ -113,6 +184,8 @@ class Library:
         self.lexicon_path = self.home / "lexicon.txt"
         self.speech_rate = SpeechRate(self.home / "speech-rate.json")  # how fast Kokoro is on this computer
         self._projects: dict[str, Project] = {}
+        for lid in self.ids():
+            self.clean_incoming(self.lessons_dir / lid)
 
     # --- settings ----------------------------------------------------------------------------
     def settings(self) -> UserSettings:
@@ -151,7 +224,8 @@ class Library:
         return p
 
     def history(self, lesson_id: str) -> History:
-        return History(self.project(lesson_id).state / "history")
+        p = self.project(lesson_id)
+        return History(p.state / "history", p.folder)
 
     def meta(self, lesson_id: str) -> dict:
         p = self.folder(lesson_id) / ".slidesync" / "meta.json"
@@ -201,32 +275,60 @@ class Library:
         project = self.project(lesson_id)
         _parse(pkg.source)
         token = secrets.token_hex(8)
+        self.clean_incoming(project.folder)
         incoming = project.state / "incoming" / token
         _write_package(incoming, pkg)
         return {"token": token, "diff": diff(project.source(), pkg.source, project.folder, pkg.files)}
 
-    def apply_upload(self, lesson_id: str, token: str) -> None:
+    def clean_incoming(self, folder: Path) -> None:
+        """Staged uploads that were neither applied nor discarded are deleted after an hour."""
+        inc = Path(folder) / ".slidesync" / "incoming"
+        if not inc.is_dir():
+            return
+        for d in inc.iterdir():
+            try:
+                if time.time() - d.stat().st_mtime > INCOMING_TTL:
+                    shutil.rmtree(d, ignore_errors=True)
+            except OSError:
+                pass
+
+    def apply_upload(self, lesson_id: str, token: str, narrate=None) -> None:
+        """Put a staged upload in the lesson. `narrate` (called once everything is in place) may raise:
+        then the lesson is put back as it was and the error propagates. Replaced media files are
+        kept in the history, so Undo brings them back too."""
         if not re.fullmatch(r"[0-9a-f]{16}", token or ""):
             raise LibraryError("Unknown upload.")
         project = self.project(lesson_id)
         incoming = project.state / "incoming" / token
         if not (incoming / HTML_NAME).is_file():
             raise LibraryError("This upload has expired. Upload the file again.")
+        hist = self.history(lesson_id)
         with project.lock:
+            after = {}
             for f in incoming.rglob("*"):
-                rel = f.relative_to(incoming)
-                if not f.is_file() or rel.as_posix() in (HTML_NAME, ".package.json"):
-                    continue
-                dest = project.folder / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(f, dest)
+                rel = f.relative_to(incoming).as_posix()
+                if f.is_file() and rel not in (HTML_NAME, ".package.json"):
+                    after[rel] = f.read_bytes()
+            before = hist.capture(after)
+            changed = [r for r in after if before[r] != after[r]]  # identical files need no history
+            media = {"before": {r: before[r] for r in changed}, "after": {r: after[r] for r in changed}}
+            old_source = project.source()
             source = (incoming / HTML_NAME).read_text(encoding="utf-8")
-            project.save_source(source)
             meta = json.loads((incoming / ".package.json").read_text(encoding="utf-8"))
-            self.history(lesson_id).record(source, f"Uploaded {meta.get('name', HTML_NAME)}", "upload")
+            try:
+                hist.apply_media(media["after"])
+                project.save_source(source)
+                if narrate:
+                    narrate()
+            except BaseException:
+                hist.apply_media(media["before"])
+                project.save_source(old_source)
+                raise
+            hist.record(source, f"Uploaded {meta.get('name', HTML_NAME)}", "upload", media)
         shutil.rmtree(project.state / "incoming", ignore_errors=True)
         lesson = parse_lesson(source)
-        self.touch(lesson_id, title=lesson.title or self.meta(lesson_id).get("title"), filename=meta.get("name"))
+        # the lesson keeps its own file name for exports, whatever the uploaded file was called
+        self.touch(lesson_id, title=lesson.title or self.meta(lesson_id).get("title"))
 
     def discard_upload(self, lesson_id: str, token: str) -> None:
         if re.fullmatch(r"[0-9a-f]{16}", token or ""):
@@ -265,7 +367,10 @@ def _write_package(folder: Path, pkg: Package) -> None:
             continue
         p = folder / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(data)
+        if isinstance(data, Blob):
+            data.copy_to(p)
+        else:
+            p.write_bytes(data)
     (folder / ".package.json").write_text(json.dumps({"name": pkg.name}), encoding="utf-8")
 
 
@@ -306,7 +411,7 @@ def diff(old_source: str, new_source: str, folder: Path, new_files: dict) -> dic
         p = folder / rel
         if not p.is_file():
             files.append({"path": rel, "change": "added"})
-        elif p.stat().st_size != len(data) or p.read_bytes() != data:
+        elif not (data.same_as(p) if isinstance(data, Blob) else p.read_bytes() == data):
             files.append({"path": rel, "change": "changed"})
     return {"slides": slides, "files": files, "before": len(old.slides), "after": len(new.slides),
             "title": new.title}

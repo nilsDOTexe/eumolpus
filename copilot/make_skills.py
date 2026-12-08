@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / "copilot" / "skills"
 UPLOAD = ROOT / "copilot" / "upload"
-SHARED = ["__init__.py", "lesson.py", "narration.py", "check.py", "models.py"]  # standard library only
+SHARED = ["__init__.py", "lesson.py", "narration.py", "check.py", "models.py", "normalize.py", "latex.py"]  # standard library only
 EXAMPLE = ROOT / "examples" / "forklift-safety"
 STAMP = (2026, 1, 1, 0, 0, 0)  # fixed timestamps: same sources -> same zip
 MAX_FILE_MB, MAX_ZIP_MB = 25, 50  # Agent Builder's limits for skills

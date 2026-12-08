@@ -3,15 +3,25 @@ import { urls } from './api';
 import type { Clock } from './clock';
 import type { CssAnimation, LayoutIssue } from './types';
 
-interface Runtime {
-  ready: Promise<boolean>;
-  seek(t: number): string;
-  cssAnimations(): CssAnimation[];
-  layoutReport(): LayoutIssue[];
-  elementAt(x: number, y: number): number | null;
-  highlight(key: number | null): void;
-  rectOf?(key: number | null): Rect | null; // older runtimes don't have it
+/**
+ * The lesson runs in a sandboxed iframe without allow-same-origin (an opaque origin), so Studio can't reach
+ * into it. A small bridge in the preview page (PREVIEW_BRIDGE in server/app.py) drives `window.slidesync`
+ * for us: we post `init`, `seek` and `highlight`; it answers `ready` and `rect`, and reports `select`
+ * (a click) and `key` (a key press).
+ */
+class Link {
+  constructor(readonly win: Window) {}
+  post(msg: Record<string, unknown>) {
+    // The frame's origin is opaque ("null"), so it can't be named as the target: the messages hold nothing secret.
+    try { this.win.postMessage({ slidesync: 1, ...msg }, '*'); } catch { /* the frame is being replaced */ }
+  }
 }
+
+type FromFrame =
+  | { type: 'ready'; css: CssAnimation[]; layout: LayoutIssue[]; rect: Rect | null }
+  | { type: 'rect'; rect: Rect | null }
+  | { type: 'select'; key: number | null }
+  | { type: 'key'; key: string; code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean };
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -38,7 +48,7 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
   const [rect, setRect] = useState<Rect | null>(null);
   const [scale, setScale] = useState(0.4);
   const [frames, setFrames] = useState<Frame[]>([{ v: version, ready: false }]);
-  const runtimes = useRef(new Map<string, Runtime>());
+  const links = useRef(new Map<string, Link>());
   const selected = useRef(selectedKey);
   selected.current = selectedKey;
   const onSelectRef = useRef(onSelect);
@@ -63,59 +73,64 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
   }, [version]);
 
   const active = [...frames].reverse().find((f) => f.ready)?.v;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  /** Where the selected element is now, so the toolbar can sit next to it. */
+  const setMeasured = (r: Rect | null) =>
+    setRect((old) => (old && r && old.x === r.x && old.y === r.y && old.w === r.w && old.h === r.h ? old : r));
+
+  // Messages from the preview frames: only from one of our iframes, which are sandboxed (origin "null").
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const m = e.data as FromFrame & { slidesync?: number };
+      if (!m || m.slidesync !== 1 || e.origin !== 'null') return;
+      const v = [...links.current].find(([, l]) => l.win === e.source)?.[0];
+      if (v === undefined) return;
+      if (m.type === 'ready') {
+        onReportRef.current({ css: m.css, layout: m.layout });
+        setMeasured(m.rect);
+        setFrames((f) => {
+          const i = f.findIndex((x) => x.v === v);
+          if (i < 0) return f;
+          for (const old of f.slice(0, i)) links.current.delete(old.v);
+          return f.slice(i).map((x) => (x.v === v ? { ...x, ready: true } : x));
+        });
+      } else if (v !== activeRef.current) {
+        return; // a frame that is loading or being replaced
+      } else if (m.type === 'rect') {
+        setMeasured(m.rect);
+      } else if (m.type === 'select') {
+        onSelectRef.current(m.key);
+      } else if (m.type === 'key') {
+        // A click in the preview focuses its frame; pass keys on so Space, arrows, Esc and Ctrl+Z keep working.
+        document.body.dispatchEvent(new KeyboardEvent('keydown', {
+          key: m.key, code: m.code, ctrlKey: m.ctrlKey, metaKey: m.metaKey, shiftKey: m.shiftKey, altKey: m.altKey,
+          bubbles: true, cancelable: true,
+        }));
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
   useEffect(() => {
     if (!active) return;
-    const rt = runtimes.current.get(active);
-    if (!rt) return;
-    return clock.addTarget((t) => {
-      try {
-        rt.seek(t);
-        rt.highlight(selected.current);
-        if (!clock.playing) measure(rt);
-      } catch { /* the frame is being replaced */ }
-    });
-  }, [active, clock]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** Where the selected element is now, so the toolbar can sit next to it. */
-  const measure = (rt: Runtime | undefined) => {
-    let r: Rect | null = null;
-    try { r = rt?.rectOf?.(selected.current) ?? null; } catch { r = null; }
-    setRect((old) => (old && r && old.x === r.x && old.y === r.y && old.w === r.w && old.h === r.h ? old : r));
-  };
+    const link = links.current.get(active);
+    if (!link) return;
+    return clock.addTarget((t) => link.post({ type: 'seek', t, key: selected.current, measure: !clock.playing }));
+  }, [active, clock]);
 
   useEffect(() => {
-    const rt = active ? runtimes.current.get(active) : undefined;
-    try { rt?.highlight(selectedKey); } catch { /* ignore */ }
-    measure(rt);
-  }, [selectedKey, active]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (active) links.current.get(active)?.post({ type: 'highlight', key: selectedKey });
+  }, [selectedKey, active]);
 
-  const loaded = async (v: string, iframe: HTMLIFrameElement) => {
-    const win = iframe.contentWindow as (Window & { slidesync?: Runtime }) | null;
-    const rt = win?.slidesync;
-    if (!rt) return;
-    await rt.ready;
-    rt.seek(clock.t);
-    runtimes.current.set(v, rt);
-    win!.document.addEventListener('click', (e) => {
-      e.preventDefault();
-      onSelectRef.current(rt.elementAt(e.clientX, e.clientY));
-    });
-    // A click in the preview focuses its frame; pass keys on so Space, arrows, Esc and Ctrl+Z keep working.
-    win!.document.addEventListener('keydown', (e) => {
-      const fwd = new KeyboardEvent('keydown', {
-        key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true,
-      });
-      document.body.dispatchEvent(fwd);
-      if (fwd.defaultPrevented) e.preventDefault();
-    });
-    onReportRef.current({ css: rt.cssAnimations(), layout: rt.layoutReport() });
-    setFrames((f) => {
-      const i = f.findIndex((x) => x.v === v);
-      if (i < 0) return f;
-      for (const old of f.slice(0, i)) runtimes.current.delete(old.v);
-      return f.slice(i).map((x) => (x.v === v ? { ...x, ready: true } : x));
-    });
+  const loaded = (v: string, iframe: HTMLIFrameElement) => {
+    const win = iframe.contentWindow;
+    if (!win) return;
+    const link = new Link(win);
+    links.current.set(v, link);
+    link.post({ type: 'init', t: clock.t, key: selected.current });
   };
 
   // Toolbar position in the preview box: under the element, flipped above it near the bottom edge.
@@ -136,8 +151,9 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
   return (
     <div className="preview" ref={box}>
       <div className="preview-stage" ref={stage} style={{ width: W * scale, height: H * scale }}>
+        {/* No allow-same-origin: the lesson gets an opaque origin and talks to Studio only through the bridge. */}
         {frames.map((f) => (
-          <iframe key={f.v} title="Lesson preview" src={urls.preview(lessonId, f.v)} sandbox="allow-scripts allow-same-origin"
+          <iframe key={f.v} title="Lesson preview" src={urls.preview(lessonId, f.v)} sandbox="allow-scripts"
             style={{ width: W, height: H, transform: `scale(${scale})`, opacity: f.v === active ? 1 : 0, zIndex: f.v === active ? 1 : 2 }}
             onLoad={(e) => loaded(f.v, e.currentTarget)} />
         ))}

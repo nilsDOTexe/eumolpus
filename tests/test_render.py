@@ -146,3 +146,22 @@ def test_cancel_stops_a_running_ffmpeg(tmp_path):
         _run(["-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30", "-t", "60", "-c:v", "libx264", "-preset", "slow",
               str(tmp_path / "x.mp4")], RenderOptions(cancel=cancel))
     assert time.monotonic() - t < 3
+
+
+def test_every_output_path_refuses_unknown_effects_and_marks(tmp_path, capsys, monkeypatch):
+    """Format audit #5: the timeline falls back to fade/underline only for the live preview; nothing that makes a
+    video or a narration accepts the unknown name silently (Studio's render API: test_api_audit)."""
+    import pytest
+    from conftest import lesson_html
+    from slidesync import cli
+    from slidesync.render import RenderError
+    monkeypatch.setenv("SLIDESYNC_FAKE_TTS", "1")
+    for attr, word in (('data-enter="spin"', "unknown effect"), ('data-mark="zigzag"', "unknown mark")):
+        f = tmp_path / attr[5:9] / "lesson.html"
+        f.parent.mkdir()
+        f.write_text(lesson_html(f'<h1 id="t" data-step="1" {attr}>Hi</h1><aside data-narration>Hi [click] there.</aside>'))
+        for cmd in ("check", "narrate", "render"):
+            assert cli.main([cmd, str(f)]) != 0
+            assert word in capsys.readouterr().out
+        with pytest.raises(RenderError, match=word):
+            render(Project(f.parent), FakeEngine(), tmp_path / "out")

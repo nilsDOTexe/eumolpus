@@ -72,3 +72,144 @@ def test_timing_issues():
     tl = {"slides": [{"number": 1, "words": words, "pauses": [], "duration": 200}]}
     msgs = [i.message for i in timing_issues(tl)]
     assert any("Fast narration" in m for m in msgs) and any("Long slide" in m for m in msgs)
+
+
+def sl(body, **kw):
+    return lesson_html(body + "<aside data-narration>x</aside>", **kw)
+
+
+def test_constants_match_timeline():
+    from slidesync import check, timeline
+    assert set(check.EFFECT_NAMES) == set(timeline.EFFECTS)
+    assert set(check.TRANSITION_NAMES) == set(timeline.TRANSITIONS)
+    assert set(check.MARK_NAMES) == set(timeline.MARKS)
+    assert set(check.EASE_NAMES) == set(timeline.EASES)
+
+
+def test_hidden_and_unrendered_slides():
+    err = messages('<html><body><section data-slide>a</section><template><section data-slide>b</section></template>'
+                   '<div hidden><section data-slide>c</section></div></body></html>')
+    assert any("inside <template>" in m for m in err) and any("hidden element" in m for m in err)
+    err = messages('<html><body><section data-slide>a<section data-slide>b</section></section></body></html>')
+    assert any("can't be nested" in m for m in err)
+    warn = messages(sl("x", head="<style>.slide:not(.on){display:none}</style>").replace("<section data-slide", '<section data-slide class="slide"', 1), level="warning")
+    assert any("hides slides" in m for m in warn)
+    assert any("own display:none" in m for m in messages(lesson_html("x").replace("data-slide", 'data-slide style="display:none"'), level="warning"))
+
+
+def test_template_content_is_not_slide_content():
+    src = sl('<template><p id="t">x</p></template><p id="k">y</p>')
+    from slidesync.lesson import parse_lesson
+    assert [e.tag for e in parse_lesson(src).slides[0].elements] == ["template", "p"]
+
+
+def test_smil_svg_text_type_and_draw_rules():
+    warn = messages(sl('<svg><circle><animate attributeName="cx" dur="2s"/></circle>'
+                       '<text data-enter="type">a</text><g data-enter="draw"><path/></g></svg>'
+                       '<div data-enter="draw">no</div><svg data-enter="draw"><text>t</text></svg>'), level="warning")
+    assert any("SMIL" in m for m in warn) and not any("SVG text" in m for m in warn)  # type works on SVG text
+    assert sum("draw effect" in m for m in warn) == 2  # the <g> with a path is fine
+
+
+def test_nesting_steps():
+    w = messages(lesson_html('<div data-step="2"><p data-step="1">a</p></div><aside data-narration>[click] [click]</aside>'),
+                 level="warning")
+    assert any("earlier than its parent" in m for m in w)
+
+
+def test_focus_mark_targets():
+    w = messages(lesson_html('<p id="a" data-step="1">a</p><p id="b" style="display:none">b</p><details><summary>s</summary>'
+                             '<p id="c">c</p></details><aside data-narration>[focus a] [click] [mark b] [mark c]</aside>'),
+                 level="warning")
+    assert any("[focus a]" in m and "before the element appears" in m for m in w)
+    assert any("[mark b]" in m and "not displayed" in m for m in w)
+    assert any("[mark c]" in m and "closed <details>" in m for m in w)
+
+
+def test_duplicate_ids_are_errors_and_double_enter_warns():
+    src = lesson_html('<p id="a" data-step="1">x</p><p id="a">y</p><aside data-narration>[click] [show a]</aside>')
+    assert any("used twice" in m for m in messages(src))
+    assert any("data-step and a [show] cue" in m for m in messages(src, level="warning"))
+
+
+def test_bare_attributes_and_size():
+    assert any("needs a value" in m for m in messages(sl("<p data-step>a</p>")))
+    for size, ok in (("1280x720", True), ("4000x100", False), ("1921x1081", False), ("99999x99999", False), ("abc", False)):
+        assert (not messages(sl("x", attrs=f' data-size="{size}"'))) == ok, size
+    assert any("not 16:9" in m for m in messages(sl("x", attrs=' data-size="1000x1000"'), level="warning"))
+
+
+def test_greek_in_uppercase_and_latex():
+    w = messages(sl('<h2 class="k">angle π</h2>', head="<style>.k{text-transform:uppercase}</style>"), level="warning")
+    assert any("Greek" in m for m in w)
+    assert any("Greek" in m for m in messages(sl('<p style="text-transform: uppercase">α</p>'), level="warning"))
+    assert not any("Greek" in m for m in messages(sl("<p>π</p>"), level="warning"))
+    from slidesync import latex
+    w = messages(sl("<p>area is $x^2$</p>"), level="warning")
+    assert any("LaTeX" in m for m in w) != latex.available()  # converted to MathML when latex2mathml is there
+    assert not any("LaTeX" in m or "formula" in m for m in messages(sl("<p>costs $5 or $10</p>"), level="warning"))
+    if latex.available():
+        assert any("can't be converted" in m for m in messages(sl(r"<p>broken $\frac{a$</p>"), level="warning"))
+
+
+def test_ease_zoom_values():
+    err = messages(sl('<p data-ease="bouncy" data-zoom="9">a</p>'))
+    assert any("data-ease" in m for m in err) and any("data-zoom" in m for m in err)
+
+
+def test_late_events():
+    from slidesync.check import late_event_issues
+    tl = {"slides": [{"number": 1, "start": 0, "duration": 3, "elements": [{"events": [{"start": 50}]}], "focus": [], "marks": []}]}
+    assert late_event_issues(tl)
+
+
+def test_back_to_back_clicks_warn():
+    src = lesson_html('<p data-step="1">a</p><p data-step="2">b</p><p data-step="3">c</p>'
+                      '<aside data-narration>[click] [click] Two at once. [click] [pause 0.5] [click]</aside>')
+    w = [m for m in messages(src, level="warning") if "[click] [click]" in m]
+    assert len(w) == 1 and "steps 1 and 2" in w[0]
+
+
+def test_timing_issues_include_late_events():
+    tl = {"slides": [{"number": 1, "start": 0, "duration": 3, "words": [], "pauses": [],
+                      "elements": [{"events": [{"start": 9}]}], "focus": [], "marks": []}]}
+    assert any("after the slide ends" in i.message for i in timing_issues(tl))
+
+
+def test_linked_cue_targets():
+    err = messages(lesson_html('<p id="a">x</p><svg><path id="p" d="M0 0L9 9"/><circle id="c" r="3"/></svg>'
+                      '<aside data-narration>[move a to nope] [morph p to c] [travel a along a]</aside>'))
+    assert any('no element with id="nope"' in m for m in err)
+    assert any("morph works from one SVG <path>" in m for m in err)
+    assert any("travels along an SVG shape" in m for m in err)
+    assert not messages(lesson_html('<p id="a" data-enter="words">x y</p><svg><path id="p" d="M0 0L9 9"/></svg>'
+                           '<aside data-narration>[travel a along p] [pan a]</aside>'))
+
+
+def test_latex_becomes_mathml_in_the_page():
+    import pytest
+    from slidesync import latex
+    if not latex.available():
+        pytest.skip("latex2mathml not installed")
+    from slidesync.lesson import parse_lesson
+    from slidesync.page import build_page
+    src = sl(r'<p id="f">Sum $\sum_{n=1}^{\infty} \frac{1}{n^2}$ costs $5 or $10</p><code>$a^b$</code>')
+    lesson = parse_lesson(src)
+    page = build_page(lesson, {"size": [1920, 1080], "duration": 1, "fps": 30, "slides": []}, "render", "n")
+    assert page.count("<math") == 1 and "<mfrac>" in page and "costs $5 or $10" in page and ">$a^b$</code>" in page
+    assert 'data-ss-el=' in page and lesson.source == src  # keys still stamped, the file is unchanged
+
+
+def test_extra_attributes():
+    err = messages(lesson_html('<div data-enter="move" data-move="x">a</div><p data-enter="morph">b</p>'
+                               '<svg><circle id="c" r="3"/><rect data-enter="follow" data-follow="#nope"/></svg>'
+                               '<p data-emphasis="wiggle" data-stagger-from="side" data-draw="zigzag" data-decimals="9" '
+                               'data-to="abc" data-ease-out="boing">c</p><aside data-narration>x</aside>'))
+    for frag in ('data-move="x"', "morph effect works on", 'data-follow="#nope"', "data-emphasis", "data-stagger-from",
+                 'data-draw="zigzag"', "data-decimals", 'data-to="abc"', "data-ease-out"):
+        assert any(frag in m for m in err), frag
+    assert not messages(lesson_html('<div data-step="1" data-enter="move" data-move="10,-5" data-ease="elastic">a</div>'
+                                    '<svg><path id="p" d="M0 0L9 9"/><polygon data-step="1" data-enter="morph" '
+                                    'data-morph-points="0,0 9,9 0,9" points="0,0 9,0 9,9"/><circle data-step="1" '
+                                    'data-enter="follow" data-follow="#p" data-follow-rotate="auto" r="2"/></svg>'
+                                    '<aside data-narration>[click] [turn p 45] [scale p 2]</aside>'))

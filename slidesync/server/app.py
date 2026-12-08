@@ -41,6 +41,55 @@ STATIC = Path(__file__).with_name("static")
 HEIGHTS = {720: "720p", 1080: "1080p", 2160: "4K"}
 SLIDE_THUMB_WIDTH = 384
 
+# Studio drives the preview over postMessage, so its iframe runs sandboxed without allow-same-origin: the lesson
+# gets an opaque origin and can never reach Studio's pages or API. The bridge accepts messages only from the
+# parent window at the Studio origin, and only these: init {t, key} (answered by ready {css, layout, rect}),
+# seek {t, key, measure}, highlight {key} (both answered by rect {rect} when asked). It sends select {key} on a
+# click and key {...} on a key press, so Space, arrows and Ctrl+Z keep working with the preview focused.
+PREVIEW_BRIDGE = """(() => {
+  if (window.parent === window) return;
+  const studio = new URL(location.href).origin;
+  const rt = () => window.slidesync;
+  const send = (msg) => parent.postMessage(Object.assign({ slidesync: 1 }, msg), studio);
+  const rect = (key) => { try { return rt().rectOf ? rt().rectOf(key) : null; } catch (e) { return null; } };
+  const show = (m) => { rt().seek(m.t); rt().highlight(m.key); };
+  window.addEventListener('message', async (e) => {
+    const m = e.data;
+    if (e.source !== parent || e.origin !== studio || !m || m.slidesync !== 1 || !rt()) return;
+    if (m.type === 'init') {
+      await rt().ready;
+      show(m);
+      send({ type: 'ready', css: rt().cssAnimations(), layout: rt().layoutReport(), rect: rect(m.key) });
+    } else if (m.type === 'seek') {
+      show(m);
+      if (m.measure) send({ type: 'rect', rect: rect(m.key) });
+    } else if (m.type === 'highlight') {
+      rt().highlight(m.key);
+      send({ type: 'rect', rect: rect(m.key) });
+    }
+  });
+  document.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (rt()) send({ type: 'select', key: rt().elementAt(e.clientX, e.clientY) });
+  });
+  // Keys Studio uses must not scroll or navigate the frame.
+  const OWN = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Backspace']);
+  document.addEventListener('keydown', (e) => {
+    if (OWN.has(e.key) || ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key))) e.preventDefault();
+    send({ type: 'key', key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey,
+           altKey: e.altKey });
+  });
+})();"""
+
+
+def with_bridge(page: str, nonce: str) -> str:
+    """The preview page with PREVIEW_BRIDGE right after the runtime script (which defines window.slidesync)."""
+    tag = f'<script nonce="{nonce}">{PREVIEW_BRIDGE}</script>'
+    i = page.find(f'<script nonce="{nonce}" src=')
+    j = page.find("</script>", i) if i >= 0 else -1
+    return page[:j + 9] + tag + page[j + 9:] if j >= 0 else page + tag
+
+
 _NARRATION_RE = re.compile(r"<aside\b[^>]*\bdata-narration\b.*?</aside>", re.S | re.I)
 _DATA_ATTR_RE = re.compile(r"\sdata-[\w-]+(?:=(?:\"[^\"]*\"|'[^']*'|[^\s>]+))?")
 
@@ -82,6 +131,19 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     def fail(e: Exception, status: int = 400):
         raise HTTPException(status, str(e))
 
+    async def body(request: Request, optional: bool = False) -> dict:
+        """The request's JSON object; 400 for anything else. `optional`: an empty body means {}."""
+        raw = await request.body()
+        if optional and not raw.strip():
+            return {}
+        try:
+            d = json.loads(raw)
+        except ValueError:  # also UnicodeDecodeError
+            raise HTTPException(400, "Invalid JSON") from None
+        if not isinstance(d, dict):
+            raise HTTPException(400, "Expected a JSON object")
+        return d
+
     def project(lesson_id: str):
         try:
             return lib.project(lesson_id)
@@ -107,6 +169,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         return {
             "meta": lib.meta(lesson_id), "issues": issues, "timeline": tl, "history": lib.history(lesson_id).can(),
             "narrating": _job_json(jobs.active(lesson_id, "narrate")),
+            "narrateError": None if tl else narrate_error(lesson_id, p),
             "size": list(lesson.size), "voice": lesson.setting(None, "voice"), "speed": lesson.setting(None, "speed"),
             "transition": lesson.setting(None, "transition"),
             "slideThumbs": slide_thumbs(lesson_id, p, tl),
@@ -148,6 +211,20 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         folder.mkdir(parents=True, exist_ok=True)
         atomic_json(folder / "index.json", {"key": key, "count": len(tl["slides"]), "ok": ok, "version": int(time.time() * 1000)})
 
+    # The error of the last failed narrate job, per lesson: (inputs hash it failed for, message).
+    # While it is for the current inputs, GET must not start another job (that would loop forever).
+    narrate_errors: dict[str, tuple[str, str]] = {}
+
+    def narrate_error(lesson_id: str, p=None) -> Optional[str]:
+        e = narrate_errors.get(lesson_id)
+        if not e:
+            return None
+        p = p or project(lesson_id)
+        try:
+            return e[1] if e[0] == p.inputs_hash(p.source(), engine) else None
+        except OSError:
+            return None
+
     def _job_json(job):
         return job.to_json() if job else None
 
@@ -157,7 +234,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         tl = p.cached_timeline(engine)
         if tl:
             return tl
-        if not jobs.active(lesson_id, "narrate"):
+        if not jobs.active(lesson_id, "narrate") and not narrate_error(lesson_id, p):
             jobs.submit("narrate", lesson_id)
         return None
 
@@ -175,7 +252,14 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     # --- jobs ----------------------------------------------------------------------------------
     def run_narrate(ctx: JobContext) -> dict:
         p = lib.project(ctx.lesson)
-        tl = p.narrate(engine, progress=lambda st: ctx.progress(0.95 * st.fraction, st.message, st.eta))
+        try:
+            source = p.source()
+            tl = p.narrate(engine, progress=lambda st: ctx.progress(0.95 * st.fraction, st.message, st.eta))
+        except Exception as e:  # noqa: BLE001 - remember why, for the lesson state
+            if not ctx.cancel.is_set():
+                narrate_errors[ctx.lesson] = (p.inputs_hash(source, engine), str(e) or type(e).__name__)
+            raise
+        narrate_errors.pop(ctx.lesson, None)
         ctx.progress(0.97, "Slide pictures")
         make_thumbs(p, tl, lesson_thumb=True)
         changed(ctx.lesson)
@@ -185,14 +269,16 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         lower_priority()
         p = lib.project(ctx.lesson)
         height = int(ctx.params.get("height", 1080))
+        subs = ctx.params.get("subtitles", "written")
         rid = time.strftime("%Y%m%d-%H%M%S") + f"-{HEIGHTS.get(height, height)}"
         out = p.state / "renders" / rid
         try:
-            res = render(p, engine, out, RenderOptions(height=height, cancel=ctx.cancel, progress=ctx.progress))
+            res = render(p, engine, out, RenderOptions(height=height, subtitles=subs, cancel=ctx.cancel,
+                                                       progress=ctx.progress))
         except BaseException:
             shutil.rmtree(out, ignore_errors=True)
             raise
-        info = {"id": rid, "height": height, "created": time.time(), "duration": res.duration,
+        info = {"id": rid, "height": height, "subtitles": subs, "created": time.time(), "duration": res.duration,
                 "seconds": round(res.seconds, 1), "rendered": res.rendered_slides, "cached": res.cached_slides,
                 "files": {k: v.name for k, v in res.files.items()},
                 "sizes": {k: v.stat().st_size for k, v in res.files.items()}}
@@ -242,9 +328,9 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
     @app.put("/api/settings")
     async def put_settings(request: Request):
-        d = await request.json()
+        d = await body(request)
         voice = d.get("voice", "af_heart")
-        if voice not in models.VOICES:
+        if not isinstance(voice, str) or voice not in models.VOICES:
             raise HTTPException(400, "Unknown voice.")
         try:
             speed = float(d.get("speed", 1.0))
@@ -264,7 +350,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
     @app.put("/api/lexicon")
     async def put_lexicon(request: Request, lesson: Optional[str] = None):
-        d = await request.json()
+        d = await body(request)
         entries = d.get("entries")
         if not isinstance(entries, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in entries.items()):
             raise HTTPException(400, "entries must map words to pronunciations.")
@@ -273,7 +359,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             k, v = " ".join(k.split()), " ".join(v.split())
             if not k or not v:
                 continue
-            if "=" in k or "\n" in k or len(k) > 60 or len(v) > 120:
+            if "\n" in k or len(k) > 60 or len(v) > 120:  # "=" is fine: the file escapes it (project._esc)
                 raise HTTPException(400, f"Invalid entry for {k!r}.")
             clean[k] = v
         write_lexicon(_lexicon_path(lesson), clean)
@@ -283,10 +369,10 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
     @app.post("/api/listen")
     async def listen(request: Request):
-        d = await request.json()
+        d = await body(request)
         text = str(d.get("text", "")).strip()[:400]
         voice = d.get("voice") or lib.settings().voice
-        if not text or voice not in models.VOICES:
+        if not text or not isinstance(voice, str) or voice not in models.VOICES:
             raise HTTPException(400, "text and a known voice are required.")
         try:
             speed = min(2.0, max(0.5, float(d.get("speed") or lib.settings().speed)))
@@ -294,6 +380,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             speed = 1.0
         lex = read_lexicon(lib.lexicon_path)
         if d.get("lesson"):
+            if not isinstance(d["lesson"], str):
+                raise HTTPException(400, "lesson must be a lesson id.")
             lex.update(read_lexicon(project(d["lesson"]).folder / "lexicon.txt"))
         if isinstance(d.get("lexicon"), dict):
             lex.update({k: v for k, v in d["lexicon"].items() if isinstance(k, str) and isinstance(v, str) and v})
@@ -327,9 +415,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
     @app.post("/api/lessons")
     async def create_lesson(file: UploadFile = File(...)):
-        data = await file.read()
-        try:
-            pkg = read_upload(file.filename or "lesson.html", data)
+        try:  # file.file is spooled to disk by Starlette: a large zip is never read into memory whole
+            pkg = await run_in_threadpool(read_upload, file.filename or "lesson.html", file.file)
             lesson_id = await run_in_threadpool(lib.create, pkg)
         except LibraryError as e:
             fail(e)
@@ -415,20 +502,23 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     @app.post("/api/lessons/{lesson_id}/upload")
     async def stage_upload(lesson_id: str, file: UploadFile = File(...)):
         project(lesson_id)
-        data = await file.read()
-        try:
-            pkg = read_upload(file.filename or "lesson.html", data)
+        try:  # file.file is spooled to disk by Starlette: a large zip is never read into memory whole
+            pkg = await run_in_threadpool(read_upload, file.filename or "lesson.html", file.file)
             return await run_in_threadpool(lib.stage_upload, lesson_id, pkg)
         except (LibraryError, LessonError) as e:
             fail(e)
 
     @app.post("/api/lessons/{lesson_id}/upload/{token}/apply")
     async def apply_upload(lesson_id: str, token: str):
+        p = project(lesson_id)
+
+        def narrate() -> None:
+            narrate_or_422(p, speaking(lesson_id))
+
         try:
-            await run_in_threadpool(lib.apply_upload, lesson_id, token)
+            await run_in_threadpool(lib.apply_upload, lesson_id, token, narrate)
         except LibraryError as e:
             fail(e)
-        ensure_narrated(lesson_id)
         changed(lesson_id)
         return lesson_state(lesson_id)
 
@@ -438,22 +528,45 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         return {"ok": True}
 
     # --- editing -------------------------------------------------------------------------------
+    def narrate_or_422(p, progress=None) -> dict:
+        """Narrate the lesson as it is now; Kokoro failing is a 422 with the reason (callers roll back)."""
+        try:
+            return p.narrate(engine, progress) if progress else p.narrate(engine)
+        except (HTTPException, LessonError):
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(422, f"Kokoro could not speak this: {str(e) or type(e).__name__}") from e
+
+    def check_base(p, d: dict) -> None:
+        """409 when the client's timeline (`base` = its inputs hash) is not the current one any more."""
+        base = d.get("base")
+        if base is None:
+            return
+        if not isinstance(base, str) or base != p.inputs_hash(p.source(), engine):
+            raise HTTPException(409, "The lesson changed in the meantime. Studio reloaded it; please try again.")
+
     def _edit(lesson_id: str, cmd: dict) -> dict:
         p = project(lesson_id)
+        cmd = dict(cmd)
+        base = cmd.pop("base", None)
         with p.lock:
-            tl = p.narrate(engine)
-            new, label = apply(p.source(), tl, cmd)
+            check_base(p, {"base": base})
+            tl = narrate_or_422(p)
+            old = p.source()
+            new, label = apply(old, tl, cmd)
             p.save_source(new)
+            try:
+                narrate_or_422(p, speaking(lesson_id))
+            except BaseException:
+                p.save_source(old)  # the failed edit must not stay in the lesson
+                raise
             lib.history(lesson_id).record(new, label)
-            p.narrate(engine, speaking(lesson_id))
         lib.touch(lesson_id)
         return {**lesson_state(lesson_id), "label": label}
 
     @app.post("/api/lessons/{lesson_id}/edit")
     async def edit(lesson_id: str, request: Request):
-        cmd = await request.json()
-        if not isinstance(cmd, dict):
-            raise HTTPException(400, "Send one edit command.")
+        cmd = await body(request)
         try:
             out = await run_in_threadpool(_edit, lesson_id, cmd)
         except EditError as e:
@@ -461,29 +574,53 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         changed(lesson_id)
         return out
 
-    def _step(lesson_id: str, delta: int) -> dict:
+    def _move(p, h, source: str, media: dict, back: tuple[str, dict], lesson_id: str) -> None:
+        """Put `source` and the media files in the lesson and narrate it; on failure restore `back`
+        (the old source and the files as they were) and raise."""
+        old_source, old_media = back
+        h.apply_media(media)
+        p.save_source(source)
+        try:
+            narrate_or_422(p, speaking(lesson_id))
+        except BaseException:
+            h.apply_media(old_media)
+            p.save_source(old_source)
+            raise
+
+    def _step(lesson_id: str, delta: int, d: dict) -> dict:
         p = project(lesson_id)
+        h = lib.history(lesson_id)
         with p.lock:
-            r = lib.history(lesson_id).step(delta)
+            check_base(p, d)
+            r = h.peek(delta)
             if r is None:
                 raise HTTPException(409, "Nothing to undo." if delta < 0 else "Nothing to redo.")
-            source, entry = r
-            p.save_source(source)
-            p.narrate(engine, speaking(lesson_id))
+            source, entry, media = r
+            _move(p, h, source, media, (p.source(), h.capture(media)), lesson_id)
+            h.step(delta)
         lib.touch(lesson_id)
         return {**lesson_state(lesson_id), "label": entry["label"]}
 
     @app.post("/api/lessons/{lesson_id}/undo")
-    async def undo(lesson_id: str):
-        out = await run_in_threadpool(_step, lesson_id, -1)
+    async def undo(lesson_id: str, request: Request):
+        out = await run_in_threadpool(_step, lesson_id, -1, await body(request, optional=True))
         changed(lesson_id)
         return out
 
     @app.post("/api/lessons/{lesson_id}/redo")
-    async def redo(lesson_id: str):
-        out = await run_in_threadpool(_step, lesson_id, 1)
+    async def redo(lesson_id: str, request: Request):
+        out = await run_in_threadpool(_step, lesson_id, 1, await body(request, optional=True))
         changed(lesson_id)
         return out
+
+    @app.post("/api/lessons/{lesson_id}/narrate")
+    def retry_narrate(lesson_id: str):
+        """Try again after a failed narration (also forgets the error)."""
+        p = project(lesson_id)
+        narrate_errors.pop(lesson_id, None)
+        if not p.cached_timeline(engine) and not jobs.active(lesson_id, "narrate"):
+            jobs.submit("narrate", lesson_id)
+        return JSONResponse(lesson_state(lesson_id), status_code=202)
 
     @app.get("/api/lessons/{lesson_id}/history")
     def history(lesson_id: str):
@@ -502,12 +639,14 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         p = project(lesson_id)
         h = lib.history(lesson_id)
         src = h.read(vid)
-        if src is None:
+        target = h.index_of(vid)
+        if src is None or target is None:
             raise HTTPException(404, "Unknown version.")
         with p.lock:
-            p.save_source(src)
-            h.record(src, f"Restored version {vid}", "restore")
-            p.narrate(engine, speaking(lesson_id))
+            media = h.media_between(h.pos(), target)  # the files of that version
+            before = h.capture(media)
+            _move(p, h, src, media, (p.source(), before), lesson_id)
+            h.record(src, f"Restored version {vid}", "restore", {"before": before, "after": media})
         lib.touch(lesson_id)
         return lesson_state(lesson_id)
 
@@ -530,14 +669,19 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     @app.post("/api/lessons/{lesson_id}/render")
     async def start_render(lesson_id: str, request: Request):
         p = project(lesson_id)
-        d = await request.json() if (await request.body()) else {}
-        height = int(d.get("height", 1080))
-        if height not in HEIGHTS:
+        d = await body(request, optional=True)
+        height = d.get("height", 1080)
+        if isinstance(height, str) and height.isdigit():
+            height = int(height)
+        if isinstance(height, bool) or not isinstance(height, int) or height not in HEIGHTS:
             raise HTTPException(400, "height must be 720, 1080 or 2160.")
+        subs = d.get("subtitles", "written")
+        if subs not in ("written", "spoken"):  # as written ("1/3") or as spoken ("one third")
+            raise HTTPException(400, "subtitles must be 'written' or 'spoken'.")
         errors = check(p.lesson(), p.folder).errors
         if errors:
             raise HTTPException(422, "Fix the errors in the check report first: " + str(errors[0]))
-        job = jobs.submit("render", lesson_id, {"height": height})
+        job = jobs.submit("render", lesson_id, {"height": height, "subtitles": subs})
         return job.to_json()
 
     @app.get("/api/lessons/{lesson_id}/renders")
@@ -548,8 +692,12 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     def render_file(lesson_id: str, rid: str, name: str, download: bool = False):
         p = project(lesson_id)
         base = (p.state / "renders").resolve()
-        f = (base / rid / name).resolve()
-        if base not in f.parents or not f.is_file() or f.name == "render.json":
+        try:
+            f = (base / rid / name).resolve()
+            ok = base in f.parents and f.is_file() and f.name != "render.json"
+        except (ValueError, OSError):  # NUL byte, name too long
+            ok = False
+        if not ok:
             raise HTTPException(404, "Unknown file.")
         return FileResponse(f, filename=f.name if download else None,
                             content_disposition_type="attachment" if download else "inline")
@@ -558,8 +706,12 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     def delete_render(lesson_id: str, rid: str):
         p = project(lesson_id)
         base = (p.state / "renders").resolve()
-        d = (base / rid).resolve()
-        if d.parent != base or not d.is_dir():
+        try:
+            d = (base / rid).resolve()
+            ok = d.parent == base and d.is_dir()
+        except (ValueError, OSError):
+            ok = False
+        if not ok:
             raise HTTPException(404, "Unknown render.")
         shutil.rmtree(d)
         changed(lesson_id)
@@ -612,8 +764,11 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
     @app.post("/api/storage/clear")
     async def clear_cache(request: Request):
-        d = await request.json()
-        what = set(d.get("what", []))
+        d = await body(request)
+        what = d.get("what", [])
+        if not isinstance(what, list) or not all(isinstance(w, str) for w in what):
+            raise HTTPException(400, "what must be a list of cache names.")
+        what = set(what)
         for lid in lib.ids():
             st = lib.project(lid).state
             if "voice" in what:
@@ -637,15 +792,22 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         if tl is None:
             return HTMLResponse("<p style='font:16px sans-serif;color:#888'>Narrating…</p>", status_code=409)
         nonce = new_nonce()
-        page = build_page(p.lesson(), tl, "preview", nonce)
+        page = with_bridge(build_page(p.lesson(), tl, "preview", nonce), nonce)
         return HTMLResponse(page, headers={"Content-Security-Policy": csp(nonce), "Cache-Control": "no-store"})
 
     @app.get("/lessons/{lesson_id}/view/{path:path}")
-    def preview_file(lesson_id: str, path: str):
-        f = lesson_file(project(lesson_id).folder, path)
+    def preview_file(lesson_id: str, path: str, request: Request):
+        p = project(lesson_id)
+        try:
+            f = lesson_file(p.folder, path)
+        except (ValueError, OSError):  # NUL byte, name too long
+            f = None
         if not f:
             raise HTTPException(404)
-        return FileResponse(f)
+        # The sandboxed preview has an opaque origin, and fonts load with CORS: allow them, for font loads only
+        # (a script's fetch() has Sec-Fetch-Dest "empty", so lesson files stay unreadable to other sites).
+        font = request.headers.get("sec-fetch-dest") == "font"
+        return FileResponse(f, headers={"Access-Control-Allow-Origin": "*"} if font else None)
 
     # --- the web app ---------------------------------------------------------------------------
     @app.get("/{path:path}", include_in_schema=False)

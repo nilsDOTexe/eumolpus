@@ -52,6 +52,8 @@ export function Editor({ id }: { id: string }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const previewBox = useRef<HTMLDivElement>(null);
   const tl = state?.timeline ?? null;
+  const baseRef = useRef<string | undefined>(undefined); // the timeline version the screen shows; sent with every edit
+  baseRef.current = tl?.inputs;
 
   const setLoop = useCallback((r: [number, number] | null) => {
     setLoopState(r);
@@ -121,7 +123,12 @@ export function Editor({ id }: { id: string }) {
       setVersion((v) => v + 1);
       return true;
     } catch (e) {
-      toast((e as Error).message, 'error');
+      const status = e instanceof ApiError ? e.status : 0;
+      // 409: another window changed the lesson (we showed stale data); 422: Kokoro could not speak it.
+      // Either way the server state differs from what is on screen, so reload it.
+      if (status === 409) toast((e as Error).message, 'info');
+      else toast(status === 422 ? `Not applied. ${(e as Error).message}` : (e as Error).message, 'error');
+      if (status === 409 || status === 422) { load(); setVersion((v) => v + 1); }
       setSaved('');
       return false;
     } finally {
@@ -129,14 +136,14 @@ export function Editor({ id }: { id: string }) {
       setProcessing(null);
       setSpeak(null);
     }
-  }, [clock]);
+  }, [clock, load]);
 
   const edit = useCallback((cmd: EditCommand): Promise<boolean> => {
     const speaking = speaks(cmd);
     const slide = 'slide' in cmd ? cmd.slide : null;
     return process(
       { label: speaking ? 'Checking what changed…' : 'Saving…', speaking, slide },
-      () => api.edit(id, cmd),
+      () => api.edit(id, cmd, baseRef.current),
       (s, secs) => (speaking ? `Narration updated in ${secs.toFixed(1)} s` : `Saved · ${s.label ?? ''}`),
     );
   }, [id, process]);
@@ -144,7 +151,7 @@ export function Editor({ id }: { id: string }) {
   const step = useCallback(async (dir: -1 | 1) => {
     await process(
       { label: dir < 0 ? 'Undoing…' : 'Redoing…', speaking: true, slide: null },
-      () => (dir < 0 ? api.undo(id) : api.redo(id)),
+      () => (dir < 0 ? api.undo(id, baseRef.current) : api.redo(id, baseRef.current)),
       (s) => `${dir < 0 ? 'Undid' : 'Redid'} · ${s.label}`,
     );
   }, [id, process]);
@@ -195,6 +202,10 @@ export function Editor({ id }: { id: string }) {
           since: narrateJob.started ? narrateJob.started * 1000 : null, progress: narrateJob.progress, eta: narrateJob.eta }
       : null;
   const speaking = (processing?.speaking ?? false) || (!!narrateJob && !!tl);
+  const narrateError = !processing && !narrateJob ? state?.narrateError ?? null : null;
+  const retryNarrate = async () => {
+    try { const s = await api.narrate(id); setState(s); setNarrateJob(s.narrating); } catch (err) { toast((err as Error).message, 'error'); load(); }
+  };
   speakingRef.current = speaking;
   const playing = useClock(clock, (c) => c.playing);
   const focusSlide = selection && 'slide' in selection ? selection.slide : current;
@@ -252,9 +263,14 @@ export function Editor({ id }: { id: string }) {
           <div className="title-block">
             <h1 title={state.meta.title}>{state.meta.title}</h1>
             {activity ? (
-              <span className="activity" role="status"><Spinner size={12} /> {activity.label}{' '}
+              <span className="activity" role="status" title={activity.label}><Spinner size={12} /><span className="clip">{activity.label}</span>
                 {activity.eta ? <Remaining until={activity.eta} /> : activity.since ? <Elapsed since={activity.since} /> : null}</span>
-            ) : <span className="saved"><Icon name="checkCircle" size={14} />{saved || 'Saved'}</span>}
+            ) : narrateError ? (
+              <span className="activity failed" role="alert" title={`Narration failed: ${narrateError}`}>
+                <Icon name="error" size={14} /><span className="clip">Narration failed: {narrateError}</span>
+                <Button small onClick={retryNarrate}>Retry</Button>
+              </span>
+            ) : <span className="saved" title={saved || 'Saved'}><Icon name="checkCircle" size={14} /><span className="clip">{saved || 'Saved'}</span></span>}
           </div>
         </div>
         <nav className="modes" aria-label="Panels">
@@ -330,7 +346,8 @@ export function Editor({ id }: { id: string }) {
               )}
               {tab === 'words' && <TermsPanel lessonId={id} voice={tl.slides[0]?.voice ?? 'af_heart'} version={tl.inputs}
                 onGo={(n) => { if (tl.slides[n - 1]) clock.seek(tl.slides[n - 1].start + Math.min(1, tl.slides[n - 1].duration / 2)); }} />}
-              {tab === 'check' && <CheckPanel issues={state.issues} layout={report.layout} tl={tl} onTerms={() => setTab('words')} onGo={(s, key) => {
+              {tab === 'check' && <CheckPanel issues={state.issues} layout={report.layout} tl={tl} onTerms={() => setTab('words')}
+                onFix={(slideIndex, text) => { void edit({ op: 'setNarration', slide: slideIndex, text }); }} onGo={(s, key) => {
                 if (s && tl.slides[s - 1]) clock.seek(tl.slides[s - 1].start + Math.min(1, tl.slides[s - 1].duration / 2));
                 if (key !== null) pickInPreview(key);
               }} />}
@@ -351,10 +368,20 @@ export function Editor({ id }: { id: string }) {
       ) : (
         <div className="center-page">
           <span className="brand-mark" style={{ width: 48, height: 48, borderRadius: 14 }}><Icon name="mic" size={24} /></span>
-          <h2>Kokoro is speaking the lesson…</h2>
-          <p className="muted">{narrateJob?.message || 'Starting'}{narrateJob?.eta ? <> · <Remaining until={narrateJob.eta} /></> : null}</p>
-          <div style={{ width: 320 }}><Progress value={narrateJob?.progress ?? 0} /></div>
-          <p className="hint">This takes a while the first time. Later, only passages whose text changed are spoken again.</p>
+          {narrateError ? (
+            <>
+              <h2>Narration failed</h2>
+              <p className="note note-error" role="alert">{narrateError}</p>
+              <Button variant="primary" onClick={retryNarrate}>Retry</Button>
+            </>
+          ) : (
+            <>
+              <h2>Kokoro is speaking the lesson…</h2>
+              <p className="muted">{narrateJob?.message || 'Starting'}{narrateJob?.eta ? <> · <Remaining until={narrateJob.eta} /></> : null}</p>
+              <div style={{ width: 320 }}><Progress value={narrateJob?.progress ?? 0} /></div>
+            </>
+          )}
+          {!narrateError && <p className="hint">This takes a while the first time. Later, only passages whose text changed are spoken again.</p>}
           {state.issues.filter((i) => i.level === 'error').length > 0 && <div style={{ width: 'min(520px, 100%)' }}><CheckPanel issues={state.issues} layout={[]} tl={null} onGo={() => null} /></div>}
         </div>
       )}

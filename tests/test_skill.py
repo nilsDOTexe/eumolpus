@@ -60,3 +60,28 @@ def test_checker_reports_errors_and_packages_media(tmp_path):
     code, out, _ = run_checker(tmp_path, good, "--zip", tmp_path / "g.zip")
     assert code == 0, out
     assert sorted(zipfile.ZipFile(tmp_path / "g.zip").namelist()) == ["lesson.html", "media/a.svg"]
+
+
+def test_checker_never_prints_a_traceback(tmp_path):
+    cases = {
+        "unclosed.html": "<html><body><section data-slide><p>x</p></body></html>".encode(),
+        "cp1252.html": lesson_html("<p>caf\xe9</p>").encode("cp1252"),
+        "utf16.html": lesson_html("<p>x</p>").encode("utf-16"),
+        "bom_crlf.html": b"\xef\xbb\xbf" + lesson_html("<p>x</p><aside data-narration>Hi.</aside>").replace("\n", "\r\n").encode(),
+        "empty.html": b"",
+    }
+    for name, data in cases.items():
+        f = tmp_path / name
+        f.write_bytes(data)
+        code, out, _ = run_checker(tmp_path, f)
+        assert "Traceback" not in out, (name, out)
+        assert code == (0 if name == "bom_crlf.html" else 1), (name, out)
+        assert ("CHECK OK" if code == 0 else "CHECK FAILED") in out, (name, out)
+
+
+def test_python_range_excludes_313_for_kokoro():
+    """Audit M11: kokoro 0.9.4 does not install on Python 3.13."""
+    import tomllib
+    from pathlib import Path
+    meta = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())["project"]
+    assert "kokoro==0.9.4" in meta["dependencies"] and meta["requires-python"] == ">=3.10,<3.13"

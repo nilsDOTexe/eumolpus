@@ -48,6 +48,7 @@ class RenderOptions:
     height: int = 1080
     workers: int = 0  # 0 = automatic
     crf: int = 18
+    subtitles: str = "written"  # or "spoken" ("one third" for 1/3); only the .srt/.vtt files change
     cancel: Optional[threading.Event] = None
     progress: Callable[[float, str], None] = lambda fraction, message: None
     log: Callable[[str], None] = lambda message: None
@@ -175,13 +176,20 @@ def _relative(ts: dict) -> dict:
     els = [{**e, "events": [{**ev, "start": round(ev["start"] - t0, 4)} for ev in e["events"]]} for e in ts["elements"]]
     focus = [{**f, "start": round(f["start"] - t0, 4), "end": round(f["end"] - t0, 4)} for f in ts["focus"]]
     marks = [{**m, "start": round(m["start"] - t0, 4), "end": round(m["end"] - t0, 4)} for m in ts.get("marks", [])]
-    return {"duration": ts["duration"], "elements": els, "focus": focus, "marks": marks,
-            "transition": ts.get("transition")}
+    emphasis = [{**e, "start": round(e["start"] - t0, 4)} for e in ts.get("emphasis", [])]
+    actions = [{**a, "start": round(a["start"] - t0, 4)} for a in ts.get("actions", [])]
+    return {"duration": ts["duration"], "elements": els, "focus": focus, "marks": marks, "emphasis": emphasis,
+            "actions": actions, "transition": ts.get("transition")}
+
+
+MAX_VIDEO_WIDTH = 8192  # widest frame the H.264 encoder settings here accept reliably
 
 
 def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[RenderOptions] = None,
            name: Optional[str] = None) -> RenderResult:
     opts = opts or RenderOptions()
+    if opts.subtitles not in subtitles.FORMS:
+        raise RenderError(f"subtitles must be one of: {', '.join(subtitles.FORMS)}.")
     t_start = time.time()
     opts.progress(0.0, "Narrating")
 
@@ -197,6 +205,14 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
         raise RenderError("The lesson has errors:\n" + "\n".join(f"- {e}" for e in errors))
     if not timeline["slides"]:
         raise RenderError("The lesson has no slides.")
+    sw, sh = timeline["size"]
+    out_w = round(opts.height * sw / sh / 2) * 2
+    if out_w > MAX_VIDEO_WIDTH:  # H.264 can't encode it: say so before minutes of frames
+        raise RenderError(f"At {opts.height}p this {sw}x{sh} stage makes a video {out_w} px wide; the most is "
+                          f"{MAX_VIDEO_WIDTH}. Choose a lower height or a less wide data-size.")
+
+    for w in layout_issues(project, timeline):  # what Studio's Check panel shows, also for CLI renders
+        opts.log("WARNING " + w)
 
     seg_dir = project.state / "segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
@@ -239,9 +255,10 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
     res = RenderResult(duration=timeline["duration"], rendered_slides=len(todo),
                        cached_slides=len(hashes) - len(todo))
     res.files["video"] = video
+    # Subtitles come from the timeline after the video: their form never invalidates a cached segment.
     srt, vtt = out_dir / f"{stem}.srt", out_dir / f"{stem}.vtt"
-    atomic_write(srt, subtitles.to_srt(timeline))
-    atomic_write(vtt, subtitles.to_vtt(timeline))
+    atomic_write(srt, subtitles.to_srt(timeline, opts.subtitles))
+    atomic_write(vtt, subtitles.to_vtt(timeline, opts.subtitles))
     res.files["srt"], res.files["vtt"] = srt, vtt
     opts.progress(0.97, "Narration audio")
     wav = out_dir / f"{stem}-narration.wav"
@@ -302,6 +319,10 @@ async def _render_segments(folder: Path, page_html: str, nonce: str, timeline: d
                 await page.evaluate("slidesync.ready")
                 if errors:
                     raise RenderError("The runtime failed: " + errors[0])
+                missing = await page.evaluate("slidesync.missingSlides()")
+                if missing:  # the parser saw these slides but the browser didn't build them: blank frames
+                    raise RenderError(f"Slide(s) {', '.join(map(str, missing))} are not part of the page the browser "
+                                      "shows (for example inside <noscript>). Move them out.")
                 cdp = await ctx.new_cdp_session(page)
                 while True:
                     try:
@@ -391,14 +412,14 @@ def snapshot(project: Project, timeline: dict, t: float, target: Path, width: in
     return target
 
 
-def snapshots(project: Project, timeline: dict, shots: list[tuple[float, Path]], width: int = 640) -> list[Path]:
-    """Still frames (PNG) at several times, in one browser session: thumbnails of the lesson and its slides."""
+def _with_page(project: Project, timeline: dict, use, scale: float = 1.0):
+    """Open the lesson in headless Chromium like the renderer does and return use(page) (an async function)."""
     lesson = project.lesson()
     nonce = new_nonce()
     page_html = build_page(lesson, timeline, "render", nonce)
     W, H = timeline["size"]
 
-    async def run() -> None:
+    async def run():
         from playwright.async_api import async_playwright
 
         async def route(r):
@@ -417,16 +438,47 @@ def snapshots(project: Project, timeline: dict, shots: list[tuple[float, Path]],
         async with async_playwright() as pw:
             browser = await pw.chromium.launch()
             try:
-                page = await browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=width / W)
+                page = await browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=scale)
                 await page.route("**/*", route)
                 await page.goto(ORIGIN, wait_until="load")
                 await page.evaluate("slidesync.ready")
-                for t, target in shots:
-                    await page.evaluate("t => slidesync.seek(t)", t)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    await page.screenshot(path=str(target))
+                return await use(page)
             finally:
                 await browser.close()
 
-    asyncio.run(run())
+    return asyncio.run(run())
+
+
+def snapshots(project: Project, timeline: dict, shots: list[tuple[float, Path]], width: int = 640) -> list[Path]:
+    """Still frames (PNG) at several times, in one browser session: thumbnails of the lesson and its slides."""
+    async def use(page):
+        for t, target in shots:
+            await page.evaluate("t => slidesync.seek(t)", t)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            await page.screenshot(path=str(target))
+
+    _with_page(project, timeline, use, width / timeline["size"][0])
     return [target for _, target in shots]
+
+
+LAYOUT_MESSAGES = {
+    "outside": "reaches outside the slide",
+    "clipped": "is cut off (its content doesn't fit)",
+    "small": "is small text ({size} px): hard to read in a video; use at least 24 px, body text 30",
+    "edge": "is very close to the slide edge: leave at least 40 px, better 100",
+}
+
+
+def layout_issues(project: Project, timeline: dict) -> list[str]:
+    """The layout report of the real page (what Studio's Check panel shows), as warnings: elements outside the
+    stage or cut off, tiny text, text at the edge, and slides the browser didn't build."""
+    async def use(page):
+        return await page.evaluate("[slidesync.layoutReport(), slidesync.missingSlides()]")
+
+    report, missing = _with_page(project, timeline, use)
+    out = [f"[slide {n}] This slide is not part of the page the browser shows (e.g. inside <noscript>): "
+           "it would be blank." for n in missing]
+    for r in report:
+        msg = LAYOUT_MESSAGES.get(r["kind"], r["kind"]).format(size=r.get("size"))
+        out.append(f"[slide {r['slide'] + 1}] \u201c{r['label']}\u201d {msg}.")
+    return out

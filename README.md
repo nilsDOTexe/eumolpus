@@ -118,7 +118,7 @@ Every version is kept in **History**, where you can restore or download it.
 | **Slides** | Click a slide for its settings (or its picture in the slide list). The blue strip at a slide's start is its transition: click it to choose another one (fade, dip to black, push, zoom, soft wipe, or a cut), drag its end for the length. Drag the hatched start or end to change the silence before or after its narration. Double-click to jump to it. |
 | **Voice** | The narration waveform. Pauses are hatched blocks: drag their end to change the length, click them to change or remove them. Passages spoken by a second voice are labelled with its name: click to change the voice. |
 | **Words** | Every word at the moment it's spoken. Click a word to insert a pause before it, fix its pronunciation, speak it (or a Shift-clicked passage) with another voice, or (with an element selected in the preview) show, hide, mark or zoom to that element there. Shift-click a second word to change the speed of a passage. |
-| **Cues** | One dot per `[click]`, `[show]`, `[hide]`, `[focus]`, `[mark]`. Drag it onto another word; with **Free** (or holding <kbd>Alt</kbd>) it lands exactly where you drop it. Right-click to shift it in seconds or remove it. |
+| **Cues** | One dot per `[click]`, `[show]`, `[hide]`, `[focus]`, `[pan]`, `[mark]`, `[pulse]`, `[shake]`, `[flash]`, `[move]`, `[travel]`, `[morph]`, `[turn]`, `[scale]`, `[read]`. Drag it onto another word; with **Free** (or holding <kbd>Alt</kbd>) it lands exactly where you drop it. Right-click to shift it in seconds or remove it. |
 | **Animations** | One bar per element and animation; bars share a row when they don't overlap. Drag the right end for its duration, drag the bar to delay it after its cue, right-click to choose another effect or when it leaves. Your own CSS animations are shown too. |
 | **Camera** | `[focus]` zooms. |
 | **Marks** | `[mark]` highlights: underline, box, circle or highlighter. Right-click the element's bar for the style. |
@@ -189,6 +189,14 @@ example with every effect: [examples/forklift-safety/lesson.html](examples/forkl
 4. **Your file stays yours:** timeline edits rewrite only the attribute or the narration text they
    touch; the rest of the HTML stays byte for byte as you uploaded it. The lesson's own scripts
    never run (a Content Security Policy blocks them), and nothing is loaded from the internet.
+   The preview in Studio runs in a sandboxed frame with its own opaque origin (no `allow-same-origin`);
+   Studio drives it only through `postMessage`, so lesson content can't reach Studio or its API.
+5. **Formulas:** LaTeX in slide text (`$x^2$`, `$$…$$`) is turned into MathML in the page that
+   preview and render load; the lesson file keeps the LaTeX.
+
+Subtitles show the narration as written ("1/3", "x²"). `--subtitles spoken` (or *Subtitles: As spoken*
+in Studio's Render panel) writes them as the voice says them ("one third", "x squared"), with the same
+cues and timing; the video segments are not rendered again for that.
 
 ## Command line
 
@@ -202,8 +210,9 @@ docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /wo
 | Command | Does |
 |---|---|
 | `slidesync check lesson.html` | Check the lesson (exit code 1 on errors) |
+| `slidesync check --layout lesson.html` | Also open it in the browser: text outside the slide, cut off, smaller than 24 px or at the edge (render prints the same warnings) |
 | `slidesync narrate lesson.html` | Speak it and print the cue times |
-| `slidesync render lesson.html -o out [--height 720\|1080\|2160]` | Narrate if needed, render MP4, subtitles and audio |
+| `slidesync render lesson.html -o out [--height 720\|1080\|2160] [--subtitles written\|spoken]` | Narrate if needed, render MP4, subtitles and audio |
 | `slidesync serve [--port 8080] [--data DIR]` | Run Studio |
 | `slidesync voices` | List the 28 English voices |
 | `slidesync models [--download]` | Check (or download) the voice model |
@@ -231,6 +240,9 @@ docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /wo
 | `examples/` | Example lesson |
 | `docs/` | Lesson format, plan, screenshots |
 | `tests/` | Python tests (fake voice, real Chromium); `studio/src/*.test.ts` for the timeline math |
+
+Development needs **Python 3.10 to 3.12** (Kokoro 0.9.4 doesn't install on 3.13+; with a newer system Python
+use `uv venv -p 3.12` or `python3.12 -m venv .venv`).
 
 ```bash
 python -m venv .venv && . .venv/bin/activate

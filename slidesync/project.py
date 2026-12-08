@@ -36,24 +36,57 @@ PEAKS_PER_SECOND = 50
 
 
 def read_lexicon(path: Path) -> dict[str, str]:
-    """`word = /phonemes/` or `word = respelling`, one per line; # starts a comment."""
+    """`word = /phonemes/` or `word = respelling`, one per line; # starts a comment.
+
+    In the word, a backslash escapes "=", "#" and itself: `E\\=mc² = E equals m c squared`, `\\#1 = number one`.
+    Any other backslash is an ordinary character.
+    """
     out: dict[str, str] = {}
     if not path.is_file():
         return out
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
-        if line.startswith("#") or "=" not in line:
+        if line.startswith("#"):
             continue
-        k, v = (p.strip() for p in line.split("=", 1))
-        if k and v:
-            out[k] = v
+        entry = _split_entry(line)
+        if entry and entry[0] and entry[1]:
+            out[entry[0]] = entry[1]
     return out
+
+
+def _split_entry(line: str) -> Optional[tuple[str, str]]:
+    """Word and pronunciation of one line: split at the first "=" that is not escaped."""
+    key: list[str] = []
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and line[i + 1:i + 2] in ("\\", "=", "#"):
+            key.append(line[i + 1])
+            i += 2
+            continue
+        if c == "=":
+            return "".join(key).strip(), line[i + 1:].strip()
+        key.append(c)
+        i += 1
+    return None
 
 
 def write_lexicon(path: Path, entries: dict[str, str]) -> None:
     lines = ["# SlideSync pronunciations: word = /phonemes/ (Kokoro) or word = respelling"]
-    lines += [f"{k} = {v}" for k, v in sorted(entries.items(), key=lambda kv: kv[0].lower())]
+    lines += [f"{_esc(k)} = {v}" for k, v in sorted(entries.items(), key=lambda kv: kv[0].lower())]
     atomic_write(path, "\n".join(lines) + "\n")
+
+
+def _esc(key: str) -> str:
+    """The word as written in lexicon.txt: "=" always escaped, "#" at the start (else the line is a comment),
+    and a backslash only where `_split_entry` would otherwise read it as an escape."""
+    out = []
+    for i, c in enumerate(key):
+        nxt = key[i + 1:i + 2]
+        if c == "=" or (c == "#" and i == 0) or (c == "\\" and nxt in ("\\", "=", "#")):
+            out.append("\\")
+        out.append(c)
+    return "".join(out)
 
 
 def atomic_write(path: Path, data, mode: str = "w") -> None:

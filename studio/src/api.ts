@@ -38,6 +38,9 @@ function upload(file: File): FormData {
   return f;
 }
 
+/** The command with the version it was made against. */
+export const editBody = (cmd: EditCommand, base?: string) => (base ? { ...cmd, base } : cmd);
+
 export const api = {
   status: () => call<{ version: string; tts: { ok: boolean; text: string; detail: string }; ffmpeg: boolean; home: string }>('GET', '/api/status'),
   voices: () => call<Voice[]>('GET', '/api/voices'),
@@ -58,15 +61,19 @@ export const api = {
   create: (file: File) => call<{ id: string }>('POST', '/api/lessons', upload(file)),
   lesson: (id: string) => call<LessonState>('GET', L(id)),
   remove: (id: string) => call('DELETE', L(id)),
-  edit: (id: string, cmd: EditCommand) => call<LessonState>('POST', `${L(id)}/edit`, cmd),
-  undo: (id: string) => call<LessonState>('POST', `${L(id)}/undo`),
-  redo: (id: string) => call<LessonState>('POST', `${L(id)}/redo`),
+  // `base` is the timeline's `inputs` hash the client is looking at; the server answers 409 if the lesson moved on.
+  edit: (id: string, cmd: EditCommand, base?: string) => call<LessonState>('POST', `${L(id)}/edit`, editBody(cmd, base)),
+  undo: (id: string, base?: string) => call<LessonState>('POST', `${L(id)}/undo`, { base }),
+  redo: (id: string, base?: string) => call<LessonState>('POST', `${L(id)}/redo`, { base }),
+  narrate: (id: string) => call<LessonState>('POST', `${L(id)}/narrate`),
   history: (id: string) => call<{ pos: number; entries: HistoryEntry[] }>('GET', `${L(id)}/history`),
   restore: (id: string, vid: number) => call<LessonState>('POST', `${L(id)}/history/${vid}/restore`),
   stageUpload: (id: string, file: File) => call<UploadDiff>('POST', `${L(id)}/upload`, upload(file)),
   applyUpload: (id: string, token: string) => call<LessonState>('POST', `${L(id)}/upload/${token}/apply`),
   discardUpload: (id: string, token: string) => call('DELETE', `${L(id)}/upload/${token}`),
-  render: (id: string, height: number) => call<Job>('POST', `${L(id)}/render`, { height }),
+  /** subtitles: 'written' shows "1/3" and "x²" as in the narration, 'spoken' shows "one third" and "x squared". */
+  render: (id: string, height: number, subtitles: 'written' | 'spoken' = 'written') =>
+    call<Job>('POST', `${L(id)}/render`, { height, subtitles }),
   renders: (id: string) => call<RenderInfo[]>('GET', `${L(id)}/renders`),
   deleteRender: (id: string, rid: string) => call('DELETE', `${L(id)}/renders/${rid}`),
   terms: (id: string) => call<{ terms: Term[] }>('GET', `${L(id)}/terms`),

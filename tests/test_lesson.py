@@ -68,3 +68,19 @@ def test_labels_separate_blocks_and_cut_at_words():
     assert "Forklift safety" in labels                         # <br> doesn't split a heading
     long = next(x for x in labels if x.startswith("Three"))
     assert long.endswith("…") and len(long) <= 41 and not long[:-1].endswith(" ")
+
+
+def test_template_content_and_slide_problems():
+    src = ('<html><body><section data-slide><template><section data-slide>x</section><p id="t">y</p></template>'
+           '<div hidden><p id="h">z</p></div></section></body></html>')
+    L = parse_lesson(src)
+    s = L.slides[0]
+    assert len(L.slides) == 1 and L.problems == [("template-slide", src.index("<section", 30))]
+    assert s.by_id("t") is None and s.by_id("h").hidden == "hidden attribute"
+
+
+def test_element_tree_info():
+    L = parse_lesson(lesson_html('<div data-step="1"><p id="p">hi <b>there</b></p></div>'))
+    d, p, b = L.slides[0].elements
+    assert p.parent == d.key and b.parent == p.key and d.parent is None
+    assert "b" in d.desc and p.text.strip() == "hi there"

@@ -34,10 +34,12 @@ class Text:
 
 @dataclass
 class Cue:
-    kind: str  # click | show | hide | focus | unfocus | mark | unmark
+    kind: str  # click | show | hide | focus | pan | unfocus | mark | unmark | pulse | shake | flash | move | morph | travel
     target: Optional[str]  # element id for show/hide/focus/mark (optional for unmark)
     offset: float  # seconds, added to the time of the word the cue sits before
     span: Span
+    to: Optional[str] = None  # second element: [move a to b], [morph a to b], [travel a along b]
+    opts: Optional[dict] = None  # cue options: zoom, dim, color, times, dx/dy, angle, factor, over, rotate
 
 
 @dataclass
@@ -60,11 +62,22 @@ class Voice:
 
 Item = Union[Text, Cue, Pause, Speed, Voice]  # not "|": the Copilot sandbox may run Python < 3.10
 
-CUE_KINDS = ("click", "show", "hide", "focus", "unfocus", "mark", "unmark")
-TARGETED = ("show", "hide", "focus", "mark")
+CUE_KINDS = ("click", "show", "hide", "focus", "pan", "unfocus", "mark", "unmark", "pulse", "shake", "flash",
+             "move", "morph", "travel", "turn", "scale", "read")
+TARGETED = ("show", "hide", "focus", "pan", "mark", "pulse", "shake", "flash", "move", "morph", "travel", "turn",
+            "scale", "read")
+# Options a cue may carry after its id (see _cue_options): [focus id 1.6 dim=0], [flash id #ffd23f], [pulse id x2],
+# [move id 400,-120 over 1.2], [turn id 90], [scale id 1.5], [travel id along path rotate].
+OPTIONS = {"focus": ("zoom", "dim"), "pan": ("zoom",), "pulse": ("color", "times"), "shake": ("times",),
+           "flash": ("color", "times"), "move": ("over",), "morph": ("over",), "travel": ("over", "rotate"),
+           "turn": ("over",), "scale": ("over",), "mark": ("color",), "read": ("color",)}
+# Cues that act on a second element, with the word in between: [move a to b], [travel a along b].
+LINKED = {"move": "to", "morph": "to", "travel": "along"}
 VOICE_RE = re.compile(r"^[a-z]{2}_[a-z]+$")
 DEFAULT_PAUSE = 1.0
 SPEED_RANGE = (0.5, 2.0)
+OFFSET_MAX = 10.0  # a cue moves at most this many seconds away from its word (Studio's limit too)
+PAUSE_MAX = 30.0  # longest [pause n], like data-lead-in and data-tail
 
 NUM = r"[+-]?\d+(?:\.\d+)?"
 MARKER_RE = re.compile(r"\[\s*(/?[a-zA-Z]+)([^\[\]]*)\]")
@@ -177,28 +190,57 @@ def _marker(m: "re.Match[str]") -> Item:
     text = m.group(0)
     if word in CUE_KINDS:
         args = rest.split()
-        target = None
+        target = to = None
         if word in TARGETED:
-            if not args or not ID_RE.match(args[0]) or re.fullmatch(NUM, args[0]):
+            if not args:
                 raise NarrationError(f"{text}: [{word} …] needs the id of an element, e.g. [{word} chart].",
                                      m.start())
+            if not ID_RE.match(args[0]) or re.fullmatch(NUM, args[0]):
+                raise NarrationError(f"{text}: \"{args[0]}\" can't be an id in a cue. Ids start with a letter or _ "
+                                     "and contain only letters, digits, _ - : . (no spaces or accents), e.g. "
+                                     f"[{word} chart].", m.start())
             target = args.pop(0)
+            opts = {}
+            if word == "move" and args and re.fullmatch(f"{NUM},{NUM}", args[0]):  # [move id 400,-120]: by pixels
+                opts["dx"], opts["dy"] = (float(v) for v in args.pop(0).split(","))
+            elif word == "turn":
+                if not args or not re.fullmatch(NUM, args[0]):
+                    raise NarrationError(f"{text}: [turn …] needs an angle in degrees, e.g. [turn {target} 90].", m.start())
+                opts["angle"] = float(args.pop(0))
+            elif word == "scale":
+                if not args or not re.fullmatch(r"\d+(?:\.\d+)?", args[0]) or not 0.05 <= float(args[0]) <= 20:
+                    raise NarrationError(f"{text}: [scale …] needs a factor from 0.05 to 20, e.g. [scale {target} 1.5].",
+                                         m.start())
+                opts["factor"] = float(args.pop(0))
+            elif word in LINKED:
+                link = LINKED[word]
+                if len(args) < 2 or args[0].lower() != link or not ID_RE.match(args[1]) or re.fullmatch(NUM, args[1]):
+                    raise NarrationError(f"{text}: needs a second element, e.g. [{word} {target} {link} other]"
+                                         + (f" or [move {target} 200,-50]." if word == "move" else "."), m.start())
+                to = args[1]
+                args = args[2:]
+            args = _cue_options(word, args, opts, text, m.start())
         elif word == "unmark" and args and ID_RE.match(args[0]) and not re.fullmatch(NUM, args[0]):
             target = args.pop(0)
         offset = 0.0
         if args:
             if len(args) > 1 or not re.fullmatch(NUM, args[0]) or args[0][0] not in "+-":
                 raise NarrationError(f"{text}: malformed cue. Examples: [click], [click +0.3], [show tip -0.2], "
-                                     "[mark tip].",
+                                     "[mark tip], [focus tip 1.5].",
                                      m.start())
             offset = float(args[0])
-        return Cue(word, target, offset, span)
+            if abs(offset) > OFFSET_MAX:
+                raise NarrationError(f"{text}: a cue can move at most {OFFSET_MAX:g} s from its word "
+                                     "(-10 to +10). Move the cue to a later or earlier word instead.", m.start())
+        return Cue(word, target, offset, span, to, (opts or None) if word in TARGETED else None)
     if word == "pause":
         if not rest:
             return Pause(DEFAULT_PAUSE, span)
         mm = re.fullmatch(r"(\d+(?:\.\d+)?)\s*s?", rest)
         if not mm:
             raise NarrationError(f"{text}: malformed pause. Examples: [pause], [pause 1.5].", m.start())
+        if float(mm.group(1)) > PAUSE_MAX:
+            raise NarrationError(f"{text}: a pause is at most {PAUSE_MAX:g} seconds.", m.start())
         return Pause(float(mm.group(1)), span)
     if word == "speed":
         mm = re.fullmatch(r"(\d+(?:\.\d+)?)", rest)
@@ -219,9 +261,72 @@ def _marker(m: "re.Match[str]") -> Item:
             raise NarrationError(f"{text}: [/voice] takes no value.", m.start())
         return Voice(None, span)
     raise NarrationError(
-        f"{text}: unknown cue. Use [click], [show id], [hide id], [focus id], [unfocus], [mark id], [unmark], "
+        f"{text}: unknown cue. Use [click], [show id], [hide id], [focus id], [pan id], [unfocus], [mark id], "
+        "[unmark], [pulse id], [shake id], [flash id], [move id to id], [morph id to id], [travel id along id], "
+        "[turn id 90], [scale id 1.5], [read id], "
         "[pause n], [speed n]…[/speed] or [voice name]…[/voice]. Pronunciations look like [word](/phonemes/).",
         m.start())
+
+
+def _cue_options(kind: str, args: List[str], opts: dict, text: str, pos: int) -> List[str]:
+    """Reads the options of a cue into opts; returns what is left (the offset, if any)."""
+    allowed = OPTIONS.get(kind, ())
+    rest: List[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        low = a.lower()
+        if "zoom" in allowed and re.fullmatch(r"\d+(?:\.\d+)?", a):
+            if not 1 <= float(a) <= 4:
+                raise NarrationError(f"{text}: the zoom must be from 1 to 4.", pos)
+            opts["zoom"] = float(a)
+        elif "dim" in allowed and re.fullmatch(r"dim=(\d+(?:\.\d+)?)", low):
+            v = float(low[4:])
+            if not 0 <= v <= 1:
+                raise NarrationError(f"{text}: dim must be from 0 (no dimming) to 1.", pos)
+            opts["dim"] = v
+        elif "color" in allowed and re.fullmatch(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})", a):
+            opts["color"] = a
+        elif "times" in allowed and re.fullmatch(r"x[1-5]", low):
+            opts["times"] = int(low[1:])
+        elif "over" in allowed and low == "over" and i + 1 < len(args) and re.fullmatch(r"\d+(?:\.\d+)?", args[i + 1]):
+            if not 0 <= float(args[i + 1]) <= 60:
+                raise NarrationError(f"{text}: 'over' takes seconds from 0 to 60.", pos)
+            opts["over"] = float(args[i + 1])
+            i += 1
+        elif "rotate" in allowed and low == "rotate":
+            opts["rotate"] = True
+        elif re.fullmatch(NUM, a) and a[0] in "+-":
+            rest.append(a)
+        else:
+            hint = {"focus": "[focus id 1.5 dim=0]", "pan": "[pan id 1.5]", "pulse": "[pulse id x2 #e5484d]",
+                    "flash": "[flash id #ffd23f]", "move": "[move id to other over 1.2]",
+                    "travel": "[travel id along path rotate]"}.get(kind, f"[{kind} id]")
+            raise NarrationError(f"{text}: unknown option '{a}'. Example: {hint}.", pos)
+        i += 1
+    return rest
+
+
+def _format_options(opts: Optional[dict]) -> List[str]:
+    if not opts:
+        return []
+    out: List[str] = []
+    if "dx" in opts:
+        out.append(f"{fmt_num(opts['dx'])},{fmt_num(opts['dy'])}")
+    for k in ("angle", "factor", "zoom"):
+        if k in opts:
+            out.append(fmt_num(opts[k]))
+    if "dim" in opts:
+        out.append(f"dim={fmt_num(opts['dim'])}")
+    if "color" in opts:
+        out.append(opts["color"])
+    if "times" in opts:
+        out.append(f"x{opts['times']}")
+    if "over" in opts:
+        out += ["over", fmt_num(opts["over"])]
+    if opts.get("rotate"):
+        out.append("rotate")
+    return out
 
 
 def _check_nesting(items: List[Item], cls, word: str, opener: str) -> None:
@@ -245,8 +350,10 @@ def fmt_num(x: float, sign: bool = False) -> str:
     return s if s not in ("+", "-", "") else "0"
 
 
-def format_cue(kind: str, target: Optional[str] = None, offset: float = 0.0) -> str:
-    parts = [kind] + ([target] if target else [])
+def format_cue(kind: str, target: Optional[str] = None, offset: float = 0.0, to: Optional[str] = None,
+               opts: Optional[dict] = None) -> str:
+    parts = [kind] + ([target] if target else []) + ([LINKED[kind], to] if to and kind in LINKED else [])
+    parts += _format_options(opts)
     if abs(offset) >= 0.005:
         parts.append(fmt_num(offset, sign=True))
     return "[" + " ".join(parts) + "]"

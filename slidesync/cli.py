@@ -43,6 +43,12 @@ def cmd_check(a) -> int:
     res = check_file(a.lesson)
     for i in res.issues:
         print(f"{i.level.upper():8} {i}")
+    if res.ok and getattr(a, "layout", False):  # the real page in Chromium: needs the narration (cached after once)
+        from .render import layout_issues
+
+        p = _project(a.lesson)
+        for w in layout_issues(p, p.narrate(engine())):
+            print(f"WARNING  {w}")
     print("CHECK OK" if res.ok else f"CHECK FAILED: {len(res.errors)} error(s)")
     return 0 if res.ok else 1
 
@@ -83,8 +89,8 @@ def cmd_render(a) -> int:
             print(f"\r{pct:3d}%  {msg:<40}", end="", flush=True)
 
     try:
-        res = render(p, engine(), out, RenderOptions(height=a.height, workers=a.workers, progress=progress,
-                                                     log=lambda m: print(f"\n{m}")))
+        res = render(p, engine(), out, RenderOptions(height=a.height, workers=a.workers, subtitles=a.subtitles,
+                                                     progress=progress, log=lambda m: print(f"\n{m}")))
     except RenderError as e:
         print(f"\nERROR: {e}")
         return 1
@@ -141,6 +147,8 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("check", help="check a lesson")
     p.add_argument("lesson", type=Path)
+    p.add_argument("--layout", action="store_true",
+                   help="also open the lesson in the browser: text outside the slide, cut off, too small or at the edge")
     p.set_defaults(fn=cmd_check)
     p = sub.add_parser("narrate", help="speak a lesson and write its timeline")
     p.add_argument("lesson", type=Path)
@@ -150,6 +158,8 @@ def main(argv=None) -> int:
     p.add_argument("-o", "--out", type=Path, help="output folder (default: <lesson folder>_video)")
     p.add_argument("--height", type=int, choices=[720, 1080, 2160], default=1080)
     p.add_argument("--workers", type=int, default=0, help="parallel browser pages (default: automatic)")
+    p.add_argument("--subtitles", choices=["written", "spoken"], default="written",
+                   help="subtitle text: as written (1/3, x²; default) or as spoken (one third, x squared)")
     p.set_defaults(fn=cmd_render)
     p = sub.add_parser("serve", help="start SlideSync Studio")
     p.add_argument("--host", default="127.0.0.1")

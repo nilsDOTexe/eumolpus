@@ -347,14 +347,31 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
 }
 
 // --- check report ------------------------------------------------------------------------------
-export function CheckPanel({ issues, layout, tl, onGo, onTerms }: {
+export function layoutMessage(l: LayoutIssue, tl: Timeline | null): string {
+  switch (l.kind) {
+    case 'outside': return `“${l.label}” reaches outside the ${tl ? `${tl.size[0]}×${tl.size[1]}` : ''} slide.`;
+    case 'clipped': return `“${l.label}” is cut off (its content doesn't fit).`;
+    case 'small': return `“${l.label}” is small text (${l.size} px): hard to read in a video. Use at least 24 px, body text 30.`;
+    default: return `“${l.label}” is very close to the slide edge: leave at least 40 px, better 100.`;
+  }
+}
+
+/** The slide's narration with an issue's fix applied, or null if the narration changed since the check. */
+export function fixedNarration(tl: Timeline | null, i: Issue): { slide: number; text: string } | null {
+  const s = i.fix && i.slide ? tl?.slides[i.slide - 1] : undefined;
+  if (!s || !i.fix || i.fix.end > s.narration.length) return null;
+  return { slide: s.index, text: s.narration.slice(0, i.fix.start) + i.fix.text + s.narration.slice(i.fix.end) };
+}
+
+export function CheckPanel({ issues, layout, tl, onGo, onTerms, onFix }: {
   issues: Issue[]; layout: LayoutIssue[]; tl: Timeline | null; onGo: (slide: number | null, key: number | null) => void; onTerms?: () => void;
+  onFix?: (slide: number, text: string) => void;
 }) {
   const all: (Issue & { layout?: boolean })[] = [
     ...issues,
     ...layout.map((l) => ({
       level: 'warning' as const, slide: l.slide + 1, line: null, key: l.key, layout: true,
-      message: l.kind === 'outside' ? `“${l.label}” reaches outside the ${tl ? `${tl.size[0]}×${tl.size[1]}` : ''} slide.` : `“${l.label}” is cut off (its content doesn't fit).`,
+      message: layoutMessage(l, tl),
     })),
   ];
   const errors = all.filter((i) => i.level === 'error').length;
@@ -376,14 +393,23 @@ export function CheckPanel({ issues, layout, tl, onGo, onTerms }: {
             </div>
           </div>
           <div className="issues">
-            {sorted.map((i, k) => (
-              <button type="button" key={k} className={`issue issue-${i.level}`} onClick={() => (i.kind === 'terms' && onTerms ? onTerms() : onGo(i.slide, i.key))}>
-                <Icon name={i.level === 'error' ? 'error' : 'warn'} size={16} />
-                <span className="issue-where">{i.slide ? `Slide ${i.slide}` : 'Lesson'}{i.line ? ` · line ${i.line}` : ''}</span>
-                <span className="issue-go">{i.kind === 'terms' ? 'Words' : 'Show'} <Icon name="arrow" size={12} /></span>
-                <span className="issue-msg">{i.message}</span>
-              </button>
-            ))}
+            {sorted.map((i, k) => {
+              const fixed = onFix ? fixedNarration(tl, i) : null;
+              return (
+                <div key={k} className="issue-row">
+                  <button type="button" className={`issue issue-${i.level}`} onClick={() => (i.kind === 'terms' && onTerms ? onTerms() : onGo(i.slide, i.key))}>
+                    <Icon name={i.level === 'error' ? 'error' : 'warn'} size={16} />
+                    <span className="issue-where">{i.slide ? `Slide ${i.slide}` : 'Lesson'}{i.line ? ` · line ${i.line}` : ''}</span>
+                    <span className="issue-go">{i.kind === 'terms' ? 'Words' : 'Show'} <Icon name="arrow" size={12} /></span>
+                    <span className="issue-msg">{i.message}</span>
+                  </button>
+                  {fixed && i.fix && onFix && (
+                    <button type="button" className="btn issue-fix" title={`Write “${i.fix.text}” in the narration`}
+                      onClick={() => onFix(fixed.slide, fixed.text)}>Fix: “{i.fix.text}”</button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </>
       )}
@@ -397,12 +423,13 @@ const FILE_LABELS: Record<string, string> = { video: 'MP4', srt: 'SRT', vtt: 'VT
 export function RendersPanel({ id, job, canRender, version, updated }: { id: string; job: Job | null; canRender: boolean; version: number; updated: number }) {
   const [renders, setRenders] = useState<RenderInfo[] | null>(null);
   const [height, setHeight] = useState(1080);
+  const [subtitles, setSubtitles] = useState<'written' | 'spoken'>('written');
   const [playing, setPlaying] = useState<string | null>(null);
   useEffect(() => { api.renders(id).then(setRenders).catch(() => setRenders([])); }, [id, version]);
   const stopping = job?.message === 'Cancelling…';
   const start = async () => {
     try {
-      await api.render(id, height);
+      await api.render(id, height, subtitles);
     } catch (e) {
       toast((e as Error).message, 'error');
     }
@@ -420,8 +447,11 @@ export function RendersPanel({ id, job, canRender, version, updated }: { id: str
         <div className="field">Resolution
           <Seg value={height} onChange={setHeight} label="Resolution" options={[{ value: 720, label: '720p' }, { value: 1080, label: '1080p' }, { value: 2160, label: '4K' }]} />
         </div>
+        <div className="field">Subtitles
+          <Seg value={subtitles} onChange={setSubtitles} label="Subtitles" options={[{ value: 'written', label: 'As written' }, { value: 'spoken', label: 'As spoken' }]} />
+        </div>
         <Button variant="primary" icon="film" disabled={!!job || !canRender} onClick={start} style={{ height: 36 }}>Render video</Button>
-        <p className="hint" style={{ margin: 0 }}>{canRender ? 'MP4 with .srt and .vtt subtitles. Only slides that changed since the last video are rendered again.' : 'Fix the errors in Check first.'}</p>
+        <p className="hint" style={{ margin: 0 }}>{canRender ? `MP4 with .srt and .vtt subtitles ${subtitles === 'spoken' ? '("one third", "x squared")' : '("1/3", "x²")'}. Only slides that changed since the last video are rendered again.` : 'Fix the errors in Check first.'}</p>
       </div>
       {job && (
         <div className={`render-job${stopping ? ' stopping' : ''}`} role="status">
@@ -448,7 +478,7 @@ export function RendersPanel({ id, job, canRender, version, updated }: { id: str
               )}
               <div className="render-meta" style={playing === r.id ? { gridColumn: '1 / -1' } : undefined}>
                 <b>{new Date(r.created * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</b>
-                <span>{r.height === 2160 ? '4K' : `${r.height}p`} · {fmtTime(r.duration)} · {fmtBytes(r.sizes?.video ?? 0)}</span>
+                <span>{r.height === 2160 ? '4K' : `${r.height}p`}{r.subtitles === 'spoken' ? ' · spoken subtitles' : ''} · {fmtTime(r.duration)} · {fmtBytes(r.sizes?.video ?? 0)}</span>
                 <span>Rendered in {r.seconds.toFixed(0)} s{r.cached ? ` · ${r.cached} slide${r.cached > 1 ? 's' : ''} reused` : ''}</span>
                 {k === 0 && updated > r.created + 1 && <span className="render-stale"><Icon name="warn" size={12} /> The lesson changed since this video</span>}
                 <div className="render-files">

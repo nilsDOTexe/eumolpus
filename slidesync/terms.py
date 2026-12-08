@@ -16,10 +16,12 @@ import threading
 from dataclasses import asdict, dataclass, field
 from typing import Optional
 
+from . import normalize
 from .lesson import Lesson
 from .narration import NarrationError, Text, parse_narration
 
-WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:['’][A-Za-z]+)?")
+WORD_RE = re.compile(r"[^\W\d_][^\W_]*(?:['’][^\W\d_]+)?")  # any script: Müller, Zoë
+POSSESSIVE_RE = re.compile(r"['’]s$")
 PRONOUNCED_RE = re.compile(r"\[[^\[\]]+\]\(/[^)]*/\)")  # [word](/phonemes/) is already decided
 SENTENCE_RE = re.compile(r"[^.!?\n]*[.!?]?")
 SUFFIXES = ("'s", "’s", "s", "es", "ed", "d", "ing", "er", "ers")
@@ -28,7 +30,7 @@ SUFFIXES = ("'s", "’s", "s", "es", "ed", "d", "ing", "er", "ers")
 @dataclass
 class Term:
     text: str
-    kind: str  # acronym | name
+    kind: str  # acronym | name | symbol (math or a symbol: how it is said, or that it is not said)
     count: int = 0
     slides: list = field(default_factory=list)  # slide numbers
     example: str = ""  # the first sentence it occurs in
@@ -37,11 +39,25 @@ class Term:
     spelled: Optional[str] = None  # phonemes when spelled out letter by letter
     as_word: Optional[str] = None  # phonemes when read as a word
     entry: Optional[dict] = None  # {"scope": "lesson" | "all", "value": ...} if it is in a pronunciation list
+    spoken: Optional[str] = None  # symbol: what the math rules say instead ("1/3" -> "one third")
+    issue: Optional[str] = None  # symbol: why it is not spoken well, with a suggestion
 
     def to_json(self) -> dict:
         d = asdict(self)
         d["asWord"] = d.pop("as_word")
         return d
+
+
+# Letter pairs that are rare in English words: a name with one of them is likely said wrong by
+# Kokoro's spelling rules (Siobhan, Nguyen, Bjorn, Szabo). Plain-looking names (Monty) are left out.
+_UNUSUAL = re.compile(r"^(?:ng|bj|tz|ts|ps|kn|pf|zs|sz|cz|dz|hr|vl|zh|kh)|bh|dh|kh|zh|jh|cz|sz|zs|ij|aa|ii|uu|yy|"
+                      r"kk|ww|vv|jj|hh|q(?!u)|[^aeiouy]{4}|[iou]$")
+
+
+def looks_english(word: str) -> bool:
+    """Plain ASCII, one capital, nothing unusual: Kokoro's spelling rules usually get it right."""
+    low = word.lower()
+    return word.isascii() and word[1:] == low[1:] and len(word) <= 9 and not _UNUSUAL.search(low)
 
 
 def is_acronym(w: str) -> bool:
@@ -118,22 +134,33 @@ def find_terms(lesson: Lesson) -> list[Term]:
         for it in narr.items:
             if not isinstance(it, Text):
                 continue
-            text = PRONOUNCED_RE.sub(" ", it.text)
-            for m in WORD_RE.finditer(text):
-                w = m.group(0)
-                if is_acronym(w):
-                    kind = "acronym"
-                elif lex is not None and len(w) >= 3 and w[:1].isupper() and not known(w, lex):
-                    kind = "name"  # not in the dictionary: Kokoro guesses from the spelling
-                else:
-                    continue
+            text = PRONOUNCED_RE.sub(lambda m: " " * len(m.group(0)), it.text)
+
+            def add(w: str, kind: str, pos: int, **extra) -> None:
                 t = found.get(w)
                 if t is None:
-                    t = found[w] = Term(w, kind, example=_sentence(text, m.start()))
+                    t = found[w] = Term(w, kind, example=_sentence(text, pos), **extra)
                 t.count += 1
                 if slide.number not in t.slides:
                     t.slides.append(slide.number)
-    return sorted(found.values(), key=lambda t: (t.kind != "acronym", t.text.lower()))
+
+            for m in WORD_RE.finditer(text):
+                w = POSSESSIVE_RE.sub("", m.group(0))  # MIT's: the acronym is MIT
+                if is_acronym(w):
+                    add(w, "acronym", m.start())
+                elif len(w) == 1 and w not in "aAI":  # a variable (x, n, B): hear how the letter is said
+                    add(w, "symbol", m.start(), spoken=w)
+                elif lex is not None and len(w) >= 3 and w[:1].isupper() and not known(w, lex) \
+                        and not looks_english(w):
+                    add(w, "name", m.start())  # not in the dictionary: Kokoro guesses from the spelling
+            # Math and symbols: what the rules say instead, and what is still not said.
+            for a, b, said, rule in normalize.explain(text):
+                if rule not in ("letter", "emphasis", "footnote"):
+                    add(text[a:b].strip(), "symbol", a, spoken=re.sub(r"\[([^\]]+)\]\(/[^)]*/\)", r"\1", said).strip())
+            for a, b, msg in normalize.find_issues(text):
+                add(text[a:b], "symbol", a, issue=msg)
+    order = {"acronym": 0, "symbol": 1, "name": 2}
+    return sorted(found.values(), key=lambda t: (order[t.kind], t.text.lower()))
 
 
 def _sentence(text: str, pos: int) -> str:
@@ -160,6 +187,9 @@ def describe(terms: list[Term], lesson_lex: dict[str, str], global_lex: dict[str
             if v is not None:
                 t.entry = {"scope": "all", "value": v}
         if g is None:
+            continue
+        if t.kind == "symbol":  # how Kokoro says it now: after the math rules
+            t.phonemes = _phonemes(g, normalize.spoken(t.text))
             continue
         t.phonemes = _phonemes(g, t.text)
         letters = "".join(c for c in t.text if c.isalpha())

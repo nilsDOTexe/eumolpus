@@ -37,7 +37,10 @@ def apply(source: str, timeline: dict, cmd: dict) -> tuple[str, str]:
     fn = OPS.get(op)
     if fn is None:
         raise EditError(f"Unknown edit {op!r}.")
-    new, label = fn(lesson, timeline, cmd)
+    try:
+        new, label = fn(lesson, timeline, cmd)
+    except (TypeError, KeyError, IndexError, AttributeError) as e:  # wrongly typed fields in the command
+        raise EditError(f"Invalid {op} command: {type(e).__name__}.") from e
     try:
         check = parse_lesson(new)
         for s in check.slides:
@@ -161,7 +164,7 @@ def move_cue(lesson, timeline, cmd):
         target -= rlen
     elif target > ra:
         target = ra
-    raw2 = _insert(raw2, target, format_cue(cue["kind"], cue["target"], offset))
+    raw2 = _insert(raw2, target, format_cue(cue["kind"], cue["target"], offset, cue.get("to"), cue.get("opts")))
     what = "click" if cue["kind"] == "click" else f"{cue['kind']} {cue['target']}"
     return _set_raw(lesson, slide, raw2), f"Move {what} cue, slide {slide.number}"
 
@@ -171,7 +174,7 @@ def set_cue_offset(lesson, timeline, cmd):
     cue = _cue(ts, cmd)
     raw = lesson.narration_raw(slide)
     a, b = cue["src"]
-    token = format_cue(cue["kind"], cue["target"], _float(cmd, "offset", -10, 10))
+    token = format_cue(cue["kind"], cue["target"], _float(cmd, "offset", -10, 10), cue.get("to"), cue.get("opts"))
     return _set_raw(lesson, slide, raw[:a] + token + raw[b:]), f"Shift cue, slide {slide.number}"
 
 

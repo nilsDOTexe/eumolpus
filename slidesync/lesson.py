@@ -23,8 +23,11 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-ANIM_ATTRS = ("data-step", "data-out", "data-enter", "data-exit", "data-duration", "data-delay")
+ANIM_ATTRS = ("data-step", "data-out", "data-enter", "data-exit", "data-duration", "data-delay", "data-each")
 DEFAULT_SIZE = (1920, 1080)
+HIDE_RE = re.compile(r"(?<![\w-])display\s*:\s*none", re.I)
+INVISIBLE_RE = re.compile(r"(?<![\w-])visibility\s*:\s*hidden", re.I)
+SMIL_TAGS = {"animate", "animatetransform", "animatemotion", "set"}  # HTMLParser lower-cases tag names
 CSS_URL_RE = re.compile(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3""", re.IGNORECASE)
 
 
@@ -54,6 +57,10 @@ class Element:
     end: int
     slide: int
     label: str = ""
+    parent: Optional[int] = None  # key of the enclosing element on the same slide
+    hidden: Optional[str] = None  # why the browser doesn't render it ("display:none", "hidden attribute", ...)
+    text: str = ""  # all text inside it
+    desc: set = field(default_factory=set)  # tag names of everything inside it
 
     def attr(self, name: str) -> Optional[str]:
         return self.attrs.get(name)
@@ -78,6 +85,9 @@ class Slide:
     narration_count: int = 0
     elements: List[Element] = field(default_factory=list)
     title: str = ""
+    text: str = ""
+    hidden_inline: Optional[str] = None  # the section itself is hidden by its own style/hidden attribute
+    hidden_by: Optional[str] = None  # an element around the section is hidden
 
     @property
     def number(self) -> int:
@@ -111,6 +121,19 @@ class Lesson:
     scripts: List[int] = field(default_factory=list)  # positions of <script> tags
     resources: List[Resource] = field(default_factory=list)
     media: List[Tuple[str, int]] = field(default_factory=list)  # (tag, pos) of video/audio/iframe/...
+    styles: List[Tuple[int, str]] = field(default_factory=list)  # (pos, text) of every <style> block
+    problems: List[Tuple[str, int]] = field(default_factory=list)  # ("template-slide" | "nested-slide", pos)
+
+    def css_rules(self) -> List[Tuple[str, str, int]]:
+        """(selector, declarations, pos) of the simple rules in the lesson's <style> blocks (best effort)."""
+        out = []
+        for pos, text in self.styles:
+            text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+            for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", text):
+                sel = m.group(1).strip()
+                if sel and not sel.startswith("@"):
+                    out.append((sel, m.group(2), pos))
+        return out
 
     def narration_raw(self, slide: Slide) -> str:
         if slide.narration is None:
@@ -146,6 +169,52 @@ class Lesson:
         return self.source.count("\n", 0, pos) + 1
 
 
+_COMPOUND = re.compile(r"^([A-Za-z][\w-]*|\*)?((?:[.#][\w-]+|\[[^\]]+\])*)$")
+
+
+def selector_matches(selector: str, tag: str, attrs: Dict[str, Optional[str]], pseudo_ok: bool = False) -> bool:
+    """Does a simple CSS selector (tag, .class, #id, [attr], comma lists) match this element?
+
+    Selectors with combinators match nothing; with `pseudo_ok` a trailing :pseudo-class is ignored
+    (`.slide:not(.on)` then counts as `.slide`), otherwise selectors with pseudo-classes match nothing.
+    """
+    classes = (attrs.get("class") or "").split()
+    for part in selector.split(","):
+        part = part.strip()
+        if ":" in part:
+            if not pseudo_ok or "::" in part:
+                continue
+            part = re.sub(r":[\w-]+(?:\([^)]*\))?", "", part)
+        m = _COMPOUND.match(part)
+        if not m or not part:
+            continue
+        if m.group(1) not in (None, "*") and m.group(1).lower() != tag:
+            continue
+        ok = True
+        for q in re.findall(r"[.#][\w-]+|\[[^\]]+\]", m.group(2)):
+            if q[0] == ".":
+                ok = q[1:] in classes
+            elif q[0] == "#":
+                ok = attrs.get("id") == q[1:]
+            else:
+                am = re.fullmatch(r"\[\s*([\w-]+)\s*(?:=\s*[\"']?([^\"'\]]*?)[\"']?\s*)?\]", q)
+                ok = bool(am) and am.group(1).lower() in attrs and (am.group(2) is None or
+                                                                   attrs.get(am.group(1).lower()) == am.group(2))
+            if not ok:
+                break
+        if ok:
+            return True
+    return False
+
+
+class _Open:
+    """An open (not yet closed) element on the parser's stack."""
+    __slots__ = ("tag", "el", "hidden", "closed_details")
+
+    def __init__(self, tag, el, hidden, closed_details):
+        self.tag, self.el, self.hidden, self.closed_details = tag, el, hidden, closed_details
+
+
 class _Parser(HTMLParser):
     def __init__(self, source: str):
         super().__init__(convert_charrefs=True)
@@ -165,6 +234,14 @@ class _Parser(HTMLParser):
         self.pending: List[Element] = []  # elements still waiting for a text label
         self.block_break = False  # a block started or ended since the last text: labels join parts with " · "
         self.in_style = False
+        self.style_buf: List[str] = []
+        self.style_pos = 0
+        self.stack: List[_Open] = []
+        self.template_depth = 0  # inside <template> or <noscript>: the browser doesn't render any of it
+        self.skip_tag = "template"
+        self.last_el: Optional[Element] = None
+        self.anc_hidden: Optional[str] = None
+        self.own_hidden: Optional[str] = None
 
     def pos(self) -> int:
         line, col = self.getpos()
@@ -178,6 +255,35 @@ class _Parser(HTMLParser):
         self._start(tag, attrs, void=tag in VOID)
 
     def _start(self, tag: str, attrs, void: bool) -> None:
+        a = {k.lower(): v for k, v in attrs}
+        if self.template_depth:  # content of <template> is not part of the page
+            if tag == self.skip_tag and not void:
+                self.template_depth += 1
+            elif tag == "section" and "data-slide" in a:
+                self.lesson.problems.append((f"{self.skip_tag}-slide", self.pos()))
+            return
+        top = self.stack[-1] if self.stack else None
+        self.anc_hidden = top.hidden if top else None
+        self.own_hidden = None
+        style = a.get("style") or ""
+        if "hidden" in a:
+            self.own_hidden = "hidden attribute"
+        elif HIDE_RE.search(style):
+            self.own_hidden = "display:none"
+        elif INVISIBLE_RE.search(style):
+            self.own_hidden = "visibility:hidden"
+        hidden = self.own_hidden or self.anc_hidden
+        if top and top.closed_details and tag != "summary":
+            hidden = hidden or "inside a closed <details>"
+        self.last_el = None
+        self._start_inner(tag, attrs, void)
+        if void:
+            return
+        if tag in ("template", "noscript"):  # with scripts on, <noscript> content is never built either
+            self.template_depth, self.skip_tag = 1, tag
+        self.stack.append(_Open(tag, self.last_el, hidden, tag == "details" and "open" not in a))
+
+    def _start_inner(self, tag: str, attrs, void: bool) -> None:
         if tag in BLOCK_TAGS:
             self.block_break = True
         start = self.pos()
@@ -193,9 +299,12 @@ class _Parser(HTMLParser):
             self.in_title = True
         elif tag == "style":
             self.in_style = True
+            self.style_buf, self.style_pos = [], start
         elif tag == "script":
             L.scripts.append(start)
         if tag in ("video", "audio", "iframe", "object", "embed", "canvas"):
+            L.media.append((tag, start))
+        elif tag in SMIL_TAGS:
             L.media.append((tag, start))
         self._resources(tag, a, start)
 
@@ -203,9 +312,12 @@ class _Parser(HTMLParser):
             self.section_depth += 1
             if self.slide is None and "data-slide" in a:
                 self.slide = Slide(len(L.slides), a, start, end)
+                self.slide.hidden_inline, self.slide.hidden_by = self.own_hidden, self.anc_hidden
                 self.slide_depth = self.section_depth
                 L.slides.append(self.slide)
                 return
+            if self.slide is not None and "data-slide" in a:
+                L.problems.append(("nested-slide", start))
         if tag == "aside" and not void:
             self.aside_depth += 1
             if self.slide is not None and "data-narration" in a and not self.narr_depth:
@@ -217,6 +329,15 @@ class _Parser(HTMLParser):
         if self.slide is not None and not self.narr_depth:
             el = Element(self.key, tag, a, start, end, self.slide.index)
             self.key += 1
+            self.last_el = el
+            for o in reversed(self.stack):  # enclosing elements of this slide
+                if o.el is not None:
+                    if el.parent is None:
+                        el.parent = o.el.key
+                    o.el.desc.add(tag)
+            top = self.stack[-1] if self.stack else None
+            el.hidden = self.own_hidden or self.anc_hidden or \
+                ("inside a closed <details>" if top and top.closed_details and tag != "summary" else None)
             self.slide.elements.append(el)
             if tag == "img":
                 el.label = a.get("alt") or a.get("id") or Path(a.get("src") or "image").name
@@ -228,6 +349,13 @@ class _Parser(HTMLParser):
                 self.heading = 1
 
     def handle_endtag(self, tag):
+        if self.template_depth:
+            if tag == self.skip_tag:
+                self.template_depth -= 1
+                if self.template_depth == 0:
+                    self._pop(tag)
+            return
+        self._pop(tag)
         if tag in BLOCK_TAGS:
             self.block_break = True
         L = self.lesson
@@ -235,6 +363,7 @@ class _Parser(HTMLParser):
             self.in_title = False
         elif tag == "style":
             self.in_style = False
+            L.styles.append((self.style_pos, "".join(self.style_buf)))
         elif tag == "head" and L.head_end < 0:
             L.head_end = self.pos()
         elif tag in ("h1", "h2", "h3"):
@@ -258,10 +387,17 @@ class _Parser(HTMLParser):
                 self.pending.clear()
             self.section_depth -= 1
 
+    def _pop(self, tag: str) -> None:
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i].tag == tag:
+                del self.stack[i:]
+                return
+
     def handle_data(self, data):
         if self.in_title:
             self.lesson.title += data
         if self.in_style:
+            self.style_buf.append(data)
             for m in CSS_URL_RE.finditer(data):
                 url = m.group(2) or m.group(4)
                 self.lesson.resources.append(Resource(url.strip(), "css", self.pos(), "style"))
@@ -271,6 +407,10 @@ class _Parser(HTMLParser):
         text = " ".join(data.split())
         if not text:
             return
+        self.slide.text += " " + text
+        for o in self.stack:
+            if o.el is not None:
+                o.el.text += " " + text
         if self.heading and not self.slide.title:
             self.slide.title = text[:80]
         sep = " · " if self.block_break else " "

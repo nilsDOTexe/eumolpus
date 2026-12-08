@@ -83,11 +83,25 @@ class KokoroEngine:
                     continue
                 audio = r.audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
                 for tok in r.tokens or []:
-                    pos = text.find(tok.text, cursor) if tok.text else -1
-                    if pos < 0 or tok.start_ts is None:
+                    if not tok.text or tok.start_ts is None:
+                        continue
+                    end = tok.end_ts if tok.end_ts is not None else tok.start_ts
+                    pos = text.find(tok.text, cursor)
+                    if pos < 0:
+                        # misaki joins "[A](/ˈA/)." into one token "A.": find the word inside its markup and
+                        # the punctuation after it.
+                        core = tok.text.rstrip(".,;:!?…\"'”’)")
+                        m = re.compile(r"\[" + re.escape(core) + r"\]\(/[^)]*/\)").search(text, cursor) if core else None
+                        if m is None:
+                            continue
+                        words.append(Word(core, "", offset + tok.start_ts, offset + end, m.start() + 1))
+                        cursor = m.end()
+                        rest = tok.text[len(core):]
+                        if rest and text.startswith(rest, cursor):
+                            words.append(Word(rest, tok.whitespace or "", offset + end, offset + end, cursor))
+                            cursor += len(rest)
                         continue
                     cursor = pos + len(tok.text)
-                    end = tok.end_ts if tok.end_ts is not None else tok.start_ts
                     words.append(Word(tok.text, tok.whitespace or "", offset + tok.start_ts, offset + end, pos))
                 chunks.append(audio)
                 offset += len(audio) / self.sample_rate

@@ -13,15 +13,27 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import unquote, urlsplit
 
-from .lesson import Lesson, LessonError, is_external, is_local_ref, parse_lesson
-from .narration import NarrationError, Voice, line_col, parse_narration
+from .lesson import (ANIM_ATTRS, HIDE_RE, INVISIBLE_RE, Lesson, LessonError, is_external, is_local_ref, parse_lesson,
+                     selector_matches)
+from .narration import Cue, NarrationError, Pause, Speed, Text, Voice, line_col, parse_narration
 
-SETTINGS = ("data-voice", "data-speed", "data-lead-in", "data-tail", "data-transition", "data-transition-duration")
+SETTINGS = ("data-voice", "data-speed", "data-lead-in", "data-tail", "data-transition", "data-transition-duration",
+            "data-decimal")
 
 EFFECT_NAMES = ("fade", "appear", "wipe", "slide-left", "slide-right", "slide-up", "slide-down", "zoom", "pop",
-                "draw", "type")
+                "draw", "type", "wipe-left", "wipe-right", "wipe-up", "wipe-down", "iris", "blur", "grow-up",
+                "grow-down", "grow-left", "grow-right", "grow", "count", "words", "words-highlight", "blur-up",
+                "move", "morph", "follow")
+EASE_NAMES = ("out", "in-out", "linear", "back", "spring", "snappy", "elastic")
+EMPHASIS_NAMES = ("pulse", "shake", "flash")
+MORPHABLE = ("path", "polygon", "polyline")
 TRANSITION_NAMES = ("none", "fade", "dip", "push-left", "push-right", "push-up", "push-down", "zoom", "wipe")
 MARK_NAMES = ("underline", "box", "circle", "highlight")
+SVG_GEOMETRY = {"path", "line", "polyline", "polygon", "circle", "ellipse", "rect"}  # what `draw` strokes
+NOT_RENDERED_PARENTS = {"defs", "clippath", "mask", "marker", "pattern", "symbol"}  # SVG containers that don't paint
+SIZE_RANGE = (320, 3840)  # data-size: each side, even numbers (H.264 needs them)
+GREEK_RE = re.compile("[\u0370-\u03ff\u1f00-\u1fff]")
+LATEX_RE = re.compile(r"\$\$.+?\$\$|\\\(.+?\\\)|\\\[.+?\\\]|(?<![\w$])\$(?=\S)[^$\n]*[\\^_{}][^$\n]*(?<=\S)\$(?![\w$])", re.S)
 WPM_FAST, WPM_SLOW = 200, 110
 LONG_SLIDE = 180.0
 
@@ -33,6 +45,8 @@ class Issue:
     slide: Optional[int] = None  # slide number (1-based)
     line: Optional[int] = None  # line in the HTML file
     key: Optional[int] = None  # element key, if the issue is about one element
+    # A safe rewrite of the slide's narration: replace raw[start:end] with text (Studio's "Fix" button)
+    fix: Optional[dict] = None
 
     def __str__(self) -> str:
         where = []
@@ -104,20 +118,62 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
                 ids.setdefault(el.id, []).append(s.number)
     for ident, where in ids.items():
         if len(where) > 1:
-            add("warning", f"id \"{ident}\" is used {len(where)} times (slides {', '.join(map(str, where))}). "
-                           "Cues refer to the element on their own slide.")
+            if len(set(where)) < len(where):
+                dup = sorted({n for n in where if where.count(n) > 1})
+                add("error", f"id \"{ident}\" is used twice on slide {_list(dup)}: cues and marks need a unique id "
+                             "per slide.", dup[0])
+            if len(set(where)) > 1:
+                add("warning", f"id \"{ident}\" is used on slides {_list(sorted(set(where)))}. That works (cues "
+                               "refer to the element on their own slide), but unique ids are clearer.")
 
     for name in SETTINGS:
         _check_setting(lesson.html_attrs.get(name), name, None, lesson.html_tag[0] if lesson.html_tag else None,
                        add)
-    if lesson.html_attrs.get("data-size") and lesson.size == (1920, 1080) and \
-            not re.fullmatch(r"\s*1920\s*[x×]\s*1080\s*", lesson.html_attrs["data-size"] or ""):
-        add("warning", f"data-size=\"{lesson.html_attrs['data-size']}\" is not WIDTHxHEIGHT; using 1920x1080.")
+    if "data-size" in lesson.html_attrs:
+        _check_size(lesson.html_attrs["data-size"], add)
+
+    for kind, pos in lesson.problems:
+        if kind in ("template-slide", "noscript-slide"):
+            tag = kind.split("-")[0]
+            add("error", f"<section data-slide> inside <{tag}> is never shown. Move it out of the <{tag}>.",
+                None, pos)
+        else:
+            add("error", "<section data-slide> inside another slide: slides can't be nested. Close the first "
+                         "</section> before the next slide.", None, pos)
+    css_rules = [(sel, body) for sel, body, _ in lesson.css_rules()]
+    for s in lesson.slides:
+        if s.hidden_by:
+            add("error", f"This slide sits inside a hidden element ({s.hidden_by}), so it is never shown. "
+                         "Slides must be direct, visible parts of the page.", s.number, s.start)
+        elif s.hidden_inline:
+            add("warning", f"This slide is hidden by its own {s.hidden_inline}: it would show as a blank frame. "
+                           "Don't hide slides; SlideSync shows one at a time.", s.number, s.start)
+        for sel, body in css_rules:
+            if (HIDE_RE.search(body) or INVISIBLE_RE.search(body)) and selector_matches(sel, "section", s.attrs, True):
+                add("warning", f"The CSS rule \"{sel.strip()[:50]}\" hides slides (display:none / "
+                               "visibility:hidden). Slides must stay visible.", s.number, s.start)
+                break
 
     for s in lesson.slides:
         n = s.number
         for name in SETTINGS:
             _check_setting(s.attrs.get(name), name, n, s.start, add)
+        if "data-size" in s.attrs:
+            add("warning", "data-size only works on <html>; on a slide it is ignored.", n, s.start)
+        for pos, tex in _latex_problems(lesson.source, s):
+            if _latex_converts():
+                add("warning", f"The formula {_short(tex)} can't be converted to MathML and shows literally. Check its "
+                               "LaTeX, or write it as <math>.", n, lesson.line_of(pos))
+            else:
+                add("warning", "LaTeX like $x^2$: SlideSync converts it to MathML, but this checker can't test the "
+                               "formula. Prefer <math> (MathML) or SVG where you can.", n, s.start)
+                break
+        typeset = next((el for el in s.elements if el.tag.startswith("mjx-") or re.search(
+            r"(^|\s)(katex|katex-display|MathJax\w*)(\s|$)", el.attr("class") or "")), None)
+        if typeset is not None:  # copied from a web page: the HTML and the hidden MathML both show (x2x2)
+            add("warning", f"<{typeset.tag}> is KaTeX/MathJax output copied from a web page; without their CSS and "
+                           "scripts it shows garbled or twice. Write the formula as LaTeX ($…$) or <math>.",
+                n, typeset.start, typeset.key)
         if s.narration_count > 1:
             add("error", "More than one <aside data-narration> on this slide. Use one per slide.", n, s.start)
         if s.narration is None:
@@ -145,7 +201,11 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
         clicks = narr.clicks if narr else None
 
         steps = {}
+        by_key = {e.key: e for e in s.elements}
         for el in s.elements:
+            for name in ANIM_ATTRS:
+                if name in el.attrs and el.attrs[name] is None:
+                    add("error", f"<{el.tag}> {name} needs a value, e.g. {name}=\"1\".", n, el.start, el.key)
             v = el.attr("data-step")
             if v is None:
                 continue
@@ -160,6 +220,19 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
         if clicks is not None and clicks != top:
             add("error", f"The narration has {clicks} [click] cue(s), but the steps go up to {top}. "
                          "Use one [click] per step.", n, s.narration[0] if s.narration else s.start)
+        if narr:  # two clicks with nothing between them fire at the same moment
+            k, prev = 0, None
+            for it in narr.items:
+                if isinstance(it, Cue) and it.kind == "click":
+                    k += 1
+                    if prev == k - 1 and not it.offset:
+                        add("warning", f"[click] [click] with no words or pause between: steps {k - 1} and {k} appear "
+                                       "together. Use one step for both, or put words between the clicks.",
+                            n, s.narration[0] + it.span[0])
+                    prev = k
+                elif isinstance(it, (Text, Pause)):
+                    prev = None
+            _check_passage_breaks(narr, s, n, add)
 
         targets = set()
         for c in (narr.cues if narr else []):
@@ -171,14 +244,43 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
             if el is None:
                 add("error", f"[{c.kind} {c.target}]: no element with id=\"{c.target}\" on this slide.", n, pos)
             elif c.kind == "show" and el.attr("data-step") is not None:
-                add("warning", f"#{c.target} has data-step and a [show] cue, so it enters twice.", n, pos, el.key)
+                add("warning", f"#{c.target} has data-step and a [show] cue: it enters at whichever comes first and "
+                               "the other one does nothing. Use only one.", n, pos, el.key)
+            if c.kind == "read" and el is not None and not el.text.strip():
+                add("warning", f"[read {c.target}]: the element has no text to read along.", n, pos, el.key)
+            if c.to is not None:
+                other = s.by_id(c.to)
+                what = f"[{c.kind} {c.target} {'along' if c.kind == 'travel' else 'to'} {c.to}]"
+                if other is None:
+                    add("error", f"{what}: no element with id=\"{c.to}\" on this slide.", n, pos)
+                elif c.kind == "morph" and (el is None or el.tag not in MORPHABLE or other.tag not in MORPHABLE):
+                    add("error", f"{what}: morph works from one SVG <path> to another <path> (or <polygon>, "
+                                 "<polyline>).", n, pos)
+                elif c.kind == "travel" and other.tag not in SVG_GEOMETRY:
+                    add("error", f"{what}: the element travels along an SVG shape (<path>, <line>, <circle>, …), "
+                                 f"not a <{other.tag}>.", n, pos)
+        if narr is not None:
+            _check_focus_targets(s, narr, by_key, css_rules, add)
+        for el in s.elements:  # a step on something the page never displays plays to nobody
+            if el.attr("data-step") is not None and el.hidden and "details" in el.hidden:
+                add("warning", f"<{el.tag}> data-step: the element is {el.hidden}, so its step shows nothing. Open the "
+                               "<details> (<details open>) or move the element out.", n, el.start, el.key)
+        up_slide = any(re.search(r"text-transform\s*:\s*uppercase", b, re.I) and selector_matches(sel, "section", s.attrs)
+                       for sel, b in css_rules) or bool(re.search(r"text-transform\s*:\s*uppercase",
+                                                                  s.attrs.get("style") or "", re.I))
+        if up_slide and GREEK_RE.search(s.text):
+            add("warning", _GREEK_MSG.format(what="This slide"), n, s.start)
         for el in s.elements:
-            for name in ("data-enter", "data-exit"):
+            _check_nesting(el, by_key, n, add)
+            if not up_slide and GREEK_RE.search(el.text) and _uppercased(el, css_rules) and \
+                    not any(_uppercased(by_key[k], css_rules) for k in _ancestors(el, by_key)):
+                add("warning", _GREEK_MSG.format(what=f"<{el.tag}>"), n, el.start, el.key)
+            for name in ("data-enter", "data-exit", "data-each"):
                 v = el.attr(name)
                 if v is not None and v.strip().lower() not in EFFECT_NAMES:
                     add("error", f"<{el.tag}> {name}=\"{v}\": unknown effect. Use one of: {', '.join(EFFECT_NAMES)}.",
                         n, el.start, el.key)
-            for name, hi in (("data-duration", 60), ("data-delay", 60)):
+            for name, hi in (("data-duration", 60), ("data-delay", 60), ("data-move-duration", 60)):
                 v = el.attr(name)
                 if v is not None and not _number(v, 0, hi):
                     add("error", f"<{el.tag}> {name}=\"{v}\": must be seconds from 0 to {hi}.", n, el.start, el.key)
@@ -196,19 +298,42 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
                     not (el.id and narr and any(c.kind == "hide" and c.target == el.id for c in narr.cues)):
                 add("warning", f"<{el.tag}> has data-exit but never leaves: add data-out=\"n\" or a [hide id] cue.",
                     n, el.start, el.key)
+            for name in ("data-ease", "data-ease-out"):
+                ease = el.attr(name)
+                if ease is not None and ease.strip().lower() not in EASE_NAMES:
+                    add("error", f"<{el.tag}> {name}=\"{ease}\": unknown easing. Use one of: {', '.join(EASE_NAMES)}.",
+                        n, el.start, el.key)
+            _check_extras(s, el, n, add)
+            for name, lo, hi in (("data-zoom", 1, 4), ("data-stagger", 0, 5)):
+                v = el.attr(name)
+                if v is not None and not _number(v, lo, hi):
+                    add("error", f"<{el.tag}> {name}=\"{v}\": must be a number from {lo} to {hi}.", n, el.start,
+                        el.key)
             mark = el.attr("data-mark")
             if mark is not None and mark.strip().lower() not in MARK_NAMES:
                 add("error", f"<{el.tag}> data-mark=\"{mark}\": unknown mark. Use one of: {', '.join(MARK_NAMES)}.",
                     n, el.start, el.key)
-            if el.attr("data-enter") is not None and el.attr("data-enter").strip().lower() == "draw" and \
-                    el.tag != "svg":
-                add("warning", f"<{el.tag}> data-enter=\"draw\" works on <svg> elements; this one wipes in instead.",
-                    n, el.start, el.key)
+            effects = {(el.attr(a) or "").strip().lower() for a in ("data-enter", "data-exit")}
+            if "draw" in effects and el.tag not in SVG_GEOMETRY and not el.desc & SVG_GEOMETRY:
+                add("warning", f"<{el.tag}> uses the draw effect but contains no SVG shapes (path, line, circle, "
+                               "rect, ...); it wipes in instead.", n, el.start, el.key)
+            if "type" in effects and not el.text.strip():
+                add("warning", f"<{el.tag}> uses the type effect but has no text; it fades in instead.", n, el.start,
+                    el.key)
+            if effects - {""} and any(by_key[k].tag in NOT_RENDERED_PARENTS for k in _ancestors(el, by_key)):
+                add("warning", f"<{el.tag}> sits inside <{next(by_key[k].tag for k in _ancestors(el, by_key) if by_key[k].tag in NOT_RENDERED_PARENTS)}>"
+                               ", which isn't drawn itself: its animation has no visible effect.", n, el.start, el.key)
 
     for pos in lesson.scripts:
         add("warning", "<script> is ignored: SlideSync controls time, so scripts don't run in preview or video.",
             None, pos)
     for tag, pos in lesson.media:
+        if tag in ("animate", "animatetransform", "animatemotion", "set"):
+            add("warning", f"SVG <{tag}> (SMIL) starts when the slide starts and keeps running on the "
+                           "slide's clock; begin events like click never fire. Prefer data-enter or CSS @keyframes "
+                           "for things that must appear at a cue.",
+                None, pos)
+            continue
         what = {"video": "Videos", "audio": "Audio elements", "iframe": "Embedded pages",
                 "canvas": "Canvas drawings"}.get(tag, f"<{tag}> elements")
         add("warning", f"{what} aren't time-controlled; the video shows them as they look when loaded.",
@@ -234,7 +359,165 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
                 None, r.pos)
         if folder is not None and rel and not (Path(folder) / rel).is_file():
             add("error", f"File not found: {rel}. Upload it with the lesson (as a zip).", None, r.pos)
+    res.issues += speech_issues(lesson)
     return res
+
+
+_GREEK_MSG = ("{what}: text-transform: uppercase turns Greek letters into capitals (π becomes Π). Put the letter "
+              "in a <span style=\"text-transform:none\">, or drop the uppercase style here.")
+
+
+def _ancestors(el, by_key) -> list:
+    out = []
+    k = el.parent
+    while k is not None and k in by_key:
+        out.append(k)
+        k = by_key[k].parent
+    return out
+
+
+def _uppercased(el, css_rules) -> bool:
+    """The element itself is set to text-transform: uppercase by its inline style or a simple CSS rule."""
+    rx = re.compile(r"text-transform\s*:\s*uppercase", re.I)
+    return bool(rx.search(el.attr("style") or "")) or any(
+        rx.search(body) and selector_matches(sel, el.tag, el.attrs) for sel, body in css_rules)
+
+
+def _check_size(v, add) -> None:
+    m = re.fullmatch(r"\s*(\d+)\s*[x×]\s*(\d+)\s*", v or "")
+    if not m:
+        add("error", f"data-size=\"{v}\": must be WIDTHxHEIGHT in pixels, e.g. 1920x1080.")
+        return
+    w, h = int(m.group(1)), int(m.group(2))
+    lo, hi = SIZE_RANGE
+    if not (lo <= w <= hi and lo <= h <= hi) or w % 2 or h % 2:
+        add("error", f"data-size=\"{v}\": each side must be an even number from {lo} to {hi}.")
+    elif not 0.25 <= w / h <= 4:
+        add("error", f"data-size=\"{v}\": at most 4 times as wide as high (or high as wide); videos this "
+                     "extreme can't be encoded.")
+    elif abs(w / h - 16 / 9) > 0.01:
+        add("warning", f"data-size=\"{v}\" is not 16:9; the video gets black bars on a normal screen.")
+
+
+def _check_extras(s, el, n, add) -> None:
+    """Attributes of the in-place effects, emphasis, stagger, draw and count."""
+    def err(msg):
+        add("error", f"<{el.tag}> {msg}", n, el.start, el.key)
+
+    effects = {(el.attr(a) or "").strip().lower() for a in ("data-enter", "data-exit")}
+    if el.attr("data-each") is not None and not el.attr("data-stagger"):
+        add("warning", f'<{el.tag}> data-each only works together with data-stagger.', n, el.start, el.key)
+    v = el.attr("data-move")
+    if v is not None and not re.fullmatch(r"\s*[+-]?\d+(\.\d+)?\s*,\s*[+-]?\d+(\.\d+)?\s*", v):
+        err(f'data-move="{v}": must be two pixel numbers "dx,dy", e.g. data-move="300,-80".')
+    if "move" in effects and v is None:
+        err('the move effect needs data-move="dx,dy".')
+    if "morph" in effects:
+        if el.tag == "path" and not el.attr("data-morph"):
+            err('the morph effect on a <path> needs data-morph="…" with the path data of the new shape.')
+        elif el.tag in ("polygon", "polyline") and not el.attr("data-morph-points"):
+            err(f'the morph effect on a <{el.tag}> needs data-morph-points="…".')
+        elif el.tag not in ("path", "polygon", "polyline"):
+            err("the morph effect works on an SVG <path>, <polygon> or <polyline>.")
+    f = el.attr("data-follow")
+    if f is not None or "follow" in effects:
+        other = s.by_id((f or "").strip().lstrip("#"))
+        if other is None:
+            err(f'data-follow="{f or ""}": name the id of an SVG shape on this slide, e.g. data-follow="#curve".')
+        elif other.tag not in SVG_GEOMETRY:
+            err(f'data-follow="{f}": the element follows an SVG shape (<path>, <line>, …), not a <{other.tag}>.')
+    for name, allowed in (("data-emphasis", EMPHASIS_NAMES), ("data-stagger-from", ("first", "last", "center")),
+                          ("data-draw", ("sequence", "parallel")), ("data-follow-rotate", ("auto", "none"))):
+        v = el.attr(name)
+        if v is not None and v.strip().lower() not in allowed:
+            err(f'{name}="{v}": use one of: {", ".join(allowed)}.')
+    for name, lo, hi in (("data-draw-order", 0, 999), ("data-draw-delay", 0, 60), ("data-decimals", 0, 6),
+                         ("data-stagger-max", 0, 60)):
+        v = el.attr(name)
+        if v is not None and not _number(v, lo, hi):
+            err(f'{name}="{v}": must be a number from {lo} to {hi}.')
+    v = el.attr("data-to")
+    if v is not None and not re.fullmatch(r"\s*[+-]?\d+(\.\d+)?\s*", v.replace(",", "")):
+        err(f'data-to="{v}": must be a number.')
+
+
+def _check_nesting(el, by_key, n, add) -> None:
+    """A child can't appear before the parent it sits in, or after the parent has left."""
+    step = el.attr("data-step")
+    for k in _ancestors(el, by_key):
+        anc = by_key[k]
+        a_step, a_out = anc.attr("data-step"), anc.attr("data-out")
+        if step and step.strip().isdigit() and a_step and a_step.strip().isdigit() and int(step) < int(a_step):
+            add("warning", f"<{el.tag}> data-step={step} is earlier than its parent <{anc.tag}> (data-step={a_step}): "
+                           "it only appears with the parent.", n, el.start, el.key)
+            break
+        if a_out and a_out.strip().isdigit() and step and step.strip().isdigit() and int(step) >= int(a_out):
+            add("warning", f"<{el.tag}> data-step={step} comes after its parent <{anc.tag}> has left "
+                           f"(data-out={a_out}): it never shows.", n, el.start, el.key)
+            break
+
+
+def _check_passage_breaks(narr, s, n, add) -> None:
+    """[speed]/[voice] (or their end) between two words of one sentence: Kokoro speaks each passage on its own,
+    so the sentence breaks there with a change in tone. Once per slide."""
+    items = narr.items
+    for i, it in enumerate(items):
+        if not isinstance(it, (Speed, Voice)):
+            continue
+        before = next((x.text for x in reversed(items[:i]) if isinstance(x, Text) and x.text.strip()), None)
+        after = next((x.text for x in items[i + 1:] if isinstance(x, Text) and x.text.strip()), None)
+        if isinstance(items[i - 1] if i else None, Pause):
+            continue  # a [pause] right before it already breaks the sentence
+        if before and after and not re.search(r"[.!?:;…]\W*$", before.rstrip()):
+            tag = ("[speed]" if it.value is not None else "[/speed]") if isinstance(it, Speed) else \
+                ("[voice]" if it.value is not None else "[/voice]")
+            add("warning", f"{tag} in the middle of a sentence: the voice starts a new passage there, so the sentence "
+                           "breaks with a change in tone. Put it at the start or end of a sentence.",
+                n, s.narration[0] + it.span[0])
+            return
+
+
+def _check_focus_targets(s, narr, by_key, css_rules, add) -> None:
+    """[focus]/[mark] on a target that is hidden, or not on the slide yet / any more when the cue fires."""
+    clicks = 0
+    items = narr.items
+    for i, it in enumerate(items):
+        if not isinstance(it, Cue):
+            continue
+        if it.kind == "click":
+            clicks += 1
+            continue
+        only_hidden = it.kind in ("show", "hide", "pulse", "shake", "flash")  # these: just "is it displayed at all"
+        if it.target is None or (it.kind not in ("focus", "pan", "mark", "move", "morph", "travel", "turn", "scale",
+                                                  "read") and not only_hidden):
+            continue
+        el = s.by_id(it.target)
+        if el is None:
+            continue
+        pos = s.narration[0] + it.span[0] if s.narration else s.start
+        what = f"[{it.kind} {it.target}]"
+        chain = [el] + [by_key[k] for k in _ancestors(el, by_key)]
+        reason = el.hidden or next((f"CSS rule {sel.strip()[:40]}" for sel, body in css_rules if HIDE_RE.search(body)
+                                    for e in chain if selector_matches(sel, e.tag, e.attrs)), None)
+        if reason:
+            add("warning", f"{what}: the element is not displayed ({reason}), so the cue points at nothing.",
+                s.number, pos, el.key)
+            continue
+        if only_hidden:
+            continue
+        step = max((int(e.attr("data-step")) for e in chain if (e.attr("data-step") or "").strip().isdigit()),
+                   default=0)
+        out = min((int(e.attr("data-out")) for e in chain if (e.attr("data-out") or "").strip().isdigit()),
+                  default=None)
+        shown_later = any(isinstance(c, Cue) and c.kind == "show" and c.target == it.target for c in items[i + 1:])
+        shown_before = any(isinstance(c, Cue) and c.kind == "show" and c.target == it.target for c in items[:i])
+        if step > clicks or (shown_later and not shown_before and not step):
+            add("warning", f"{what} comes before the element appears (it enters at "
+                           f"{'click ' + str(step) if step > clicks else 'its [show] cue'}). Move the cue after it.",
+                s.number, pos, el.key)
+        elif out is not None and out <= clicks:
+            add("warning", f"{what} comes after the element has left (data-out={out}). Move the cue before it.",
+                s.number, pos, el.key)
 
 
 def _check_setting(v, name, slide, pos, add) -> None:
@@ -255,18 +538,22 @@ def _check_setting(v, name, slide, pos, add) -> None:
     elif name == "data-transition-duration":
         if not _number(v, 0, 3):
             add("error", f"{name}=\"{v}\": must be seconds from 0 to 3.", slide, pos)
+    elif name == "data-decimal":
+        if v.strip() not in (",", "."):
+            add("error", f"{name}=\"{v}\": must be \",\" (1,5 means one and a half) or \".\" (the default).", slide, pos)
     elif not _number(v, 0, 30):
         add("error", f"{name}=\"{v}\": must be seconds from 0 to 30.", slide, pos)
 
 
 def timing_issues(timeline: dict) -> List[Issue]:
-    """Checks that need the narration: speaking rate and slide length."""
+    """Checks that need the narration: speaking rate, slide length and animations that start too late."""
     out: List[Issue] = []
     for s in timeline["slides"]:
         words = [w for w in s["words"] if not w["p"]]
         if len(words) >= 12:
             span = words[-1]["end"] - words[0]["start"] - sum(p["seconds"] for p in s["pauses"])
-            wpm = len(words) / max(span, 1e-6) * 60
+            # Count spoken words, not tokens: "999,999" is nine words, "1/3" two.
+            wpm = sum(_spoken_words(w["text"]) for w in words) / max(span, 1e-6) * 60
             if wpm > WPM_FAST:
                 out.append(Issue("warning", f"Fast narration: {wpm:.0f} words per minute (comfortable: up to "
                                             f"{WPM_FAST}). Lower data-speed or add pauses.", s["number"]))
@@ -274,7 +561,87 @@ def timing_issues(timeline: dict) -> List[Issue]:
                 out.append(Issue("warning", f"Slow narration: {wpm:.0f} words per minute.", s["number"]))
         if s["duration"] > LONG_SLIDE:
             out.append(Issue("warning", f"Long slide: {s['duration']:.0f} s. Consider splitting it.", s["number"]))
+    return out + late_event_issues(timeline)
+
+
+def _spoken_words(text: str) -> int:
+    try:
+        from .normalize import spoken_words
+    except ImportError:  # an older copy of the checker without normalize.py
+        return 1
+    return max(1, spoken_words(text))
+
+
+def speech_issues(lesson: Lesson) -> List[Issue]:
+    """Narration Kokoro can't say well even after the math rules (normalize.py), with a suggested fix:
+    a decimal comma, a date with slashes, '|', unknown symbols, emoji, ..."""
+    try:
+        from .normalize import find_issues
+    except ImportError:  # an older copy of the checker without normalize.py
+        return []
+    out: List[Issue] = []
+    for s in lesson.slides:
+        if s.narration is None:
+            continue
+        try:
+            narr = parse_narration(lesson.narration_raw(s))
+        except NarrationError:
+            continue  # reported by check()
+        seen = set()
+        for it in narr.items:
+            if not hasattr(it, "src"):
+                continue
+            dec = "," if lesson.setting(s, "decimal", ".") == "," else "."
+            for a, b, msg in find_issues(it.text, dec):
+                if msg not in seen:
+                    seen.add(msg)
+                    fix = None
+                    try:
+                        from .normalize import fix_for
+                        new = fix_for(it.text[a:b])
+                    except ImportError:
+                        new = None
+                    if new is not None:
+                        fix = {"start": it.src[a], "end": it.src[b - 1] + 1, "text": new}
+                    out.append(Issue("warning", f"Narration: {msg}", s.number,
+                                     lesson.line_of(s.narration[0] + it.src[a]), fix=fix))
     return out
+
+
+def late_event_issues(timeline: dict) -> List[Issue]:
+    """Elements, focus and marks that would start after their slide has ended (they never show), and cues
+    shifted to before the slide's start (they fire at the start instead)."""
+    out: List[Issue] = []
+    for s in timeline["slides"]:
+        end = s.get("start", 0) + s["duration"] - 0.05
+        late = [e for el in s.get("elements", []) for e in el["events"] if e["start"] >= end]
+        late += [f for f in s.get("focus", []) if f["start"] >= end] + [m for m in s.get("marks", []) if m["start"] >= end]
+        late += [a for a in s.get("actions", []) + s.get("emphasis", []) if a["start"] >= end]
+        if late:
+            out.append(Issue("warning", f"{len(late)} animation(s) would start after the slide ends and never show. "
+                                        "Check data-delay and cue offsets.", s["number"]))
+        for c in s.get("cues", []):
+            if c.get("early") is not None:
+                out.append(Issue("warning", f"[{c['kind']}{' ' + c['target'] if c.get('target') else ''}] is shifted to "
+                                            f"{-c['early']:.1f} s before the slide starts, so it fires at the start "
+                                            "instead. Use a smaller offset or move the cue.", s["number"]))
+    return out
+
+
+def _latex_problems(source: str, s) -> list:
+    try:
+        from . import latex
+    except ImportError:  # an older copy of the checker without latex.py
+        return [(s.start, m.group(0)) for m in LATEX_RE.finditer(s.text)][:1]
+    return latex.problems(source, [(s.end, s.close)] if s.close > s.end else [])
+
+
+def _latex_converts() -> bool:
+    try:
+        from . import latex
+    except ImportError:
+        return False
+    return latex.available()
 
 
 def _list(nums) -> str:

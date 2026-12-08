@@ -11,6 +11,7 @@ import json
 import secrets
 from pathlib import Path
 
+from . import latex
 from .lesson import Lesson
 
 RUNTIME_DIR = Path(__file__).with_name("runtime")
@@ -27,7 +28,8 @@ def runtime_timeline(timeline: dict) -> dict:
     return {
         "size": timeline["size"], "duration": timeline["duration"], "fps": timeline["fps"],
         "slides": [{"index": s["index"], "start": s["start"], "duration": s["duration"], "elements": s["elements"],
-                    "focus": s["focus"], "marks": s.get("marks", []), "transition": s.get("transition")}
+                    "focus": s["focus"], "marks": s.get("marks", []),
+                    "emphasis": s.get("emphasis", []), "actions": s.get("actions", []), "transition": s.get("transition")}
                    for s in timeline["slides"]],
     }
 
@@ -61,10 +63,13 @@ def build_page(lesson: Lesson, timeline: dict, mode: str, nonce: str) -> str:
         inserts.append((lesson.body_start, head))
     else:
         inserts.append((0, head))
+    # LaTeX in slide text becomes MathML (only in this page; the lesson file keeps what the author wrote).
+    edits = [(pos, pos, text) for pos, text in inserts]
+    edits += latex.replacements(src, [(s.end, s.close) for s in lesson.slides if s.close > s.end])
     # The runtime must run after the slides exist: it waits for DOMContentLoaded.
     out = src
-    for pos, text in sorted(inserts, key=lambda x: x[0], reverse=True):
-        out = out[:pos] + text + out[pos:]
+    for a, b, text in sorted(edits, key=lambda x: (x[0], x[1]), reverse=True):
+        out = out[:a] + text + out[b:]
     if not out.lstrip()[:15].lower().startswith("<!doctype"):
         out = "<!DOCTYPE html>\n" + out
     return out

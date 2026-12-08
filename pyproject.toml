@@ -9,7 +9,7 @@ description = "Narrated training videos from HTML lessons: Kokoro voice, timelin
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.13"  # kokoro 0.9.4 needs Python < 3.13
 dependencies = [
     "numpy",
     "kokoro==0.9.4",
@@ -18,6 +18,7 @@ dependencies = [
     "uvicorn>=0.29",
     "python-multipart",
     "playwright>=1.49",
+    "latex2mathml>=3.77",  # LaTeX in slide text -> MathML (slidesync/latex.py)
 ]
 
 [project.optional-dependencies]

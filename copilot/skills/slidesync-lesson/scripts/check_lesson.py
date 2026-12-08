@@ -48,15 +48,20 @@ def main(argv=None) -> int:
     if not a.lesson.is_file():
         print(f"ERROR: {a.lesson} not found")
         return 1
-    res = check_file(a.lesson)
+    try:
+        res = check_file(a.lesson)
+    except Exception as e:  # a checker bug must not look like a crash to the agent
+        print(f"ERROR: could not check {a.lesson.name}: {e}")
+        print("CHECK FAILED: 1 error(s). Fix them and run the check again.")
+        return 1
     for i in res.issues:
         print(f"{i.level.upper():8} {i}")
+    if not res.ok:  # unreadable or unparsable files end here with a clean message, never a traceback
+        print(f"CHECK FAILED: {len(res.errors)} error(s). Fix them and run the check again.")
+        return 1
     lesson = read_lesson(a.lesson)
     steps = sum(1 for s in lesson.slides for e in s.elements if e.attr("data-step"))
     print(f"{len(lesson.slides)} slide(s), {steps} element(s) with data-step")
-    if not res.ok:
-        print(f"CHECK FAILED: {len(res.errors)} error(s). Fix them and run the check again.")
-        return 1
     print("CHECK OK")
     if a.zip:
         root = a.lesson.parent.resolve()

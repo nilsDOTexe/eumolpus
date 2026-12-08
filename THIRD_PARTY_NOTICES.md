@@ -51,10 +51,12 @@ library (misaki) only as a fallback for words that are not in its dictionary.
 | [Transformers](https://github.com/huggingface/transformers), [huggingface_hub](https://github.com/huggingface/huggingface_hub) | Apache-2.0 |
 | [spaCy](https://spacy.io) and the `en_core_web_sm` model | MIT |
 | [Playwright](https://playwright.dev) | Apache-2.0 |
+| [latex2mathml](https://github.com/roniemartinez/latex2mathml) | MIT |
 | Chromium headless shell (installed by Playwright) | BSD-3-Clause and others (Chromium's `about:credits` lists them all) |
 | [FastAPI](https://fastapi.tiangolo.com), [Starlette](https://www.starlette.io), [Uvicorn](https://www.uvicorn.org), [NumPy](https://numpy.org) | MIT / BSD-3-Clause |
 | [React](https://react.dev), react-dom, scheduler (bundled into Studio) | MIT |
 | DejaVu, Liberation, Noto and Noto Color Emoji fonts (Debian packages) | Bitstream Vera / SIL OFL 1.1 / Apache-2.0 |
+| Latin Modern fonts incl. Latin Modern Math, for formulas (Debian package `fonts-lmodern`) | GUST Font License |
 
 ## Video formats
 

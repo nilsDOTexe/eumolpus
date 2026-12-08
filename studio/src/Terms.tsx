@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { playSample } from './Settings';
+import { termsCache } from './termsCache';
 import type { Term } from './types';
 import { Button, Icon, Seg, toast } from './ui';
 
@@ -26,6 +27,8 @@ function valueOf(t: Term, c: Choice, custom: string): string | null {
   return custom.trim() || null;
 }
 
+const TAG: Record<Term['kind'], string> = { acronym: 'Acronym', name: 'Name', symbol: 'Math' };
+
 const SAID: Record<string, string> = {
   spelled: 'spells it out',
   word: 'says it as a word',
@@ -36,14 +39,23 @@ const SAID: Record<string, string> = {
 export function TermsPanel({ lessonId, voice, version, onGo }: {
   lessonId: string; voice: string; version: string; onGo: (slide: number) => void;
 }) {
-  const [terms, setTerms] = useState<Term[] | null>(null);
+  const [terms, setTerms] = useState<Term[] | null>(() => termsCache.get(lessonId)?.terms ?? null);
   const [scope, setScope] = useState<Scope>('all');
   const [busy, setBusy] = useState<string | null>(null);
 
+  // Show the cached list immediately, refresh in the background (also when the lesson text changed).
   const load = useCallback(() => {
-    api.terms(lessonId).then((d) => setTerms(d.terms)).catch((e) => toast((e as Error).message, 'error'));
-  }, [lessonId]);
-  useEffect(load, [load, version]);
+    let stale = false;
+    api.terms(lessonId).then((d) => {
+      termsCache.set(lessonId, version, d.terms);
+      if (!stale) setTerms(d.terms);
+    }).catch((e) => toast((e as Error).message, 'error'));
+    return () => { stale = true; };
+  }, [lessonId, version]);
+  useEffect(() => {
+    setTerms(termsCache.get(lessonId)?.terms ?? null);
+    return load();
+  }, [load, lessonId]);
 
   /** Write decisions into the pronunciation list of the chosen scope. */
   const decide = async (items: { term: Term; value: string | null }[]) => {
@@ -80,9 +92,9 @@ export function TermsPanel({ lessonId, voice, version, onGo }: {
         with <b>All lessons</b> the choice goes into your company's pronunciation list (Settings).</p>
     </>
   );
-  if (!terms) return <>{head}<p className="muted">Looking for acronyms and names…</p></>;
+  if (!terms) return <>{head}<p className="muted">Looking for acronyms, names and math…</p></>;
   if (!terms.length) {
-    return <>{head}<div className="check-ok"><Icon name="checkCircle" size={20} /> No acronyms or unusual names in the narration.</div></>;
+    return <>{head}<div className="check-ok"><Icon name="checkCircle" size={20} /> No acronyms, unusual names or math in the narration.</div></>;
   }
   const noVoice = terms.every((t) => t.said === null);
   // Open decisions first, then the decided ones.
@@ -128,15 +140,15 @@ function TermRow({ term: t, lessonId, voice, busy, onDecide, onGo }: {
     <div className={`term${t.entry ? ' decided' : t.kind === 'acronym' ? ' open' : ''}`}>
       <div className="term-head">
         <strong className="term-text">{t.text}</strong>
-        <span className="tag">{t.kind === 'acronym' ? 'Acronym' : 'Name'}</span>
+        <span className="tag">{TAG[t.kind]}</span>
         {t.entry && <span className="term-state ok"><Icon name="check" size={13} /> {t.entry.scope === 'all' ? 'all lessons' : 'this lesson'}</span>}
-        {!t.entry && t.kind === 'name' && <span className="term-state muted">optional</span>}
+        {!t.entry && t.kind !== 'acronym' && <span className="term-state muted">optional</span>}
         <span className="muted term-where">{t.count}× · slide{t.slides.length > 1 ? 's' : ''}{' '}
           {t.slides.map((n, i) => <button type="button" key={n} className="linklike" onClick={() => onGo(n)}>{n}{i < t.slides.length - 1 ? ',' : ''}</button>)}</span>
       </div>
       <div className="term-now">
         <Button icon="volume" small variant="ghost" tip="How Kokoro says it now" onClick={() => listen(null)} />
-        <span>{t.said ? <>Kokoro {SAID[t.said]}</> : 'How Kokoro says it now'}{t.example ? <span className="muted"> · “{t.example}”</span> : null}</span>
+        <span>{t.issue ? <span className="term-issue">{t.issue}</span> : t.spoken ? <>Said as “{t.spoken}”</> : t.said ? <>Kokoro {SAID[t.said]}</> : 'How Kokoro says it now'}{t.example ? <span className="muted"> · “{t.example}”</span> : null}</span>
       </div>
       <div className="term-options">
         {options.map((o) => (

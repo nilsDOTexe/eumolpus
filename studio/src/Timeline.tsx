@@ -18,6 +18,17 @@ export type Selection =
 
 const LABEL_W = 112;
 const H = { ruler: 26, slides: 40, voice: 46, words: 25, cues: 28, lane: 22, camera: 24, marks: 24 };
+/** A label may run past its bar, but not into the next slide's lane: it is clipped at the slide's end (never below the bar). */
+export const labelRoom = (toSlideEnd: number, bar: number) => Math.max(8, bar, Math.min(260, toSlideEnd));
+/** Start time (s) of what is selected, or null. */
+export function selectionStart(tl: TL, sel: Selection): number | null {
+  if (!sel) return null;
+  const s = tl.slides[sel.slide];
+  if (!s) return null;
+  if (sel.kind === 'cue') return s.cues[sel.cue]?.time ?? s.start;
+  if (sel.kind === 'words') return s.words[sel.from]?.start ?? s.start;
+  return s.start;
+}
 /** Room an animation label takes on the timeline (it is cut off with … beyond 260 px). */
 const labelWidth = (label: string) => Math.min(260, label.length * 6 + 24);
 const HELP = 'Drag a cue onto a word (Alt: free) · drag bar ends for length · click a word for pauses, speed and pronunciation · Ctrl+wheel to zoom';
@@ -80,7 +91,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
       for (const el of s.elements) {
         el.events.forEach((ev, k) => {
           // The label continues past a short bar, so a lane must have room for it.
-          items.push([ev.start, ev.start + Math.max(ev.duration, labelWidth(el.label) / pps)]);
+          items.push([ev.start, ev.start + Math.max(ev.span ?? ev.duration, labelWidth(el.label) / pps)]);
           keys.push(`${el.key}-${k}`);
         });
       }
@@ -90,7 +101,13 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
     }
     return { lane, lanes: most };
   }, [tl, pps]);
-  const lanes = packed.lanes + (css.length ? 1 : 0);
+  // The lesson's own CSS animations get their own lanes below, packed the same way (several per slide).
+  const cssPacked = useMemo(() => packLanes(css.map((c) => {
+    const s = tl.slides[c.slide];
+    const end = !s ? c.start : c.duration === null ? s.start + s.duration : Math.min(c.start + c.duration, s.start + s.duration);
+    return [c.start, Math.max(end, c.start + labelWidth(`CSS ${c.name}: ${c.label}`) / pps)] as [number, number];
+  }), 4 / pps), [css, tl, pps]);
+  const lanes = packed.lanes + (css.length ? cssPacked.lanes : 0);
   const hasCamera = tl.slides.some((s) => s.focus.length);
   const hasMarks = tl.slides.some((s) => (s.marks ?? []).length);
   const heights = {
@@ -136,6 +153,17 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
       requestAnimationFrame(() => { el.scrollLeft = Math.max(0, clock.t * next - (el.clientWidth - LABEL_W) * 0.4); });
     }
   }, [view.width, tl.duration]);
+  /** Where the zoom buttons zoom around: the playhead if visible, else the selection start, else the view centre (x in the scroller). */
+  const focusX = (): number | undefined => {
+    const el = scroller.current;
+    if (!el) return undefined;
+    const inView = (sec: number) => X(sec) >= el.scrollLeft && X(sec) <= el.scrollLeft + el.clientWidth - LABEL_W;
+    const screen = (sec: number) => X(sec) - el.scrollLeft + LABEL_W;
+    if (inView(t)) return screen(t);
+    const sec = selectionStart(tl, selection);
+    if (sec !== null && inView(sec)) return screen(sec);
+    return undefined;
+  };
   const zoom = useCallback((factor: number, anchorX?: number) => {
     const el = scroller.current;
     if (!el) return;
@@ -262,8 +290,8 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
           { value: 'snap', label: 'Snap', title: 'Dragged cues land on the nearest word (hold Alt for free)' },
           { value: 'free', label: 'Free', title: 'Dragged cues land exactly where you drop them (hold Alt to snap)' },
         ]} />
-        <Button icon="minus" small variant="ghost" tip="Zoom out" onClick={() => zoom(1 / 1.5)} />
-        <Button icon="plus" small variant="ghost" tip="Zoom in" onClick={() => zoom(1.5)} />
+        <Button icon="minus" small variant="ghost" tip="Zoom out" onClick={() => zoom(1 / 1.5, focusX())} />
+        <Button icon="plus" small variant="ghost" tip="Zoom in" onClick={() => zoom(1.5, focusX())} />
         <Button icon="fit" small variant="ghost" onClick={fit}>Fit</Button>
         <Button icon="help" small variant="ghost" tip={HELP} className="tip-left" />
       </div>
@@ -431,21 +459,22 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               const lane = packed.lane.get(`${el.key}-${k}`) ?? 0;
               const pv = preview && (preview.type === 'dur' || preview.type === 'delay') && preview.key === el.key && preview.ev === k ? preview : null;
               const start = pv?.start ?? ev.start;
-              const dur = pv?.duration ?? ev.duration;
+              const extra = (ev.span ?? ev.duration) - ev.duration; // data-stagger: the later children
+              const dur = (pv?.duration ?? ev.duration) + extra;
               if (!visible(start, start + dur + 0.5)) return null;
               const sel = selectedKey === el.key;
               return (
                 <div key={`a${el.key}-${k}`} className={`tl-anim type-${ev.type}${sel ? ' selected' : ''}`}
                   style={{ top: top.anims + 3 + lane * H.lane, left: X(start), width: Math.max(8, X(dur)), height: H.lane - 3 }}
-                  title={`${el.label}: ${ev.type === 'enter' ? 'enters' : 'leaves'} with ${ev.effect}, ${dur.toFixed(2)} s${ev.delay ? `, ${ev.delay.toFixed(2)} s after its cue` : ''}`}
+                  title={`${el.label}: ${ev.type === 'enter' ? 'enters' : 'leaves'} with ${ev.effect}, ${extra > 0 ? `${(dur - extra).toFixed(2)} s each, ${dur.toFixed(2)} s for the group` : `${dur.toFixed(2)} s`}${ev.delay ? `, ${ev.delay.toFixed(2)} s after its cue` : ''}`}
                   onPointerDown={(e) => {
                     onSelect({ kind: 'element', slide: i, key: el.key });
                     if (ev.type === 'enter' && ev.cue !== null) startDrag(e, { type: 'delay', slide: i, key: el.key, ev: k, t: timeFromEvent(e), grab: timeFromEvent(e) });
                     else e.stopPropagation();
                   }}
                   onContextMenu={(e) => { onSelect({ kind: 'element', slide: i, key: el.key }); openMenu(e, { body: 'element', slide: i, index: el.key, ev: k }); }}>
-                  <span className="tl-anim-label" style={{ '--bar': `${Math.max(8, X(dur))}px` } as React.CSSProperties}>{ev.type === 'exit' ? '↗ ' : ''}{el.label}</span>
-                  <div className="tl-handle tl-handle-end" onPointerDown={(e) => { onSelect({ kind: 'element', slide: i, key: el.key }); startDrag(e, { type: 'dur', slide: i, key: el.key, ev: k, t: ev.start + ev.duration }); }} />
+                  <span className="tl-anim-label" style={{ '--bar': `${Math.max(8, X(dur))}px`, maxWidth: labelRoom(X(s.start + s.duration - start), X(dur)) } as React.CSSProperties}>{ev.type === 'exit' ? '↗ ' : ''}{el.label}</span>
+                  <div className="tl-handle tl-handle-end" onPointerDown={(e) => { onSelect({ kind: 'element', slide: i, key: el.key }); startDrag(e, { type: 'dur', slide: i, key: el.key, ev: k, t: ev.start + ev.duration + extra }); }} />
                   {pv && <div className="tl-drag-label">{pv.label}</div>}
                 </div>
               );
@@ -457,9 +486,9 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               if (!visible(c.start, end)) return null;
               return (
                 <div key={`css${k}`} className="tl-anim type-css" title={`Own CSS animation "${c.name}" on ${c.label}${c.duration === null ? ' (repeats)' : ''}`}
-                  style={{ top: top.anims + 3 + (lanes - 1) * H.lane, left: X(c.start), width: Math.max(8, X(end - c.start)), height: H.lane - 3 }}
+                  style={{ top: top.anims + 3 + (packed.lanes + cssPacked.lane[k]) * H.lane, left: X(c.start), width: Math.max(8, X(end - c.start)), height: H.lane - 3 }}
                   onPointerDown={(e) => e.stopPropagation()}>
-                  <span className="tl-anim-label" style={{ '--bar': `${Math.max(8, X(end - c.start))}px` } as React.CSSProperties}>CSS {c.name}: {c.label}</span>
+                  <span className="tl-anim-label" style={{ '--bar': `${Math.max(8, X(end - c.start))}px`, maxWidth: labelRoom(X(s.start + s.duration - c.start), X(end - c.start)) } as React.CSSProperties}>CSS {c.name}: {c.label}</span>
                 </div>
               );
             })}
@@ -470,8 +499,8 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               if (!visible(f.start, end)) return null;
               return (
                 <div key={`f${i}-${k}`} className="tl-focus" style={{ top: cameraTop + 3, left: X(f.start), width: Math.max(8, X(end - f.start)), height: H.camera - 6 }}
-                  title={`Focus on #${f.target}`} onPointerDown={(e) => { e.stopPropagation(); onSelect({ kind: 'cue', slide: i, cue: f.cue }); }}>
-                  <span>focus #{f.target}</span>
+                  title={`${!f.dim ? 'Pan to' : 'Focus on'} #${f.target}`} onPointerDown={(e) => { e.stopPropagation(); onSelect({ kind: 'cue', slide: i, cue: f.cue }); }}>
+                  <span>{!f.dim ? 'pan' : 'focus'} #{f.target}</span>
                 </div>
               );
             }))}
@@ -563,7 +592,8 @@ function dragPreview(tl: TL, d: Drag | null): Preview | null {
     const ev = el?.events[d.ev];
     if (!el || !ev) return null;
     if (d.type === 'dur') {
-      const duration = Math.max(0, Math.round((d.t - ev.start) * 20) / 20);
+      const extra = (ev.span ?? ev.duration) - ev.duration; // the handle sits at the end of a staggered group
+      const duration = Math.max(0, Math.round((d.t - ev.start - extra) * 20) / 20);
       return { type: 'dur', slide: d.slide, key: d.key, ev: d.ev, start: ev.start, duration, label: `${duration.toFixed(2)} s`,
         cmd: Math.abs(duration - ev.duration) >= 0.01 ? { op: 'setElementAttr', key: d.key, name: 'duration', value: duration } : null };
     }
@@ -600,12 +630,16 @@ function cueLabel(s: SlideTimeline, c: Cue, k: number): string {
   if (c.kind === 'click') return String(s.cues.slice(0, k + 1).filter((x) => x.kind === 'click').length);
   if (c.kind === 'unfocus') return 'unfocus';
   if (c.kind === 'unmark') return c.target ? `unmark ${c.target}` : 'unmark';
+  if (c.to) return `${c.kind} ${c.target} → ${c.to}`;
+  const o = c.opts ?? {};
+  if (c.kind === 'move' && o.dx !== undefined) return `move ${c.target} ${o.dx},${o.dy}`;
+  if (c.kind === 'turn' || c.kind === 'scale') return `${c.kind} ${c.target} ${o.angle ?? `×${o.factor}`}`;
   return `${c.kind} ${c.target}`;
 }
 
 function cueTitle(s: SlideTimeline, c: Cue): string {
   const w = c.word !== null ? `before “${s.words[c.word].text}”` : 'at the end of the narration';
-  return `[${c.kind}${c.target ? ' ' + c.target : ''}] ${w}${c.offset ? `, shifted ${c.offset.toFixed(2)} s` : ''}. Drag to move.`;
+  return `[${c.kind}${c.target ? ' ' + c.target : ''}${c.to ? ` ${c.kind === 'travel' ? 'along' : 'to'} ${c.to}` : ''}] ${w}${c.offset ? `, shifted ${c.offset.toFixed(2)} s` : ''}. Drag to move.`;
 }
 
 // --- context menus ------------------------------------------------------------------------------

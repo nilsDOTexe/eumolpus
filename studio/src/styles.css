@@ -140,10 +140,15 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
 .brand-mark { width: 30px; height: 30px; border-radius: 9px; background: var(--ink); color: var(--ink-fg); display: grid; place-items: center; flex: none; }
 .title-block { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.title-block h1 { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 2px; }
-.saved { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.title-block h1 { flex: 0 1 auto; min-width: 4ch; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 2px; }
+.saved { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 .saved .icon { color: var(--accent); }
-.activity { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--accent-2); font-weight: 500; white-space: nowrap; }
+.activity { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--accent-2); font-weight: 500; white-space: nowrap; min-width: 0; }
+.activity.failed { color: var(--red); }
+.activity.failed .icon { flex: none; }
+/* status text: ellipsis instead of being cut mid-word (the full text is in the title tooltip) */
+.saved .clip, .activity .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.saved > .icon, .activity > .spinner, .activity > button { flex: none; }
 .modes { display: flex; gap: 2px; padding: 3px; background: color-mix(in srgb, var(--text) 5%, transparent); border-radius: 11px; }
 .modes button { height: 30px; padding: 0 13px; border: 0; background: none; border-radius: 8px; color: var(--text-2); font-weight: 500; cursor: pointer;
   display: inline-flex; align-items: center; gap: 6px; transition: color .12s, background .12s; }
@@ -286,7 +291,11 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 
 /* side panel */
 .side { display: flex; flex-direction: column; overflow: hidden; }
-.side-body { flex: 1; overflow: auto; padding: 4px 18px 18px; }
+.side-body { flex: 1; overflow: auto; padding: 4px 18px 0; scrollbar-gutter: stable; }
+.side-body::after { content: ''; display: block; height: 18px; }
+/* The narration's Apply row stays at the bottom edge of the panel while the settings below it scroll */
+.side-body .narration .apply-row { position: sticky; bottom: 0; z-index: 3; margin: 12px -18px 0; padding: 8px 18px; background: var(--card);
+  box-shadow: 0 -8px 10px -6px color-mix(in srgb, var(--text) 10%, transparent); }
 .pane-head { display: flex; align-items: center; gap: 8px; padding: 14px 0 4px; }
 .pane-head h2 { font-size: 15px; }
 .pane-sub { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; line-height: 1.5; }
@@ -334,7 +343,7 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .code-edit { position: relative; min-height: 120px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line-2); background: var(--card); transition: box-shadow .15s; }
 .code-edit:focus-within { box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--accent-ring); }
 .code-edit textarea, .code-mirror { font: 14px/1.85 var(--font); padding: 11px 14px; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; letter-spacing: 0; tab-size: 2; }
-.code-edit textarea { position: relative; display: block; width: 100%; min-height: 120px; max-height: 52vh; resize: none; overflow-y: auto; background: transparent; color: transparent;
+.code-edit textarea { position: relative; display: block; width: 100%; min-height: 120px; max-height: calc(24vh + 40px); resize: none; overflow-y: auto; background: transparent; color: transparent;
   caret-color: var(--text); z-index: 1; box-shadow: none !important; border-radius: 10px; }
 .code-edit textarea:focus-visible { outline: none; }
 .code-edit textarea::selection { background: var(--accent-ring); color: transparent; }
@@ -342,10 +351,12 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .tok { border-radius: 5px; }
 .tok-click { color: var(--sky); background: var(--sky-soft); box-shadow: 0 0 0 2px var(--sky-soft); }
 .tok-show, .tok-hide { color: var(--teal); background: var(--teal-soft); box-shadow: 0 0 0 2px var(--teal-soft); }
-.tok-focus, .tok-unfocus { color: var(--violet); background: var(--violet-soft); box-shadow: 0 0 0 2px var(--violet-soft); }
+.tok-focus, .tok-unfocus, .tok-pan { color: var(--violet); background: var(--violet-soft); box-shadow: 0 0 0 2px var(--violet-soft); }
 .tok-pause { color: var(--amber); background: var(--amber-soft); box-shadow: 0 0 0 2px var(--amber-soft); }
 .tok-voice { color: var(--teal); background: var(--teal-soft); box-shadow: 0 0 0 2px var(--teal-soft); font-weight: 600; }
 .tok-mark, .tok-unmark { color: var(--red); background: var(--red-soft); box-shadow: 0 0 0 2px var(--red-soft); }
+.tok-pulse, .tok-shake, .tok-flash { color: var(--amber); background: var(--amber-soft); box-shadow: 0 0 0 2px var(--amber-soft); }
+.tok-move, .tok-travel, .tok-morph, .tok-turn, .tok-scale, .tok-read { color: var(--green); background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-soft); }
 .tok-speed { color: var(--green); background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-soft); }
 .tok-comment { color: var(--muted); font-style: italic; }
 .tok-now { background: none; color: var(--accent-2); box-shadow: inset 0 -2px 0 var(--accent); border-radius: 0; }
@@ -384,6 +395,9 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .issue-where { font-size: 11.5px; color: var(--muted); font-weight: 500; }
 .issue-msg { grid-column: 2 / span 2; font-size: 13px; line-height: 1.5; }
 .issue-go { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 2px; }
+.issue-row { display: flex; flex-direction: column; gap: 4px; }
+.issue-row > .issue { width: 100%; }
+.issue-fix { align-self: flex-end; font-size: 12px; padding: 4px 10px; }
 .check-ok { display: flex; align-items: center; gap: 10px; color: var(--accent-2); font-weight: 500; padding: 16px 14px; border-radius: 12px; background: var(--accent-soft); }
 
 /* videos */
@@ -434,6 +448,7 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .term-where { font-size: 11.5px; margin-left: auto; white-space: nowrap; }
 .term-state { font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .term-state.ok { color: var(--accent-2); }
+.term-issue { color: var(--amber); }
 .term-now { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
 .term-options { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .term-opt { display: inline-flex; align-items: stretch; height: 30px; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-2); background: var(--card); overflow: hidden; }
@@ -515,6 +530,10 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .tl-cue.kind-show .dot, .tl-cue.kind-hide .dot { background: var(--teal); }
 .tl-cue.kind-focus .dot, .tl-cue.kind-unfocus .dot { background: var(--violet); }
 .tl-cue.kind-mark .dot, .tl-cue.kind-unmark .dot { background: var(--red); }
+.tl-cue.kind-pulse .dot, .tl-cue.kind-shake .dot, .tl-cue.kind-flash .dot { background: var(--amber); }
+.tl-cue.kind-move .dot, .tl-cue.kind-morph .dot, .tl-cue.kind-travel .dot, .tl-cue.kind-turn .dot, .tl-cue.kind-scale .dot { background: var(--green); }
+.tl-cue.kind-read .dot { background: var(--sky); }
+.tl-cue.kind-pan .dot { background: var(--violet); }
 .tl-cue.kind-hide .dot, .tl-cue.kind-unfocus .dot, .tl-cue.kind-unmark .dot { background: var(--card); box-shadow: inset 0 0 0 3px var(--teal), 0 0 0 2px var(--card); }
 .tl-cue.kind-unfocus .dot { box-shadow: inset 0 0 0 3px var(--violet), 0 0 0 2px var(--card); }
 .tl-cue.kind-unmark .dot { box-shadow: inset 0 0 0 3px var(--red), 0 0 0 2px var(--card); }

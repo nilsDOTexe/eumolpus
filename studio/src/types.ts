@@ -9,7 +9,8 @@ export interface Word {
   p: boolean; // punctuation
 }
 
-export type CueKind = 'click' | 'show' | 'hide' | 'focus' | 'unfocus' | 'mark' | 'unmark';
+export type CueKind = 'click' | 'show' | 'hide' | 'focus' | 'pan' | 'unfocus' | 'mark' | 'unmark' | 'pulse' | 'shake' | 'flash'
+  | 'move' | 'morph' | 'travel' | 'turn' | 'scale' | 'read';
 
 export interface Cue {
   kind: CueKind;
@@ -18,6 +19,8 @@ export interface Cue {
   time: number;
   word: number | null;
   src: [number, number];
+  to?: string; // second element: [move a to b], [morph a to b], [travel a along b]
+  opts?: Record<string, number | string | boolean>; // cue options: [focus id 1.6 dim=0], [flash id #ffd23f], …
 }
 
 export interface PauseItem {
@@ -35,6 +38,7 @@ export interface AnimEvent {
   duration: number;
   cue: number | null;
   delay: number;
+  span?: number; // data-stagger: the whole group, from the first child's start to the last child's end
 }
 
 export interface AnimElement {
@@ -57,6 +61,7 @@ export interface Focus {
   out: boolean;
   in: number;
   outDuration: number;
+  dim?: number | boolean; // 0 for [pan]: the camera moves without dimming; [focus id dim=0.5] dims half
 }
 
 export interface Mark {
@@ -107,6 +112,8 @@ export interface SlideTimeline {
   marks: Mark[];
   passages: Passage[];
   transition: Transition | null;
+  /** Unknown effect/mark names on this slide and what plays instead (the Check panel lists them as errors). */
+  fallbacks?: { key: number; attr: string; value: string; used: string }[];
 }
 
 export interface Timeline {
@@ -128,6 +135,8 @@ export interface Issue {
   slide: number | null;
   line: number | null;
   key: number | null;
+  /** A safe rewrite of the slide's narration: replace raw[start:end] with text ("Fix" button). */
+  fix?: { start: number; end: number; text: string } | null;
 }
 
 export interface Job {
@@ -158,6 +167,7 @@ export interface Meta {
 export interface RenderInfo {
   id: string;
   height: number;
+  subtitles?: 'written' | 'spoken'; // missing in videos rendered before the option existed
   created: number;
   duration: number;
   seconds: number;
@@ -173,6 +183,8 @@ export interface LessonState {
   timeline: Timeline | null;
   history: { undo: boolean; redo: boolean };
   narrating: Job | null;
+  /** Why the last narration failed (Kokoro could not speak the text), or null. */
+  narrateError?: string | null;
   size: [number, number];
   voice: string | null;
   speed: string | null;
@@ -236,7 +248,9 @@ export interface LayoutIssue {
   slide: number;
   key: number;
   label: string;
-  kind: 'outside' | 'clipped';
+  kind: 'outside' | 'clipped' | 'small' | 'edge';
+  /** For 'small': the text size in px on a 1080-high stage. */
+  size?: number;
 }
 
 export type EditCommand =
@@ -272,12 +286,14 @@ export const TRANSITIONS: { id: string; label: string; duration: number }[] = [
 
 export const MARK_STYLES = ['underline', 'box', 'circle', 'highlight'] as const;
 
-export const EFFECTS = ['fade', 'appear', 'wipe', 'slide-left', 'slide-right', 'slide-up', 'slide-down', 'zoom', 'pop', 'draw', 'type'];
+export const EFFECTS = ['fade', 'appear', 'wipe', 'wipe-left', 'wipe-right', 'wipe-up', 'wipe-down', 'slide-left', 'slide-right',
+  'slide-up', 'slide-down', 'zoom', 'pop', 'iris', 'blur', 'grow', 'grow-up', 'grow-down', 'grow-left', 'grow-right', 'draw', 'type',
+  'words', 'words-highlight', 'blur-up', 'count', 'move', 'morph', 'follow'];
 
 /** An acronym or name in the narration that Kokoro may say differently than intended (slidesync/terms.py). */
 export interface Term {
   text: string;
-  kind: 'acronym' | 'name';
+  kind: 'acronym' | 'name' | 'symbol';
   count: number;
   slides: number[];
   example: string;
@@ -286,4 +302,6 @@ export interface Term {
   spelled: string | null;
   asWord: string | null;
   entry: { scope: 'lesson' | 'all'; value: string } | null;
+  spoken?: string | null; // symbol: what the math rules say instead ("1/3" -> "one third")
+  issue?: string | null; // symbol: why Kokoro can't say it well, with a suggestion
 }
