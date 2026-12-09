@@ -27,8 +27,11 @@ def test_skill_contents_and_limits():
     files = contents(ZIP)
     assert {"SKILL.md", "FORMAT.md", "DIRECTION.md", "patterns.html", "LICENSE.txt", "example/lesson.html",
             "scripts/check_lesson.py", "scripts/slidesync/check.py", "scripts/slidesync/review.py",
-            "scripts/slidesync/preview.py", "scripts/runtime/runtime.js", "scripts/runtime/runtime.css.txt",
+            "scripts/slidesync/preview.py", "scripts/runtime/runtime.js", "assets/runtime.css.txt",
             "scripts/runtime/preview.cjs"} <= set(files)
+    # Agent Builder: "File type … is not supported for skill script files" for anything but scripts in scripts/
+    assert [n for n in files if n.startswith("scripts/")] == [
+        n for n in files if n.startswith("scripts/") and n.endswith((".py", ".js", ".cjs"))]
     assert ZIP.stat().st_size < 50e6
     assert make_skills.problems(files) == []
     head = files["SKILL.md"].decode()
@@ -36,12 +39,14 @@ def test_skill_contents_and_limits():
 
 
 def test_package_limits_are_enforced():
-    files = {"SKILL.md": b"---\nname: x\n---\n" + b"x" * 20000, "a/b/c/d/e.py": b"", "style.css": b"", "Makefile": b"",
-             "data.json": b"{}"}
+    files = {"SKILL.md": b"---\nname: x\nlicense: MIT\n---\n" + b"x" * 20000, "a/b/c/d/e.py": b"", "style.css": b"",
+             "Makefile": b"", "scripts/shapes.json": b"{}", "scripts/runtime/runtime.css.txt": b"",
+             "assets/shapes.json": b"{}", "references/notes.txt": b"", "scripts/x/run.sh": b""}
     out = "\n".join(make_skills.problems(files))
     assert "a/b/c/d/e.py: folders" in out and "style.css: Agent Builder doesn't take" in out and "Makefile:" in out
-    assert "data.json: Agent Builder doesn't take" in out
-    assert "SKILL.md: 20001 characters" in out
+    assert "scripts/shapes.json: only scripts" in out and "scripts/runtime/runtime.css.txt: only scripts" in out
+    assert "assets/shapes.json" not in out and "references/notes.txt" not in out and "run.sh" not in out
+    assert "SKILL.md: 20029 characters" in out and "front matter has ['name', 'license']" in out
 
 
 def test_agent_instructions_fit_and_match_the_builder_prompt():

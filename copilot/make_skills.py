@@ -7,9 +7,11 @@ writes, checks, reviews and previews lessons exactly like SlideSync reads them. 
 too, among them the PowerPoint converter (scripts/pptximport, standard library only), which exists only here:
 SlideSync itself takes finished HTML.
 
-Agent Builder accepts only some file types (.md, .html, .txt, .py, .js, .cjs, … but not .css, .json or files without
-an extension) and folders at most three deep: runtime.css goes in as runtime.css.txt, LICENSE as LICENSE.txt, and
-data the scripts need goes in a .py module (e.g. pptximport/preset_shapes.py).
+Agent Builder accepts only some file types (.md, .html, .txt, .json, .py, .js, .cjs, … but not .css or files without
+an extension), folders at most three deep, and in scripts/ nothing but scripts (.py, .js, .cjs, …; it refuses
+e.g. a .json or .txt there as "not supported for skill script files"). So runtime.css goes in as
+assets/runtime.css.txt (check_lesson.py puts the runtime back together), LICENSE as LICENSE.txt, and data the
+scripts import is a .py module (pptximport/preset_shapes.py).
 
     python copilot/make_skills.py
 """
@@ -26,16 +28,19 @@ SKILLS = ROOT / "copilot" / "skills"
 UPLOAD = ROOT / "copilot" / "upload"
 SHARED = ["__init__.py", "lesson.py", "narration.py", "check.py", "models.py", "normalize.py", "latex.py",  # standard library
           "review.py", "timeline.py", "tts.py", "page.py", "preview.py"]  # + numpy (review), Playwright (preview)
-RUNTIME = {"runtime.js": "runtime.js", "runtime.css": "runtime.css.txt", "preview.cjs": "preview.cjs"}
+RUNTIME = {"runtime.js": "scripts/runtime/runtime.js", "preview.cjs": "scripts/runtime/preview.cjs",
+           "runtime.css": "assets/runtime.css.txt"}  # scripts/ takes only scripts
 EXAMPLE = ROOT / "examples" / "forklift-safety"
 PATTERNS = ROOT / "examples" / "patterns" / "lesson.html"
 STAMP = (2026, 1, 1, 0, 0, 0)  # fixed timestamps: same sources -> same zip
 # Agent Builder's limits for skills (learn.microsoft.com: "Skills in declarative agents", support matrix).
-# The documented list includes .json, but Agent Builder refused a skill with a .json file (2026-12-09).
+# Files in scripts/ must be scripts: Agent Builder refused a .json and a .txt there (2026-12-09), and a
+# .md ("File type .md is not supported for skill script files", reported by another project).
 MAX_FILE_MB, MAX_ZIP_MB, MAX_FILES, MAX_DEPTH, MAX_SKILL_CHARS = 25, 50, 350, 3, 20000
-TYPES = {".xml", ".yaml", ".yml", ".ini", ".config", ".utf8", ".docx", ".doc", ".docm", ".pdf", ".txt", ".rtf",
+TYPES = {".json", ".xml", ".yaml", ".yml", ".ini", ".config", ".utf8", ".docx", ".doc", ".docm", ".pdf", ".txt", ".rtf",
          ".md", ".ppt", ".pptx", ".ppsm", ".xlsx", ".xls", ".xlsm", ".csv", ".tsv", ".html", ".htm", ".png", ".jpg",
          ".jpeg", ".gif", ".bmp", ".log", ".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".sh", ".bash"}
+SCRIPT_TYPES = {".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".sh", ".bash"}
 
 
 def problems(files: dict[str, bytes]) -> list[str]:
@@ -44,15 +49,21 @@ def problems(files: dict[str, bytes]) -> list[str]:
     for name, data in files.items():
         if Path(name).suffix.lower() not in TYPES:
             out.append(f"{name}: Agent Builder doesn't take this file type")
+        elif name.startswith("scripts/") and Path(name).suffix.lower() not in SCRIPT_TYPES:
+            out.append(f"{name}: only scripts can go in scripts/ (put data and documents next to SKILL.md or in assets/)")
         if name.count("/") > MAX_DEPTH:
             out.append(f"{name}: folders at most {MAX_DEPTH} deep")
         if len(data) > MAX_FILE_MB * 1e6:
             out.append(f"{name} is larger than {MAX_FILE_MB} MB, Agent Builder's limit per file")
     if len(files) > MAX_FILES:
         out.append(f"{len(files)} files: Agent Builder takes at most {MAX_FILES}")
-    body = files.get("SKILL.md", b"").decode("utf-8").split("\n---", 1)[-1]
-    if len(body) >= MAX_SKILL_CHARS:
-        out.append(f"SKILL.md: {len(body)} characters of instructions, Agent Builder takes fewer than {MAX_SKILL_CHARS}")
+    skill = files.get("SKILL.md", b"").decode("utf-8")
+    if len(skill) >= MAX_SKILL_CHARS:  # the whole file: whether the front matter counts isn't documented
+        out.append(f"SKILL.md: {len(skill)} characters, Agent Builder takes fewer than {MAX_SKILL_CHARS}")
+    head = skill.split("---")[1] if skill.startswith("---") else ""
+    keys = [ln.split(":")[0].strip() for ln in head.strip().splitlines() if ln and not ln[0].isspace()]
+    if keys != ["name", "description"]:
+        out.append(f"SKILL.md: the front matter has {keys or 'nothing'}; Agent Builder wants name and description only")
     return out
 
 
@@ -65,7 +76,7 @@ def skill_files(skill: Path) -> dict[str, bytes]:
     for name in SHARED:
         files[f"scripts/slidesync/{name}"] = (ROOT / "slidesync" / name).read_bytes()
     for name, target in RUNTIME.items():
-        files[f"scripts/runtime/{target}"] = (ROOT / "slidesync" / "runtime" / name).read_bytes()
+        files[target] = (ROOT / "slidesync" / "runtime" / name).read_bytes()
     files["FORMAT.md"] = (ROOT / "docs" / "FORMAT.md").read_bytes()
     files["DIRECTION.md"] = (ROOT / "docs" / "DIRECTION.md").read_bytes()
     files["patterns.html"] = PATTERNS.read_bytes()

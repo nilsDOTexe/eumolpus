@@ -215,12 +215,9 @@ def compare(lesson: Lesson, timeline: dict, folder: Path, references: List[Path]
 
 
 def _runtime_file(runtime_dir: Path, name: str) -> Optional[Path]:
-    """The runtime file; the Copilot skill stores runtime.css as runtime.css.txt (Agent Builder takes no .css)."""
-    for cand in (name, name + ".txt"):
-        p = Path(runtime_dir) / cand
-        if p.is_file():
-            return p
-    return None
+    """A runtime file (runtime.js, runtime.css or the Node driver), if runtime_dir has it."""
+    p = Path(runtime_dir) / name
+    return p if p.is_file() else None
 
 
 def _lesson_file(folder: Path, rel: str) -> Optional[Path]:

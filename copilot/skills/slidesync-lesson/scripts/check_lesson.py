@@ -19,11 +19,13 @@ check still counts.
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -33,6 +35,27 @@ sys.path.insert(0, HERE)
 
 from slidesync.check import check_file  # noqa: E402
 from slidesync.lesson import CSS_URL_RE, is_local_ref, read_lesson  # noqa: E402
+
+
+_RUNTIME = None
+
+
+def runtime_dir() -> Path:
+    """SlideSync's browser runtime in one folder, under its real names. Agent Builder takes only scripts in a
+    skill's scripts/ folder and no .css files, so the skill keeps runtime.js and preview.cjs in scripts/runtime and
+    the stylesheet in assets/runtime.css.txt."""
+    global _RUNTIME
+    if _RUNTIME is None:
+        out = Path(tempfile.mkdtemp(prefix="slidesync-runtime-"))
+        atexit.register(shutil.rmtree, out, True)
+        skill = Path(HERE).parent
+        for src, name in ((Path(HERE) / "runtime" / "runtime.js", "runtime.js"),
+                          (Path(HERE) / "runtime" / "preview.cjs", "preview.cjs"),
+                          (skill / "assets" / "runtime.css.txt", "runtime.css")):
+            if src.is_file():
+                shutil.copyfile(src, out / name)
+        _RUNTIME = out
+    return _RUNTIME
 
 
 def used_files(html: Path) -> list:
@@ -170,7 +193,7 @@ def direct(lesson_path: Path, storyboard_too: bool, preview_dir, reference=None)
         from slidesync.preview import PreviewUnavailable, preview
 
         try:
-            r = preview(lesson, tl, lesson_path.parent, Path(preview_dir), runtime_dir=Path(HERE) / "runtime")
+            r = preview(lesson, tl, lesson_path.parent, Path(preview_dir), runtime_dir=runtime_dir())
         except PreviewUnavailable as e:
             print(f"PREVIEW UNAVAILABLE: {e}. Skip the preview; the check and the review still count.")
             return
@@ -219,7 +242,7 @@ def compare_reference(lesson, tl, lesson_path: Path, reference: Path, out_dir: P
         print(f"NOTE     The reference has {len(refs)} picture(s), the lesson {n} slide(s): compared the first "
               f"{min(n, len(refs))} in order. Hidden slides are left out of both normally; check the order.")
     try:
-        matches = compare(lesson, tl, lesson_path.parent, refs[:n], out_dir, runtime_dir=Path(HERE) / "runtime")
+        matches = compare(lesson, tl, lesson_path.parent, refs[:n], out_dir, runtime_dir=runtime_dir())
     except PreviewUnavailable as e:
         print(f"COMPARE UNAVAILABLE: {e}")
         return
