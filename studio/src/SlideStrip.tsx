@@ -5,7 +5,7 @@ import { useClock } from './clock';
 import { fmtTime } from './timelineMath';
 import type { EditCommand, Issue, LayoutIssue, LessonState, SlideTimeline, Timeline } from './types';
 import { TRANSITIONS } from './types';
-import { Icon, MenuItem, Popover } from './ui';
+import { Button, ConfirmModal, Icon, MenuItem, Popover } from './ui';
 
 /** Problems per slide number: 'bad' (an error, the video can't be rendered) or 'warn'. */
 export function slideFlags(tl: Timeline, issues: Issue[], layout: LayoutIssue[]): Record<number, 'bad' | 'warn'> {
@@ -24,15 +24,19 @@ export function transitionText(s: SlideTimeline): string {
 }
 
 /** The slides as pictures, with transitions, drag-to-reorder, duplicate, skip and delete. */
-export function SlideStrip({ lessonId, tl, state, flags, clock, current, thumbs, busy, onPick, onTransition, onEdit }: {
+export function SlideStrip({ lessonId, tl, state, flags, clock, current, thumbs, busy, onPick, onTransition, onEdit, dirtySlides, collapsed = false, onToggleCollapse }: {
   lessonId: string; tl: Timeline; state: LessonState; flags: Record<number, 'bad' | 'warn'>; clock: Clock; current: number;
   thumbs: number | null; busy?: boolean; onPick: (i: number) => void; onTransition: (i: number) => void;
   onEdit: (cmd: EditCommand) => void;
+  dirtySlides?: Set<number>;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; index: number } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{ index: number; slide: SlideTimeline } | null>(null);
   useEffect(() => {
     list.current?.querySelector('.sl.current')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [current]);
@@ -47,6 +51,27 @@ export function SlideStrip({ lessonId, tl, state, flags, clock, current, thumbs,
 
   const menuSlide = menu ? tl.slides[menu.index] : null;
 
+  if (collapsed) {
+    return (
+      <aside className="panel strip strip-collapsed" aria-label="Slides">
+        <div className="strip-head-collapsed">
+          {onToggleCollapse && <Button icon="panelLeft" variant="ghost" small tip="Show slide list · [" onClick={onToggleCollapse} />}
+        </div>
+        <div className="strip-rail" ref={list}>
+          {tl.slides.map((s, i) => (
+            <button key={i} type="button" className={`sl sl-mini${i === current ? ' current' : ''}${s.skipped ? ' skipped' : ''}`}
+              onClick={() => onPick(i)} aria-current={i === current ? 'step' : undefined}
+              title={`Slide ${s.number}: ${s.title}${s.skipped ? ' (skipped)' : ''}`}>
+              <span className="sl-n">{s.number}</span>
+              {dirtySlides?.has(i) && <span className="sl-dirty" title="Unsaved narration edits" />}
+              {!s.skipped && flags[s.number] && <span className={`sl-mini-flag ${flags[s.number]}`} />}
+            </button>
+          ))}
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside className="panel strip" aria-label="Slides">
       <div className="strip-head">
@@ -56,6 +81,7 @@ export function SlideStrip({ lessonId, tl, state, flags, clock, current, thumbs,
         </span>
         <div className="grow" />
         <span className="mono muted">{fmtTime(tl.duration)}</span>
+        {onToggleCollapse && <Button icon="panelLeft" variant="ghost" small tip="Hide slide list · [" className="tip-left strip-toggle" onClick={onToggleCollapse} />}
       </div>
       <div className="strip-list" ref={list}>
         {tl.slides.map((s, i) => (
@@ -82,12 +108,16 @@ export function SlideStrip({ lessonId, tl, state, flags, clock, current, thumbs,
               <button type="button" className={`sl${i === current ? ' current' : ''}${s.skipped ? ' skipped' : ''}`}
                 onClick={() => onPick(i)} aria-current={i === current ? 'step' : undefined}
                 title={`Slide ${s.number}: ${s.title}${s.skipped ? ' (skipped in video)' : ''} · Drag to reorder, right-click for options`}>
-                <span className="sl-n">{s.number}</span>
+                <span className="sl-n">
+                  {s.number}
+                  {!busy && <span className="sl-grip" aria-hidden="true"><Icon name="grip" size={11} /></span>}
+                </span>
                 <span style={{ minWidth: 0 }}>
                   <span className="thumb" style={{ display: 'block' }}>
                     {thumbs ? <img src={urls.slideThumb(lessonId, s.number, thumbs)} alt="" loading="lazy" />
                       : <span className="thumb-text"><span>{s.title || `Slide ${s.number}`}</span></span>}
                     {s.skipped && <span className="sl-skip-badge">Skipped</span>}
+                    {dirtySlides?.has(i) && <span className="sl-dirty" title="Unsaved narration edits" />}
                     {!s.skipped && flags[s.number] && <span className={`sl-flag ${flags[s.number]}`}><Icon name={flags[s.number] === 'bad' ? 'error' : 'warn'} size={11} /></span>}
                     {i === current && !s.skipped && <Played clock={clock} s={s} />}
                   </span>
@@ -119,14 +149,18 @@ export function SlideStrip({ lessonId, tl, state, flags, clock, current, thumbs,
             </MenuItem>
           )}
           <MenuItem danger disabled={busy || tl.slides.length <= 1} onClick={() => {
+            setConfirmDelete({ index: menu.index, slide: menuSlide });
             setMenu(null);
-            if (window.confirm(`Delete slide ${menuSlide.number} (“${menuSlide.title}”)? You can undo this.`)) {
-              onEdit({ op: 'deleteSlide', slide: menu.index });
-            }
           }}>
             Delete slide
           </MenuItem>
         </Popover>
+      )}
+      {confirmDelete && (
+        <ConfirmModal title={`Delete slide ${confirmDelete.slide.number}`} danger confirmLabel="Delete slide"
+          message={<>Delete slide {confirmDelete.slide.number} (“{confirmDelete.slide.title}”)? You can undo this afterwards with <b>Ctrl+Z</b>.</>}
+          onConfirm={() => { onEdit({ op: 'deleteSlide', slide: confirmDelete.index }); setConfirmDelete(null); }}
+          onCancel={() => setConfirmDelete(null)} />
       )}
     </aside>
   );

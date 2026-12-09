@@ -7,7 +7,7 @@ import type { Selection } from './Timeline';
 import { dedentNarration, fmtTime, wordAt } from './timelineMath';
 import type { AnimElement, EditCommand, HistoryEntry, Issue, Job, LayoutIssue, LessonState, RenderInfo, SlideTimeline, Term, Timeline, UploadDiff } from './types';
 import { AMBIENT_MOTIONS, EFFECTS, MARK_STYLES, TRANSITIONS } from './types';
-import { Button, Icon, Modal, NumberField, Progress, Seg, Spinner, fmtBytes, timeAgo, toast } from './ui';
+import { Button, ConfirmModal, Icon, Modal, NumberField, Progress, Seg, Spinner, fmtBytes, timeAgo, toast } from './ui';
 import type { Processing } from './Editor';
 
 // --- narration editor -------------------------------------------------------------------------
@@ -49,7 +49,7 @@ function highlight(raw: string, now: [number, number] | null, termRe: RegExp | n
   return out;
 }
 
-export function NarrationPanel({ slide, clock, onEdit, processing, speaking = false, element, terms = [], onPronounce }: {
+export function NarrationPanel({ slide, clock, onEdit, processing, speaking = false, element, terms = [], onPronounce, draftValue, onDraftChange, otherDirtySlides = [], onJumpSlide }: {
   slide: SlideTimeline; clock: Clock; onEdit: (cmd: EditCommand) => Promise<boolean>;
   processing: Processing | null;
   speaking?: boolean;
@@ -58,18 +58,30 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
   /** Flagged terms for this lesson, so unreviewed pronunciations on this slide show inline. */
   terms?: Term[];
   onPronounce?: (word: string) => void;
+  /** Preserved unsaved draft for this slide (if the user navigated away and came back). */
+  draftValue?: string;
+  onDraftChange?: (slideIndex: number, text: string | null) => void;
+  /** Indices of other slides that currently have unapplied narration edits. */
+  otherDirtySlides?: number[];
+  onJumpSlide?: (slideIndex: number) => void;
 }) {
   const busy = processing !== null || speaking;
   const speakingHere = (!!processing?.speaking && (processing.slide === null || processing.slide === slide.index)) || (speaking && !processing);
   const shown = useMemo(() => dedentNarration(slide.narration), [slide.narration]);
-  const [draft, setDraft] = useState(shown.text);
+  const [localDraft, setLocalDraft] = useState(draftValue ?? shown.text);
   const [error, setError] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
+  const draft = draftValue ?? localDraft;
   const dirty = draft !== shown.text;
   const nowWord = useClock(clock, (c) => (c.t >= slide.start && c.t < slide.start + slide.duration ? wordAt(slide, c.t) : null));
 
-  useEffect(() => { setDraft(shown.text); setError(null); }, [slide.index, shown]);
+  useEffect(() => { setLocalDraft(draftValue ?? shown.text); setError(null); }, [slide.index, shown, draftValue]);
+
+  const updateDraft = (next: string) => {
+    setLocalDraft(next);
+    onDraftChange?.(slide.index, next === shown.text ? null : next);
+  };
 
   const slideTerms = useMemo(
     () => terms.filter((t) => !t.entry && t.slides.includes(slide.number)),
@@ -101,7 +113,12 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
   const apply = async () => {
     setError(null);
     const ok = await onEdit({ op: 'setNarration', slide: slide.index, text: shown.toRaw(draft) });
-    if (!ok) setError('Not applied: see the message above.');
+    if (ok) onDraftChange?.(slide.index, null);
+    else setError('Not applied: see the message above.');
+  };
+  const revert = () => {
+    setLocalDraft(shown.text);
+    onDraftChange?.(slide.index, null);
   };
   const insert = (token: string) => {
     const el = area.current;
@@ -110,7 +127,7 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
     const before = draft.slice(0, a);
     const sep = before && !/\s$/.test(before) ? ' ' : '';
     const next = before + sep + token + ' ' + draft.slice(b);
-    setDraft(next);
+    updateDraft(next);
     requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = a + sep.length + token.length + 1; });
   };
   const target = element?.id ?? null;
@@ -127,29 +144,41 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
           </span>
         )}
       </div>
+      {otherDirtySlides.length > 0 && onJumpSlide && (
+        <div className="draft-notice">
+          <span>Unsaved edits on:</span>
+          {otherDirtySlides.map((idx) => (
+            <button key={idx} type="button" className="draft-jump" onClick={() => onJumpSlide(idx)}>Slide {idx + 1}</button>
+          ))}
+        </div>
+      )}
       {slide.error && <div className="note note-error"><Icon name="error" size={15} /> {slide.error}</div>}
       {!slide.hasNarration && !dirty && <p className="hint">This slide has no narration yet. Type it here; it is added to the HTML as <code>&lt;aside data-narration&gt;</code>.</p>}
       <div className={`code-edit${speakingHere ? ' is-processing' : ''}`}>
         <div className="code-mirror" ref={mirror} aria-hidden="true">{nodes}</div>
         <textarea ref={area} value={draft} spellCheck aria-busy={busy} aria-label={`Narration of slide ${slide.number}`}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => updateDraft(e.target.value)}
           onScroll={(e) => { if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop; }}
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (dirty && !busy) apply(); }
-            if (e.key === 'Escape') setDraft(shown.text);
+            if (e.key === 'Escape') revert();
           }} />
       </div>
       <div className="inserts" aria-label="Insert at the cursor">
         <button type="button" className="ins" title="Next step of the slide: [click]" onClick={() => insert('[click]')}><span className="sw" style={{ background: 'var(--sky)' }} />Click</button>
-        <button type="button" className="ins" title="One second of silence: [pause 1]" onClick={() => insert('[pause 1]')}><span className="sw" style={{ background: 'var(--amber)' }} />Pause</button>
+        <button type="button" className="ins" title="Half a second of silence: [pause 0.5]" onClick={() => insert('[pause 0.5]')}><span className="sw" style={{ background: 'var(--amber)' }} />0.5s</button>
+        <button type="button" className="ins" title="One second of silence: [pause 1]" onClick={() => insert('[pause 1]')}><span className="sw" style={{ background: 'var(--amber)' }} />Pause 1s</button>
         {element && (target ? (
           <>
             <span className="lab">#{target}</span>
             <button type="button" className="ins" title={`Show it here: [show ${target}]`} onClick={() => insert(`[show ${target}]`)}><span className="sw" style={{ background: 'var(--teal)' }} />Show</button>
+            <button type="button" className="ins" title={`Hide it here: [hide ${target}]`} onClick={() => insert(`[hide ${target}]`)}><span className="sw" style={{ background: 'var(--teal)' }} />Hide</button>
             <button type="button" className="ins" title={`Mark it here: [mark ${target}]`} onClick={() => insert(`[mark ${target}]`)}><span className="sw" style={{ background: 'var(--red)' }} />Mark</button>
             <button type="button" className="ins" title={`Zoom to it here: [focus ${target}]`} onClick={() => insert(`[focus ${target}]`)}><span className="sw" style={{ background: 'var(--violet)' }} />Focus</button>
           </>
         ) : <span className="lab" title="Give the element an id in the HTML to show, mark or zoom to it from the narration">no id</span>)}
+        {slide.focus.length > 0 && <button type="button" className="ins" title="Zoom camera back out: [unfocus]" onClick={() => insert('[unfocus]')}><span className="sw" style={{ background: 'var(--violet)' }} />Unfocus</button>}
+        {(slide.marks ?? []).length > 0 && <button type="button" className="ins" title="Clear marks: [unmark]" onClick={() => insert('[unmark]')}><span className="sw" style={{ background: 'var(--red)' }} />Unmark</button>}
       </div>
       {slideTerms.length > 0 && onPronounce && (
         <div className="inline-terms" aria-label="Pronunciation hints on this slide">
@@ -167,7 +196,7 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
         <Icon name={dirty ? 'pen' : 'checkCircle'} size={14} />
         <span>{busy ? 'Updating narration in the background…' : dirty
           ? 'Changed · applying speaks the changed passages again' : 'In sync with the timeline'}</span>
-        {dirty && <Button small variant="ghost" disabled={busy} onClick={() => setDraft(shown.text)}>Revert</Button>}
+        {dirty && <Button small variant="ghost" disabled={busy} onClick={revert}>Revert</Button>}
         <Button small variant="primary" disabled={!dirty || busy} onClick={apply}>{speakingHere ? 'Speaking…' : <>Apply <span className="kbd">Ctrl ↵</span></>}</Button>
       </div>
     </div>
@@ -234,11 +263,12 @@ function batch(cmds: SettingCmd[]): EditCommand {
   return cmds.length === 1 ? cmds[0] : { op: 'batch', commands: cmds };
 }
 
-export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaults, busy = false }: {
+export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaults, busy = false, clock }: {
   tl: Timeline; state: LessonState; selection: Selection; onEdit: (cmd: EditCommand) => Promise<boolean>; onSelect: (s: Selection) => void;
   lessonDefaults?: boolean;
   /** A change is being processed: voice and speed wait, so two changes never run at once. */
   busy?: boolean;
+  clock?: Clock;
 }) {
   const voices = useVoices();
   const [defaultsOpen, setDefaultsOpen] = useState(false);
@@ -250,7 +280,7 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
     if (!el) {
       const amb = (s.ambient ?? []).find((a) => a.key === selection.key)?.kind ?? '';
       return (
-        <div className="group">
+        <div className="group group-selection">
           <div className="group-head"><h3>Element</h3><span className="muted">not animated</span><div className="grow" />
             <Button small variant="ghost" icon="close" tip="Deselect" className="tip-left" onClick={() => onSelect(null)} /></div>
           <p className="hint" style={{ margin: '0 0 10px' }}>Double-click text in the preview to edit it inline, or click a word in the timeline and choose <b>Show it here</b> / <b>Zoom to it here</b>.</p>
@@ -270,8 +300,12 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
     const mark = (s.marks ?? []).find((m) => m.key === el.key);
     const amb = (s.ambient ?? []).find((a) => a.key === el.key)?.kind ?? '';
     return (
-      <div className="group">
+      <div className="group group-selection">
         <div className="group-head"><h3>{el.label}</h3><span className="muted">&lt;{el.tag}{el.id ? ` #${el.id}` : ''}&gt;</span><div className="grow" />
+          {clock && enter && (
+            <Button small variant="ghost" icon="play" tip="Preview entrance" className="tip-left"
+              onClick={() => clock.playSegment(Math.max(s.start, enter.start - 0.35), Math.min(s.start + s.duration, enter.start + (enter.span ?? enter.duration) + 0.7))} />
+          )}
           <Button small variant="ghost" icon="close" tip="Deselect · Esc" className="tip-left" onClick={() => onSelect(null)} /></div>
         <div className="fields">
           <label className="field">Enters<select value={el.enter} onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'enter', value: e.target.value })}>
@@ -305,13 +339,29 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
   if (selection?.kind === 'slide') {
     const s = tl.slides[selection.slide];
     if (!s) return null;
-    const overrides = [s.voice !== (state.voice ?? s.voice), s.transition?.effect !== undefined && s.transition.effect !== (state.transition ?? 'none')].filter(Boolean).length;
+    const voiceOverride = !!(state.voice && s.voice !== state.voice);
+    const speedOverride = state.speed ? Math.abs(s.speed - Number(state.speed)) > 0.001 : Math.abs(s.speed - 1) > 0.001;
+    const transOverride = s.index > 0 && s.transition?.effect !== undefined && s.transition.effect !== (state.transition ?? 'none');
+    const overrides = [voiceOverride, transOverride].filter(Boolean).length;
+    const resetOverrides = () => {
+      const cmds: SettingCmd[] = [];
+      if (voiceOverride) cmds.push({ op: 'setSlideAttr', slide: s.index, name: 'voice', value: null });
+      if (speedOverride) cmds.push({ op: 'setSlideAttr', slide: s.index, name: 'speed', value: null });
+      if (transOverride) cmds.push({ op: 'setSlideAttr', slide: s.index, name: 'transition', value: null });
+      if (cmds.length) void onEdit(batch(cmds));
+    };
     return (
       <>
         <div className="group">
           <div className="group-head"><h3>Slide {s.number}</h3><span className="muted">{fmtTime(s.start, true)} – {fmtTime(s.start + s.duration, true)}</span>
             {!lessonDefaults && <><div className="grow" /><Button small variant="ghost" icon="close" tip="Deselect" className="tip-left" onClick={() => onSelect(null)} /></>}
-            {lessonDefaults && overrides > 0 && <><div className="grow" /><span className="pill">{overrides} own setting{overrides > 1 ? 's' : ''}</span></>}
+            {lessonDefaults && overrides > 0 && (
+              <>
+                <div className="grow" />
+                <span className="pill">{overrides} own setting{overrides > 1 ? 's' : ''}</span>
+                <Button small variant="ghost" icon="rotateCcw" tip="Reset slide overrides to lesson defaults" className="tip-left" disabled={busy} onClick={resetOverrides} />
+              </>
+            )}
           </div>
           <div className="fields">
             <SpeechFields key={`slide-${s.index}`} kind="slide" voice={s.voice} speed={s.speed} voices={voices} busy={busy}
@@ -372,8 +422,12 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
     const c = s?.cues[selection.cue];
     if (!c) return null;
     return (
-      <div className="group">
+      <div className="group group-selection">
         <div className="group-head"><h3>Cue</h3><span className="muted">[{c.kind}{c.target ? ` ${c.target}` : ''}]</span><div className="grow" />
+          {clock && (
+            <Button small variant="ghost" icon="play" tip="Preview around cue" className="tip-left"
+              onClick={() => clock.playSegment(Math.max(s.start, c.time - 0.5), Math.min(s.start + s.duration, c.time + 1.5))} />
+          )}
           <Button small variant="ghost" icon="close" tip="Deselect · Esc" className="tip-left" onClick={() => onSelect(null)} /></div>
         <p className="hint" style={{ marginTop: 0 }}>Fires {c.word !== null ? <>before “{s.words[c.word].text}”</> : 'at the end of the narration'} at {fmtTime(c.time, true)}.
           Drag it in the timeline onto another word, or shift it in seconds.</p>
@@ -394,8 +448,12 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
     const p = s?.pauses[selection.pause];
     if (!p) return null;
     return (
-      <div className="group">
+      <div className="group group-selection">
         <div className="group-head"><h3>Pause</h3><span className="muted">slide {s.number}</span><div className="grow" />
+          {clock && (
+            <Button small variant="ghost" icon="play" tip="Listen across pause" className="tip-left"
+              onClick={() => clock.playSegment(Math.max(s.start, p.start - 0.6), Math.min(s.start + s.duration, p.end + 0.8))} />
+          )}
           <Button small variant="ghost" icon="close" tip="Deselect · Esc" className="tip-left" onClick={() => onSelect(null)} /></div>
         <div className="row gap">
           <NumberField value={p.seconds} min={0.05} max={30} step={0.1} suffix="s"
@@ -425,9 +483,41 @@ export function fixedNarration(tl: Timeline | null, i: Issue): { slide: number; 
   return { slide: s.index, text: s.narration.slice(0, i.fix.start) + i.fix.text + s.narration.slice(i.fix.end) };
 }
 
-export function CheckPanel({ issues, layout, tl, onGo, onTerms, onFix }: {
+/** Apply all non-overlapping safe fixes per slide, returning the rewritten narration per slide index. */
+export function applyAllFixes(tl: Timeline | null, issues: Issue[]): { slide: number; text: string }[] {
+  if (!tl) return [];
+  const bySlide = new Map<number, { start: number; end: number; text: string }[]>();
+  for (const i of issues) {
+    if (!i.fix || !i.slide) continue;
+    const s = tl.slides[i.slide - 1];
+    if (!s || i.fix.end > s.narration.length) continue;
+    const list = bySlide.get(s.index) ?? [];
+    list.push(i.fix);
+    bySlide.set(s.index, list);
+  }
+  const out: { slide: number; text: string }[] = [];
+  for (const [slideIdx, fixes] of bySlide) {
+    const s = tl.slides[slideIdx];
+    const accepted: { start: number; end: number; text: string }[] = [];
+    let lastEnd = -1;
+    for (const f of [...fixes].sort((a, b) => a.start - b.start)) {
+      if (f.start < lastEnd) continue; // skip overlapping fixes safely
+      accepted.push(f);
+      lastEnd = f.end;
+    }
+    let text = s.narration;
+    for (const f of accepted.reverse()) {
+      text = text.slice(0, f.start) + f.text + text.slice(f.end);
+    }
+    if (text !== s.narration) out.push({ slide: slideIdx, text });
+  }
+  return out;
+}
+
+export function CheckPanel({ issues, layout, tl, onGo, onTerms, onFix, onFixAll }: {
   issues: Issue[]; layout: LayoutIssue[]; tl: Timeline | null; onGo: (slide: number | null, key: number | null) => void; onTerms?: () => void;
   onFix?: (slide: number, text: string) => void;
+  onFixAll?: (rewrites: { slide: number; text: string }[]) => void;
 }) {
   const all: (Issue & { layout?: boolean })[] = [
     ...issues,
@@ -438,6 +528,7 @@ export function CheckPanel({ issues, layout, tl, onGo, onTerms, onFix }: {
   ];
   const errors = all.filter((i) => i.level === 'error').length;
   const warnings = all.length - errors;
+  const fixableCount = onFix ? all.filter((i) => fixedNarration(tl, i) !== null).length : 0;
   const sorted = all.sort((a, b) => (a.level === b.level ? (a.slide ?? 0) - (b.slide ?? 0) : a.level === 'error' ? -1 : 1));
   return (
     <>
@@ -449,10 +540,13 @@ export function CheckPanel({ issues, layout, tl, onGo, onTerms, onFix }: {
         <>
           <div className={`summary ${errors ? 'bad' : 'warn'}`}>
             <span className="ring">{errors || warnings}</span>
-            <div>
+            <div className="grow">
               <b>{errors ? `${errors} error${errors > 1 ? 's' : ''} to fix` : `${warnings} warning${warnings > 1 ? 's' : ''} · ready to render`}</b>
               <span>{errors ? 'Fix them in the HTML and upload it again, or edit the narration here.' : 'Worth a look; the video can be made anyway.'}</span>
             </div>
+            {fixableCount > 1 && onFixAll && (
+              <Button small variant="primary" onClick={() => onFixAll(applyAllFixes(tl, issues))}>Fix all ({fixableCount})</Button>
+            )}
           </div>
           <div className="issues">
             {sorted.map((i, k) => {
@@ -482,13 +576,16 @@ export function CheckPanel({ issues, layout, tl, onGo, onTerms, onFix }: {
 // --- renders -----------------------------------------------------------------------------------
 const FILE_LABELS: Record<string, string> = { video: 'MP4', srt: 'SRT', vtt: 'VTT', mp3: 'MP3', wav: 'WAV', thumbnail: 'PNG' };
 
-export function RendersPanel({ id, job, canRender, version, updated, defaultFps = 30 }: { id: string; job: Job | null; canRender: boolean; version: number; updated: number; defaultFps?: number }) {
+export function RendersPanel({ id, job, canRender, version, updated, defaultFps = 30, onGoCheck }: {
+  id: string; job: Job | null; canRender: boolean; version: number; updated: number; defaultFps?: number; onGoCheck?: () => void;
+}) {
   const [renders, setRenders] = useState<RenderInfo[] | null>(null);
   const [height, setHeight] = useState(1080);
   const [fps, setFps] = useState<30 | 60>(defaultFps === 60 ? 60 : 30);
   const [quality, setQuality] = useState<'standard' | 'high'>('standard');
   const [subtitles, setSubtitles] = useState<'written' | 'spoken'>('written');
   const [playing, setPlaying] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<RenderInfo | null>(null);
   useEffect(() => { api.renders(id).then(setRenders).catch(() => setRenders([])); }, [id, version]);
   const stopping = job?.message === 'Cancelling…';
   const start = async () => {
@@ -499,14 +596,22 @@ export function RendersPanel({ id, job, canRender, version, updated, defaultFps 
     }
   };
   const remove = async (r: RenderInfo) => {
-    if (!window.confirm('Delete this video and its subtitles?')) return;
+    setConfirmRemove(null);
     await api.deleteRender(id, r.id);
     setRenders((x) => x?.filter((y) => y.id !== r.id) ?? null);
+    toast('Video deleted.');
   };
   return (
     <>
       <div className="pane-head"><h2>Videos</h2></div>
       <p className="pane-sub">Rendered on this computer with lossless PNG frames. You can keep editing meanwhile.</p>
+      {!canRender && (
+        <div className="note note-error" style={{ marginBottom: 12, alignItems: 'center' }}>
+          <Icon name="error" size={16} />
+          <span className="grow">Fix blocking errors before rendering.</span>
+          {onGoCheck && <Button small onClick={onGoCheck}>Open Check</Button>}
+        </div>
+      )}
       <div className="render-box">
         <div className="field">Resolution
           <Seg value={height} onChange={setHeight} label="Resolution" options={[{ value: 720, label: '720p' }, { value: 1080, label: '1080p' }, { value: 2160, label: '4K' }]} />
@@ -558,12 +663,17 @@ export function RendersPanel({ id, job, canRender, version, updated, defaultFps 
                     </a>
                   ))}
                   <div className="grow" />
-                  <Button small variant="ghost" icon="trash" tip="Delete video" className="tip-left" onClick={() => remove(r)} />
+                  <Button small variant="ghost" icon="trash" tip="Delete video" className="tip-left" onClick={() => setConfirmRemove(r)} />
                 </div>
               </div>
             </div>
           ))}
         </div>
+      )}
+      {confirmRemove && (
+        <ConfirmModal title="Delete video" danger confirmLabel="Delete video"
+          message="Delete this rendered video along with its subtitles and audio files? This cannot be undone."
+          onConfirm={() => remove(confirmRemove)} onCancel={() => setConfirmRemove(null)} />
       )}
     </>
   );

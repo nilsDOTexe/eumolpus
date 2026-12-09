@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { editBody } from './api';
-import { fixedNarration, layoutMessage } from './Panels';
+import { Clock } from './clock';
+import { applyAllFixes, fixedNarration, layoutMessage } from './Panels';
 import { termsCache } from './termsCache';
 import { labelRoom, selectionStart } from './Timeline';
 import type { Timeline } from './types';
@@ -53,5 +54,32 @@ describe('check panel (voice C1, layout F7)', () => {
     expect(layoutMessage({ slide: 0, key: 1, label: 'fine print', kind: 'small', size: 14 }, tl)).toContain('14 px');
     expect(layoutMessage({ slide: 0, key: 1, label: 'x', kind: 'edge' }, tl)).toContain('edge');
     expect(layoutMessage({ slide: 0, key: 1, label: 'x', kind: 'outside' }, tl)).toContain('1920×1080');
+  });
+  it('applies multiple non-overlapping fixes on a slide safely from right to left', () => {
+    const multi = { size: [1920, 1080], slides: [{ index: 0, narration: 'It weighs 1,5 kg and costs 2,5 EUR.' }] } as unknown as Timeline;
+    const issues = [
+      { level: 'warning' as const, message: 'a', slide: 1, line: 1, key: null, fix: { start: 10, end: 13, text: '1.5' } },
+      { level: 'warning' as const, message: 'b', slide: 1, line: 1, key: null, fix: { start: 27, end: 30, text: '2.5' } },
+      { level: 'warning' as const, message: 'overlap', slide: 1, line: 1, key: null, fix: { start: 28, end: 31, text: 'BAD' } },
+    ];
+    expect(applyAllFixes(multi, issues)).toEqual([{ slide: 0, text: 'It weighs 1.5 kg and costs 2.5 EUR.' }]);
+  });
+});
+
+describe('clock playback rate and mute', () => {
+  it('clamps playback rate, toggles mute, and syncs audio element', () => {
+    const clock = new Clock();
+    const fakeAudio = { playbackRate: 1, muted: false, onended: null, currentTime: 0, pause() {} } as unknown as HTMLAudioElement;
+    clock.setAudio(fakeAudio);
+    clock.setPlaybackRate(1.5);
+    expect(clock.playbackRate).toBe(1.5);
+    expect(fakeAudio.playbackRate).toBe(1.5);
+    clock.setPlaybackRate(10);
+    expect(clock.playbackRate).toBe(3);
+    clock.toggleMute();
+    expect(clock.muted).toBe(true);
+    expect(fakeAudio.muted).toBe(true);
+    clock.toggleMute();
+    expect(clock.muted).toBe(false);
   });
 });

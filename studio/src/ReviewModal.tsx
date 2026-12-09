@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Clock } from './clock';
+import { PLAYBACK_RATES, type Clock } from './clock';
 import { useClock } from './clock';
 import { Preview } from './Preview';
 import { fmtTime, slideAt, wordAt } from './timelineMath';
 import type { ReviewNote, Timeline } from './types';
-import { Button } from './ui';
+import { Button, ConfirmModal } from './ui';
 
 const NOTES_PREFIX = 'eumolpus.notes.';
 
@@ -41,11 +41,20 @@ export function ReviewModal({ lessonId, version, tl, clock, notes, onChangeNotes
 }) {
   const [draft, setDraft] = useState('');
   const [adding, setAdding] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const t = useClock(clock, (c) => c.t);
   const playing = useClock(clock, (c) => c.playing);
+  const rate = useClock(clock, (c) => c.playbackRate);
+  const muted = useClock(clock, (c) => c.muted);
   const curIdx = slideAt(tl, t);
   const slide = tl.slides[curIdx] ?? tl.slides[0];
+  const cycleRate = () => {
+    const idx = PLAYBACK_RATES.indexOf(rate as (typeof PLAYBACK_RATES)[number]);
+    clock.setPlaybackRate(PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length]);
+  };
 
   const startNote = () => {
     if (clock.playing) clock.pause();
@@ -81,18 +90,29 @@ export function ReviewModal({ lessonId, version, tl, clock, notes, onChangeNotes
     onChangeNotes(notes.filter((n) => n.id !== id));
   };
 
+  const commitEditNote = (id: string) => {
+    const trimmed = editText.trim();
+    if (trimmed) onChangeNotes(notes.map((n) => (n.id === id ? { ...n, text: trimmed } : n)));
+    setEditingId(null);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest('input, textarea')) return;
+      if ((e.target as HTMLElement)?.closest('input, textarea') || document.querySelector('.modal')) return;
       if (e.key === 'Escape') { e.preventDefault(); onClose(); }
       else if (e.key === ' ') { e.preventDefault(); clock.toggle(); }
       else if (e.key === 'm' || e.key === 'M') { e.preventDefault(); startNote(); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); clock.seek(clock.t - (e.shiftKey ? 5 : 1)); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); clock.seek(clock.t + (e.shiftKey ? 5 : 1)); }
+      else if (e.key === 'PageUp' || e.key === 'PageDown') {
+        e.preventDefault();
+        const next = slideAt(tl, clock.t) + (e.key === 'PageDown' ? 1 : -1);
+        if (tl.slides[next]) clock.seek(tl.slides[next].start);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [clock, onClose]);
+  }, [clock, onClose, tl]);
 
   const openCount = notes.filter((n) => !n.done).length;
 
@@ -115,12 +135,31 @@ export function ReviewModal({ lessonId, version, tl, clock, notes, onChangeNotes
           <Preview lessonId={lessonId} version={version} size={tl.size} clock={clock}
             selectedKey={null} onSelect={() => {}} onReport={() => {}} />
           <div className="review-controls">
-            <Button small variant="ghost" icon={playing ? 'pause' : 'play'} onClick={() => clock.toggle()} />
+            <Button small variant="ghost" icon={playing ? 'pause' : 'play'} tip={playing ? 'Pause · Space' : 'Play · Space'} className="tip-up" onClick={() => clock.toggle()} />
+            <Button small variant="ghost" icon="prev" tip="Previous slide · PgUp" className="tip-up"
+              onClick={() => clock.seek(tl.slides[Math.max(0, (clock.t - tl.slides[curIdx].start > 0.5 ? curIdx : curIdx - 1))].start)} />
+            <Button small variant="ghost" icon="next" tip="Next slide · PgDn" className="tip-up" disabled={!tl.slides[curIdx + 1]}
+              onClick={() => tl.slides[curIdx + 1] && clock.seek(tl.slides[curIdx + 1].start)} />
             <span className="mono">{fmtTime(t)}</span>
-            <input type="range" className="review-scrub" min={0} max={Math.max(tl.duration, 0.01)} step={0.05}
-              value={Math.min(t, tl.duration)} aria-label="Seek video"
-              onChange={(e) => clock.seek(Number(e.target.value))} />
+            <div className="review-scrub-wrap">
+              <div className="review-markers" aria-hidden="true">
+                {tl.slides.slice(1).map((s) => (
+                  <span key={`sl-${s.number}`} className="review-slide-tick" style={{ left: `${(s.start / Math.max(tl.duration, 0.01)) * 100}%` }} />
+                ))}
+                {notes.map((n) => (
+                  <button key={n.id} type="button" className={`review-note-pin${n.done ? ' done' : ''}`}
+                    style={{ left: `${Math.min(100, (n.time / Math.max(tl.duration, 0.01)) * 100)}%` }}
+                    title={`Slide ${n.slide} (${fmtTime(n.time)}): ${n.text}`}
+                    onClick={() => clock.seek(n.time)} />
+                ))}
+              </div>
+              <input type="range" className="review-scrub" min={0} max={Math.max(tl.duration, 0.01)} step={0.05}
+                value={Math.min(t, tl.duration)} aria-label="Seek video"
+                onChange={(e) => clock.seek(Number(e.target.value))} />
+            </div>
             <span className="mono muted">{fmtTime(tl.duration)}</span>
+            <Button small variant="ghost" className="tip-up rate-btn" tip="Preview playback speed" onClick={cycleRate}>{rate}×</Button>
+            <Button small variant="ghost" icon={muted ? 'mute' : 'volume'} className="tip-up" tip={muted ? 'Unmute' : 'Mute'} onClick={() => clock.toggleMute()} />
             <Button small variant="primary" icon="pen" onClick={startNote}>Add note (M)</Button>
           </div>
           {adding && (
@@ -143,7 +182,7 @@ export function ReviewModal({ lessonId, version, tl, clock, notes, onChangeNotes
             <span className="muted">{openCount} open</span>
             <div className="grow" />
             {notes.length > 0 && (
-              <button type="button" className="link-btn" onClick={() => { if (window.confirm('Clear all review notes for this lesson?')) onChangeNotes([]); }}>Clear</button>
+              <button type="button" className="link-btn" onClick={() => setConfirmClear(true)}>Clear</button>
             )}
           </div>
           {notes.length === 0 ? (
@@ -158,9 +197,21 @@ export function ReviewModal({ lessonId, version, tl, clock, notes, onChangeNotes
                       Slide {n.slide} · {fmtTime(n.time)}
                     </button>
                     <div className="grow" />
+                    <button type="button" className="review-edit-btn" aria-label="Edit note" title="Edit note"
+                      onClick={() => { setEditingId(n.id); setEditText(n.text); }}>✎</button>
                     <button type="button" className="review-del" aria-label="Delete note" onClick={() => removeNote(n.id)}>×</button>
                   </div>
-                  <p className="review-note-text">{n.text}</p>
+                  {editingId === n.id ? (
+                    <input autoFocus className="review-note-edit" value={editText} aria-label="Edit review note"
+                      onChange={(e) => setEditText(e.target.value)}
+                      onBlur={() => commitEditNote(n.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); commitEditNote(n.id); }
+                        if (e.key === 'Escape') { e.preventDefault(); setEditingId(null); }
+                      }} />
+                  ) : (
+                    <p className="review-note-text" title="Click to edit" onClick={() => { setEditingId(n.id); setEditText(n.text); }}>{n.text}</p>
+                  )}
                   {n.quote && <small className="muted">“…{n.quote}…”</small>}
                 </li>
               ))}
@@ -168,6 +219,12 @@ export function ReviewModal({ lessonId, version, tl, clock, notes, onChangeNotes
           )}
         </aside>
       </div>
+      {confirmClear && (
+        <ConfirmModal title="Clear review notes" danger confirmLabel="Clear all"
+          message="Remove all review notes for this lesson? This cannot be undone."
+          onConfirm={() => { onChangeNotes([]); setConfirmClear(false); }}
+          onCancel={() => setConfirmClear(false)} />
+      )}
     </div>
   );
 }

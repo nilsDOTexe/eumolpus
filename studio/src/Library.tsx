@@ -5,9 +5,10 @@ import { navigate } from './nav';
 import { SettingsDialog } from './Settings';
 import { fmtTime } from './timelineMath';
 import type { LessonSummary } from './types';
-import { Button, Icon, MenuItem, Popover, Progress, Seg, Spinner, ThemeButton, timeAgo, toast } from './ui';
+import { Button, ConfirmModal, Icon, MenuItem, Popover, Progress, Seg, Spinner, ThemeButton, timeAgo, toast } from './ui';
 
 type Filter = 'all' | 'rendered' | 'unrendered' | 'working';
+export type SortKey = 'recent' | 'title' | 'duration';
 
 /** Where a lesson stands: being worked on, rendered (and whether it changed since), or not rendered yet. */
 export function lessonStatus(l: LessonSummary): 'working' | 'rendered' | 'changed' | 'unrendered' {
@@ -28,6 +29,13 @@ export function filterLessons(lessons: LessonSummary[], filter: Filter, query: s
   });
 }
 
+export function sortLessons(lessons: LessonSummary[], sort: SortKey): LessonSummary[] {
+  const list = [...lessons];
+  if (sort === 'title') return list.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+  if (sort === 'duration') return list.sort((a, b) => (b.duration ?? -1) - (a.duration ?? -1) || b.updated - a.updated);
+  return list.sort((a, b) => b.updated - a.updated);
+}
+
 const open = (l: LessonSummary) => navigate(`/lesson/${encodeURIComponent(l.id)}`);
 
 export function Library() {
@@ -37,7 +45,9 @@ export function Library() {
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; lesson: LessonSummary } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<LessonSummary | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [sort, setSort] = useState<SortKey>('recent');
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -73,10 +83,10 @@ export function Library() {
   };
 
   const remove = async (l: LessonSummary) => {
-    setMenu(null);
-    if (!window.confirm(`Delete "${l.title}" with all its videos? This cannot be undone.`)) return;
+    setConfirmDelete(null);
     try {
       await api.remove(l.id);
+      toast(`Deleted “${l.title}”.`);
       load();
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -92,9 +102,9 @@ export function Library() {
       working: filterLessons(all, 'working', '').length,
     };
   }, [lessons]);
-  const shown = lessons ? filterLessons(lessons, filter, query) : [];
+  const shown = useMemo(() => (lessons ? sortLessons(filterLessons(lessons, filter, query), sort) : []), [lessons, filter, query, sort]);
   const total = (lessons ?? []).reduce((t, l) => t + (l.duration ?? 0), 0);
-  const recent = lessons?.[0];
+  const recent = useMemo(() => (lessons?.length ? sortLessons(lessons, 'recent')[0] : undefined), [lessons]);
   const pick = () => input.current?.click();
 
   return (
@@ -132,7 +142,11 @@ export function Library() {
               <Icon name="search" size={15} />
               <input ref={search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search lessons"
                 onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur(); } }} />
-              <span className="kbd">/</span>
+              {query ? (
+                <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { setQuery(''); search.current?.focus(); }}>
+                  <Icon name="close" size={13} />
+                </button>
+              ) : <span className="kbd">/</span>}
             </label>
           )}
           <Button variant="primary" icon="plus" disabled={busy} onClick={pick}>{busy ? 'Importing…' : 'Import lesson'}</Button>
@@ -159,6 +173,16 @@ export function Library() {
               <div className="lib-bar">
                 <h2>All lessons</h2>
                 <div className="grow" />
+                {lessons.length > 1 && (
+                  <label className="lib-sort" title="Sort lessons">
+                    <Icon name="sort" size={14} />
+                    <select value={sort} aria-label="Sort lessons" onChange={(e) => setSort(e.target.value as SortKey)}>
+                      <option value="recent">Recently edited</option>
+                      <option value="title">Title A–Z</option>
+                      <option value="duration">Longest first</option>
+                    </select>
+                  </label>
+                )}
                 <Seg value={filter} onChange={setFilter} label="Show" options={[
                   { value: 'all', label: `All · ${counts.all}` },
                   { value: 'rendered', label: `Rendered · ${counts.rendered}` },
@@ -206,13 +230,21 @@ export function Library() {
           </>
         )}
       </main>
-      {dragging && <div className="drop-overlay"><Icon name="upload" size={40} /><span>Drop to import</span></div>}
+      {dragging && <div className="drop-overlay"><Icon name="upload" size={40} /><span>Drop .html or .zip to import</span></div>}
       {menu && (
         <Popover x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+          <MenuItem onClick={() => { open(menu.lesson); setMenu(null); }}>Open editor</MenuItem>
+          <div className="menu-sep" />
           <MenuItem onClick={() => { window.location.href = urls.download(menu.lesson.id); setMenu(null); }}>Download HTML</MenuItem>
           <MenuItem onClick={() => { window.location.href = urls.download(menu.lesson.id, true); setMenu(null); }}>Download as zip</MenuItem>
-          <MenuItem danger onClick={() => remove(menu.lesson)}>Delete…</MenuItem>
+          <div className="menu-sep" />
+          <MenuItem danger onClick={() => { setConfirmDelete(menu.lesson); setMenu(null); }}>Delete…</MenuItem>
         </Popover>
+      )}
+      {confirmDelete && (
+        <ConfirmModal title="Delete lesson" danger confirmLabel="Delete lesson"
+          message={<>Delete <strong>{confirmDelete.title}</strong> and all of its rendered videos? This cannot be undone.</>}
+          onConfirm={() => remove(confirmDelete)} onCancel={() => setConfirmDelete(null)} />
       )}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
     </div>

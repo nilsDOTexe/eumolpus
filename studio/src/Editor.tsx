@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, urls } from './api';
-import { Clock, useClock } from './clock';
+import { Clock, PLAYBACK_RATES, useClock } from './clock';
 import { useServerEvents, type Speaking } from './events';
 import { navigate } from './nav';
 import { CheckPanel, HistoryPanel, Inspector, NarrationPanel, PronunciationDialog, RendersPanel, UploadDialog } from './Panels';
 import { ExportDialog } from './ExportDialog';
 import { Preview } from './Preview';
 import { ReviewModal, loadReviewNotes, saveReviewNotes } from './ReviewModal';
+import { SettingsDialog } from './Settings';
+import { ShortcutsModal } from './ShortcutsModal';
 import { SlideStrip, slideFlags } from './SlideStrip';
 import { TermsPanel } from './Terms';
 import { termsCache } from './termsCache';
@@ -14,7 +16,7 @@ import { Timeline, type Selection } from './Timeline';
 import { fmtTime, slideAt } from './timelineMath';
 import type { AnimElement, CssAnimation, EditCommand, Job, LayoutIssue, LessonState, ReviewNote, SlideTimeline, Term, UploadDiff } from './types';
 import { EFFECTS, MARK_STYLES } from './types';
-import { Button, Elapsed, Icon, Remaining, SmoothProgress, Spinner, ThemeButton, toast } from './ui';
+import { Button, ConfirmModal, Elapsed, Icon, Remaining, SmoothProgress, Spinner, ThemeButton, toast } from './ui';
 
 type Tab = 'edit' | 'words' | 'check' | 'renders' | 'history';
 
@@ -63,6 +65,29 @@ export function Editor({ id }: { id: string }) {
   const [say, setSay] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [layout, setLayout] = useState<{ sideW: number | null; tlH: number | null; stripCollapsed: boolean }>(() => {
+    try {
+      const raw = localStorage.getItem('eumolpus.layout');
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          sideW: typeof p.sideW === 'number' ? p.sideW : null,
+          tlH: typeof p.tlH === 'number' ? p.tlH : null,
+          stripCollapsed: !!p.stripCollapsed,
+        };
+      }
+    } catch { /* ignore storage errors */ }
+    return { sideW: null, tlH: null, stripCollapsed: false };
+  });
+  const saveLayout = useCallback((next: { sideW: number | null; tlH: number | null; stripCollapsed: boolean }) => {
+    setLayout(next);
+    try { localStorage.setItem('eumolpus.layout', JSON.stringify(next)); } catch { /* ignore */ }
+  }, []);
   const [reviewNotes, setReviewNotesState] = useState<ReviewNote[]>(() => loadReviewNotes(id));
   const [inlineTerms, setInlineTerms] = useState<Term[]>(() => termsCache.get(id)?.terms ?? []);
   const [version, setVersion] = useState(0); // bumps when renders/history should reload
@@ -70,7 +95,73 @@ export function Editor({ id }: { id: string }) {
     setReviewNotesState(next);
     saveReviewNotes(id, next);
   }, [id]);
-  useEffect(() => { setReviewNotesState(loadReviewNotes(id)); }, [id]);
+  useEffect(() => { setReviewNotesState(loadReviewNotes(id)); setDrafts({}); }, [id]);
+
+  const setSlideDraft = useCallback((slideIndex: number, text: string | null) => {
+    setDrafts((prev) => {
+      if (text === null) {
+        if (!(slideIndex in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[slideIndex];
+        return copy;
+      }
+      return { ...prev, [slideIndex]: text };
+    });
+  }, []);
+  const dirtySlideIndices = useMemo(() => Object.keys(drafts).map(Number).sort((a, b) => a - b), [drafts]);
+  const dirtySet = useMemo(() => new Set(dirtySlideIndices), [dirtySlideIndices]);
+  const hasUnsavedDrafts = dirtySlideIndices.length > 0;
+
+  useEffect(() => {
+    if (!hasUnsavedDrafts) return;
+    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [hasUnsavedDrafts]);
+
+  const goLibrary = () => {
+    if (hasUnsavedDrafts) setConfirmLeave(true);
+    else navigate('/');
+  };
+
+  const startResizeSide = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = layout.sideW ?? 384;
+    const move = (ev: PointerEvent) => {
+      const nextW = Math.round(Math.max(290, Math.min(580, startW + (startX - ev.clientX))));
+      setLayout((l) => ({ ...l, sideW: nextW }));
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const nextW = Math.round(Math.max(290, Math.min(580, startW + (startX - ev.clientX))));
+      saveLayout({ ...layout, sideW: nextW });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const startResizeTimeline = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const tlEl = (e.currentTarget as HTMLElement).parentElement;
+    const startH = layout.tlH ?? tlEl?.getBoundingClientRect().height ?? 290;
+    const move = (ev: PointerEvent) => {
+      const nextH = Math.round(Math.max(180, Math.min(window.innerHeight * 0.62, startH + (startY - ev.clientY))));
+      setLayout((l) => ({ ...l, tlH: nextH }));
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      const nextH = Math.round(Math.max(180, Math.min(window.innerHeight * 0.62, startH + (startY - ev.clientY))));
+      saveLayout({ ...layout, tlH: nextH });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   const [loop, setLoopState] = useState<[number, number] | null>(null);
   const clock = useMemo(() => new Clock(), []);
   const audio = useRef<HTMLAudioElement>(null);
@@ -225,9 +316,12 @@ export function Editor({ id }: { id: string }) {
         setSelection(null); setSelectedKey(null);
         return;
       }
-      if (el.closest('input, textarea, select, [contenteditable]') || document.querySelector('.modal')) return;
+      if (el.closest('input, textarea, select, [contenteditable]') || document.querySelector('.modal, .review-overlay')) return;
       const mod = e.ctrlKey || e.metaKey;
       if (e.key === ' ') { e.preventDefault(); clock.toggle(); }
+      else if (e.key === '?') { e.preventDefault(); setShortcutsOpen(true); }
+      else if (e.key === '[') { e.preventDefault(); saveLayout({ ...layout, stripCollapsed: !layout.stripCollapsed }); }
+      else if ((e.key === 'm' || e.key === 'M') && !mod) { e.preventDefault(); clock.toggleMute(); }
       else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); step(e.shiftKey ? 1 : -1); }
       else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); step(1); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selection?.kind === 'pause') {
@@ -249,7 +343,7 @@ export function Editor({ id }: { id: string }) {
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [clock, step, edit, selection, tl]);
+  }, [clock, step, edit, selection, tl, layout, saveLayout]);
 
   const current = useClock(clock, (c) => (tl ? slideAt(tl, c.t) : 0));
   // Unified live narration status: identical whether triggered in this tab, in another tab, via Words, or after a page reload.
@@ -325,11 +419,35 @@ export function Editor({ id }: { id: string }) {
   const selEl = selection?.kind === 'element' && tl ? tl.slides[selection.slide]?.elements.find((e) => e.key === selection.key) ?? null : null;
   const selSlide = selection?.kind === 'element' && tl ? tl.slides[selection.slide] : null;
 
+  const editorGridStyle = useMemo((): React.CSSProperties | undefined => {
+    if (!layout.stripCollapsed && layout.sideW === null && layout.tlH === null) return undefined;
+    const style: React.CSSProperties = {};
+    if (layout.stripCollapsed || layout.sideW !== null) {
+      const left = layout.stripCollapsed ? '48px' : '216px';
+      const right = layout.sideW !== null ? `${layout.sideW}px` : '384px';
+      style.gridTemplateColumns = `${left} minmax(0, 1fr) ${right}`;
+    }
+    if (layout.tlH !== null) {
+      style.gridTemplateRows = `minmax(0, 1fr) ${layout.tlH}px`;
+    }
+    return style;
+  }, [layout]);
+
   return (
-    <div className="editor">
+    <div className="editor"
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDraggingFile(true); } }}
+      onDragLeave={(e) => { if (!e.relatedTarget || !(e.currentTarget as Node).contains(e.relatedTarget as Node)) setDraggingFile(false); }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDraggingFile(false);
+        const f = e.dataTransfer.files[0];
+        if (f && /\.(html?|zip)$/i.test(f.name)) chooseUpload(f);
+        else if (f) toast('Drop an .html lesson file or a .zip package.', 'error');
+      }}>
       <header className="topbar">
         <div className="tb-left">
-          <Button icon="back" variant="ghost" tip="All lessons" onClick={() => navigate('/')} />
+          <Button icon="back" variant="ghost" tip="All lessons" onClick={goLibrary} />
           <div className="title-block">
             <h1 title={state.meta.title}>{state.meta.title}</h1>
             {activity ? (
@@ -372,9 +490,11 @@ export function Editor({ id }: { id: string }) {
       </header>
 
       {tl ? (
-        <div className="editor-body">
+        <div className="editor-body" style={editorGridStyle}>
           <SlideStrip lessonId={id} tl={tl} state={state} flags={flags} clock={clock} current={current} thumbs={state.slideThumbs}
-            busy={busy} onPick={goToSlide} onTransition={(i) => { select({ kind: 'slide', slide: i }); }} onEdit={edit} />
+            busy={busy} onPick={goToSlide} onTransition={(i) => { select({ kind: 'slide', slide: i }); }} onEdit={edit}
+            dirtySlides={dirtySet} collapsed={layout.stripCollapsed}
+            onToggleCollapse={() => saveLayout({ ...layout, stripCollapsed: !layout.stripCollapsed })} />
 
           <section className="panel stage" aria-label="Preview">
             <div className="stage-canvas" ref={previewBox}>
@@ -382,7 +502,7 @@ export function Editor({ id }: { id: string }) {
                 onSelect={pickInPreview} onReport={setReport}
                 onSaveText={(key, text) => { void edit({ op: 'setElementText', key, text }); }}
                 toolbar={!playing && selectedKey !== null && selSlide
-                  ? <ElementTools el={selEl} slide={selSlide} onEdit={edit} onClose={() => select(null)} /> : null} />
+                  ? <ElementTools el={selEl} slide={selSlide} clock={clock} onEdit={edit} onClose={() => select(null)} /> : null} />
             </div>
             <div className="stage-bar">
               <StageCrumb clock={clock} slide={tl.slides[current]} />
@@ -407,26 +527,42 @@ export function Editor({ id }: { id: string }) {
           </section>
 
           <aside className="panel side" aria-label={tab}>
+            <div className="splitter-v" role="separator" aria-orientation="vertical" aria-label="Resize panel"
+              title="Drag to resize · Double-click to reset"
+              onPointerDown={startResizeSide}
+              onDoubleClick={() => saveLayout({ ...layout, sideW: null })} />
             <div className="side-body">
               {tab === 'edit' && slide && (
                 <>
                   {selection && selection.kind !== 'slide' && selection.kind !== 'words' && (
-                    <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} busy={speaking} />
+                    <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} busy={speaking} clock={clock} />
                   )}
                   <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} speaking={speaking} element={selEl}
-                    terms={inlineTerms} onPronounce={(w) => setSay(w)} />
-                  <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults busy={speaking} />
+                    terms={inlineTerms} onPronounce={(w) => setSay(w)}
+                    draftValue={drafts[slide.index]} onDraftChange={setSlideDraft}
+                    otherDirtySlides={dirtySlideIndices.filter((i) => i !== slide.index)}
+                    onJumpSlide={goToSlide} />
+                  <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults busy={speaking} clock={clock} />
                 </>
               )}
               {tab === 'words' && <TermsPanel lessonId={id} voice={tl.slides[0]?.voice ?? 'af_heart'} version={tl.inputs}
+                onOpenSettings={() => setSettingsOpen(true)}
                 onGo={(n) => { if (tl.slides[n - 1]) clock.seek(tl.slides[n - 1].start + Math.min(1, tl.slides[n - 1].duration / 2)); }} />}
               {tab === 'check' && <CheckPanel issues={state.issues} layout={report.layout} tl={tl} onTerms={() => setTab('words')}
-                onFix={(slideIndex, text) => { void edit({ op: 'setNarration', slide: slideIndex, text }); }} onGo={(s, key) => {
+                onFix={(slideIndex, text) => { void edit({ op: 'setNarration', slide: slideIndex, text }); }}
+                onFixAll={async (rewrites) => {
+                  for (const rw of rewrites) {
+                    const ok = await edit({ op: 'setNarration', slide: rw.slide, text: rw.text });
+                    if (!ok) break;
+                  }
+                }}
+                onGo={(s, key) => {
                 if (s && tl.slides[s - 1]) clock.seek(tl.slides[s - 1].start + Math.min(1, tl.slides[s - 1].duration / 2));
                 if (key !== null) pickInPreview(key);
               }} />}
-              {tab === 'renders' && <RendersPanel id={id} job={renderJob} canRender={errors === 0} version={version} updated={state.meta.updated} defaultFps={state.fps ?? 30} />}
+              {tab === 'renders' && <RendersPanel id={id} job={renderJob} canRender={errors === 0} version={version} updated={state.meta.updated} defaultFps={state.fps ?? 30} onGoCheck={() => setTab('check')} />}
               {tab === 'history' && <HistoryPanel id={id} version={version} onRestore={(vid) => {
+                setDrafts({});
                 process({ label: `Restoring version ${vid}…`, speaking: true, slide: null }, () => api.restore(id, vid),
                   () => `Restored version ${vid}`);
               }} />}
@@ -434,9 +570,13 @@ export function Editor({ id }: { id: string }) {
           </aside>
 
           <div className="panel timeline-row">
+            <div className="splitter-h" role="separator" aria-orientation="horizontal" aria-label="Resize timeline"
+              title="Drag to resize timeline · Double-click to reset"
+              onPointerDown={startResizeTimeline}
+              onDoubleClick={() => saveLayout({ ...layout, tlH: null })} />
             <Timeline tl={tl} peaks={peaks} clock={clock} selection={selection} onSelect={select} onEdit={edit}
               css={report.css} selectedKey={selectedKey} loop={loop} setLoop={setLoop} thumbs={state.slideThumbs} lessonId={id} flags={flags}
-              wordToSay={(s, w) => setSay(tl.slides[s].words[w].text)} />
+              wordToSay={(s, w) => setSay(tl.slides[s].words[w].text)} onHelp={() => setShortcutsOpen(true)} />
           </div>
         </div>
       ) : (
@@ -462,12 +602,21 @@ export function Editor({ id }: { id: string }) {
           {state.issues.filter((i) => i.level === 'error').length > 0 && <div style={{ width: 'min(520px, 100%)' }}><CheckPanel issues={state.issues} layout={[]} tl={null} onGo={() => null} /></div>}
         </div>
       )}
-      {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setState(s); setNarrateJob(anchorJob(s.narrating)); setVersion((v) => v + 1); }} />}
+      {draggingFile && <div className="drop-overlay"><Icon name="upload" size={40} /><span>Drop .html or .zip to upload a new version</span></div>}
+      {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setDrafts({}); setState(s); setNarrateJob(anchorJob(s.narrating)); setVersion((v) => v + 1); }} />}
       {exporting && <ExportDialog id={id} state={state} layout={report.layout} notes={reviewNotes} onClose={() => setExporting(false)} />}
       {reviewOpen && tl && (
         <ReviewModal lessonId={id} version={tl.inputs} tl={tl} clock={clock}
           notes={reviewNotes} onChangeNotes={setReviewNotes}
           onExport={() => setExporting(true)} onClose={() => setReviewOpen(false)} />
+      )}
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+      {confirmLeave && (
+        <ConfirmModal title="Unsaved narration edits" danger confirmLabel="Discard & leave" cancelLabel="Stay"
+          message={<>You have unapplied narration edits on {dirtySlideIndices.map((i) => `Slide ${i + 1}`).join(', ')}. Leave without applying them?</>}
+          onConfirm={() => { setConfirmLeave(false); setDrafts({}); navigate('/'); }}
+          onCancel={() => setConfirmLeave(false)} />
       )}
       {say && slide && <PronunciationDialog lessonId={id} word={say} voice={slide.voice} onClose={() => setSay(null)} />}
     </div>
@@ -502,8 +651,14 @@ function Player({ clock, tl, current, playing, loop, setLoop }: {
   loop: [number, number] | null; setLoop: (r: [number, number] | null) => void;
 }) {
   const t = useClock(clock, (c) => Math.floor(c.t * 10) / 10);
+  const rate = useClock(clock, (c) => c.playbackRate);
+  const muted = useClock(clock, (c) => c.muted);
   const s = tl.slides[current];
   const looping = !!loop && !!s && Math.abs(loop[0] - s.start) < 0.01 && Math.abs(loop[1] - (s.start + s.duration)) < 0.01;
+  const cycleRate = () => {
+    const idx = PLAYBACK_RATES.indexOf(rate as (typeof PLAYBACK_RATES)[number]);
+    clock.setPlaybackRate(PLAYBACK_RATES[(idx + 1) % PLAYBACK_RATES.length]);
+  };
   return (
     <div className="player">
       <Button icon={playing ? 'pause' : 'play'} variant="primary" className="play tip-up" tip={playing ? 'Pause · Space' : 'Play · Space'}
@@ -516,19 +671,23 @@ function Player({ clock, tl, current, playing, loop, setLoop }: {
         onClick={() => tl.slides[current + 1] && clock.seek(tl.slides[current + 1].start)} />
       <Button icon="repeat" variant="ghost" small className={`tip-up${looping ? ' on' : ''}`} tip={looping ? 'Stop looping' : 'Loop this slide'}
         aria-pressed={looping} onClick={() => setLoop(looping || !s ? null : [s.start, s.start + s.duration])} />
+      <span className="vs" />
+      <Button variant="ghost" small className={`tip-up rate-btn${rate !== 1 ? ' on' : ''}`} tip="Preview playback speed" onClick={cycleRate}>{rate}×</Button>
+      <Button icon={muted ? 'mute' : 'volume'} variant="ghost" small className={`tip-up${muted ? ' on' : ''}`} tip={muted ? 'Unmute · M' : 'Mute · M'}
+        aria-pressed={muted} onClick={() => clock.toggleMute()} />
     </div>
   );
 }
 
 /** Quick settings for the element selected in the preview. */
-function ElementTools({ el, slide, onEdit, onClose }: {
-  el: AnimElement | null; slide: SlideTimeline; onEdit: (cmd: EditCommand) => Promise<boolean>; onClose: () => void;
+function ElementTools({ el, slide, clock, onEdit, onClose }: {
+  el: AnimElement | null; slide: SlideTimeline; clock: Clock; onEdit: (cmd: EditCommand) => Promise<boolean>; onClose: () => void;
 }) {
   if (!el) {
     return (
       <>
         <span className="el-name">Selected</span>
-        <span className="el-at"><small>Not animated.</small>Click a word in the timeline to show it there.</span>
+        <span className="el-at"><small>Not animated.</small>Double-click text to edit, or click a word below to show it there.</span>
         <span className="vsep" />
         <Button icon="close" variant="ghost" small tip="Deselect · Esc" onClick={onClose} />
       </>
@@ -552,6 +711,10 @@ function ElementTools({ el, slide, onEdit, onClose }: {
             {MARK_STYLES.map((m) => <option key={m}>{m}</option>)}
           </select>
         </label>
+      )}
+      {enter && (
+        <Button icon="play" variant="ghost" small tip="Preview entrance"
+          onClick={() => clock.playSegment(Math.max(slide.start, enter.start - 0.35), Math.min(slide.start + slide.duration, enter.start + (enter.span ?? enter.duration) + 0.7))} />
       )}
       <span className="vsep" />
       <Button icon="close" variant="ghost" small tip="Deselect · Esc" onClick={onClose} />

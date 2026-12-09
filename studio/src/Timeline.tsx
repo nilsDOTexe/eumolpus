@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Clock } from './clock';
 import { useClock } from './clock';
-import { clickOrderOk, cueAnchor, dropCue, fmtTime, niceStep, packLanes, round2, stickyOffset } from './timelineMath';
+import { clickOrderOk, cueAnchor, dropCue, fmtTime, niceStep, packLanes, round2, slideAt, stickyOffset } from './timelineMath';
 import type { AnimElement, AnimEvent, CssAnimation, Cue, EditCommand, SlideTimeline, Timeline as TL } from './types';
 import { EFFECTS, MARK_STYLES, TRANSITIONS } from './types';
 import { useVoices } from './Settings';
@@ -31,7 +31,6 @@ export function selectionStart(tl: TL, sel: Selection): number | null {
 }
 /** Room an animation label takes on the timeline (it is cut off with … beyond 260 px). */
 const labelWidth = (label: string) => Math.min(260, label.length * 6 + 24);
-const HELP = 'Drag a cue onto a word (Alt: free) · drag bar ends for length · click a word for pauses, speed and pronunciation · Ctrl+wheel to zoom';
 
 type Drag =
   | { type: 'cue'; slide: number; cue: number; t: number; free: boolean }
@@ -48,7 +47,7 @@ type Menu = { x: number; y: number; body: 'cue' | 'pause' | 'words' | 'element' 
 /** Short name of a Kokoro voice for the timeline: "am_michael" -> "Michael". */
 const voiceName = (id: string) => (id.split('_')[1] ?? id).replace(/^./, (c) => c.toUpperCase());
 
-export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, selectedKey, wordToSay, loop, setLoop, thumbs, lessonId, flags }: {
+export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, selectedKey, wordToSay, loop, setLoop, thumbs, lessonId, flags, onHelp }: {
   tl: TL;
   loop: [number, number] | null;
   setLoop: (r: [number, number] | null) => void;
@@ -64,6 +63,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
   css: CssAnimation[];
   selectedKey: number | null;
   wordToSay: (slide: number, word: number) => void;
+  onHelp?: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -72,6 +72,7 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [free, setFree] = useState(false); // cues land between words instead of snapping to them
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
   const theme = useTheme();
   const fitted = useRef(false);
   const dragEnded = useRef(0); // a click right after a drag must not open a menu
@@ -143,6 +144,16 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
     setPps(Math.max(4, (el.clientWidth - LABEL_W - 40) / Math.max(tl.duration, 1)));
     el.scrollLeft = 0;
   }, [tl.duration]);
+  const fitSlide = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const idx = selection && 'slide' in selection ? selection.slide : slideAt(tl, clock.t);
+    const s = tl.slides[idx] ?? tl.slides[0];
+    if (!s) return;
+    const next = Math.max(12, Math.min(320, (el.clientWidth - LABEL_W - 48) / Math.max(s.duration, 0.5)));
+    setPps(next);
+    requestAnimationFrame(() => { el.scrollLeft = Math.max(0, s.start * next - 16); });
+  }, [tl, selection, clock]);
   useEffect(() => {
     if (!fitted.current && view.width > 100) {
       fitted.current = true;
@@ -177,9 +188,16 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
     const el = scroller.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - el.getBoundingClientRect().left);
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - el.getBoundingClientRect().left);
+      } else if (e.shiftKey && e.deltaY !== 0) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      } else if (e.deltaY !== 0 && e.deltaX === 0 && el.scrollHeight <= el.clientHeight + 2) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+      }
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
@@ -292,8 +310,9 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
         ]} />
         <Button icon="minus" small variant="ghost" tip="Zoom out" onClick={() => zoom(1 / 1.5, focusX())} />
         <Button icon="plus" small variant="ghost" tip="Zoom in" onClick={() => zoom(1.5, focusX())} />
-        <Button icon="fit" small variant="ghost" onClick={fit}>Fit</Button>
-        <Button icon="help" small variant="ghost" tip={HELP} className="tip-left" />
+        <Button icon="zoomSlide" small variant="ghost" tip="Zoom to current slide" onClick={fitSlide}>Slide</Button>
+        <Button icon="fit" small variant="ghost" tip="Fit entire lesson" onClick={fit}>Fit</Button>
+        <Button icon="help" small variant="ghost" tip="Shortcuts & tips · ?" className="tip-left" onClick={onHelp} />
       </div>
       <div className="timeline-scroll" ref={scroller} onScroll={onScroll}
         onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
@@ -317,10 +336,23 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               setMenu(null);
             }}>
             {/* ruler */}
-            <div className="tl-ruler" style={{ height: H.ruler }}>
+            <div className="tl-ruler" style={{ height: H.ruler }}
+              onPointerMove={(e) => setHoverTime(Math.max(0, Math.min(tl.duration, timeFromEvent(e))))}
+              onPointerLeave={() => setHoverTime(null)}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                clock.seek(timeFromEvent(e));
+                setDrag({ type: 'scrub' });
+                setMenu(null);
+              }}>
               {ticks.map((s) => (
                 <div key={s} className="tl-tick" style={{ left: X(s) }}><span>{fmtTime(s, step < 1)}</span></div>
               ))}
+              {hoverTime !== null && !drag && (
+                <div className="tl-hover-pill" style={{ left: X(hoverTime) }}>{fmtTime(hoverTime, true)}</div>
+              )}
             </div>
 
             {/* slides with lead-in / tail */}
@@ -519,8 +551,9 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
               );
             }))}
 
-            {/* slide boundaries and playhead */}
+            {/* slide boundaries, hover guide and playhead */}
             {tl.slides.map((s, i) => i > 0 && visible(s.start, s.start) ? <div key={`b${i}`} className="tl-boundary" style={{ left: X(s.start), top: H.ruler, height: total - H.ruler }} /> : null)}
+            {hoverTime !== null && !drag && <div className="tl-hover-line" style={{ left: X(hoverTime), top: H.ruler, height: total - H.ruler }} />}
             <div className="tl-playhead" style={{ left: X(t), height: total }}><span /></div>
           </div>
         </div>
@@ -724,13 +757,14 @@ function TimelineMenu({ menu, tl, selection, selectedKey, close, onEdit, wordToS
     return (
       <div className="menu">
         <div className="menu-title">“{range.from === range.to ? w.text : `${s.words[range.from].text} … ${s.words[range.to].text}`}”</div>
+        <div className="menu-sub">Timing & playback</div>
         <MenuItem onClick={() => run({ op: 'insertPause', slide: menu.slide, word: menu.index, seconds: 0.5 })}>Insert pause before (0.5 s)</MenuItem>
         <MenuItem onClick={() => run({ op: 'insertPause', slide: menu.slide, word: menu.index, seconds: 1 })}>Insert pause before (1 s)</MenuItem>
         {range.from === range.to && <MenuItem onClick={() => { close(); wordToSay(menu.slide, menu.index); }}>Pronunciation…</MenuItem>}
         <MenuItem onClick={() => { close(); setLoop([Math.max(s.start, s.words[range.from].start - 0.6), Math.min(s.start + s.duration, s.words[range.to].end + 0.6)]); }}>
-          Play {range.from === range.to ? 'around this word' : 'this passage'} in a loop</MenuItem>
+          Loop {range.from === range.to ? 'around this word' : 'this passage'}</MenuItem>
         <div className="menu-sep" />
-        <div className="menu-sub">Speed {range.from === range.to ? 'of this word' : 'of the selection'} <span className="muted">(Shift-click to select more)</span></div>
+        <div className="menu-sub">Speaking speed <span className="muted">(Shift-click for range)</span></div>
         <div className="menu-chips">
           {[0.8, 0.9, 1, 1.1, 1.2].map((v) => (
             <button key={v} type="button" className="chip" onClick={() => run({ op: 'setSpeed', slide: menu.slide, from: range.from, to: range.to, speed: v })}>{v.toFixed(1)}×</button>

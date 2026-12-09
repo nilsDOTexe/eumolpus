@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterLessons, lessonStatus } from './Library';
+import { filterLessons, lessonStatus, sortLessons } from './Library';
 import type { LessonSummary } from './types';
 
 const lesson = (id: string, over: Partial<LessonSummary> = {}): LessonSummary => ({
@@ -30,5 +30,19 @@ describe('filterLessons', () => {
     expect(filterLessons(all, 'all', 'SAFETY').map((l) => l.id)).toEqual(['forklift-safety', 'ladder-safety']);
     expect(filterLessons(all, 'rendered', 'safety').map((l) => l.id)).toEqual(['forklift-safety']);
     expect(filterLessons(all, 'all', 'nothing')).toEqual([]);
+  });
+});
+
+describe('sortLessons', () => {
+  const list = [
+    lesson('b-middle', { title: 'Bravo', updated: 200, duration: 15 }),
+    lesson('a-first', { title: 'Alpha', updated: 100, duration: 90 }),
+    lesson('c-last', { title: 'Charlie', updated: 300, duration: 45 }),
+  ];
+  it('sorts by recent, title, or duration without mutating input', () => {
+    expect(sortLessons(list, 'recent').map((l) => l.id)).toEqual(['c-last', 'b-middle', 'a-first']);
+    expect(sortLessons(list, 'title').map((l) => l.id)).toEqual(['a-first', 'b-middle', 'c-last']);
+    expect(sortLessons(list, 'duration').map((l) => l.id)).toEqual(['a-first', 'c-last', 'b-middle']);
+    expect(list[0].id).toBe('b-middle');
   });
 });

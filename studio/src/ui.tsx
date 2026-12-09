@@ -19,6 +19,7 @@ const paths: Record<string, ReactNode> = {
   error: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 16.5v.5" /></>,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   volume: <><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" /><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" /></>,
+  mute: <><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" /><path d="m16 9 5 6M21 9l-5 6" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a1 1 0 0 1 1-1h10" /></>,
   export: <><path d="M14 4h6v6" /><path d="M20 4 11 13" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
@@ -49,6 +50,12 @@ const paths: Record<string, ReactNode> = {
   camera: <><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><circle cx="12" cy="13" r="3.5" /></>,
   marker: <><path d="m9 11-6 6v3h9l3-3" /><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" /></>,
   grid: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
+  panelLeft: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
+  grip: <><circle cx="9" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none" /><circle cx="9" cy="17" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="17" r="1.2" fill="currentColor" stroke="none" /></>,
+  rotateCcw: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></>,
+  keyboard: <><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" /></>,
+  zoomSlide: <><rect x="4" y="6" width="16" height="12" rx="2" /><path d="M9 12h6M12 9v6" /></>,
+  sort: <><path d="M4 7h12M4 12h8M4 17h4M18 7v10M15 14l3 3 3-3" /></>,
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; size?: number }) {
@@ -188,6 +195,21 @@ export function Modal({ title, onClose, children, footer, wide }: {
   );
 }
 
+export function ConfirmModal({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false, onConfirm, onCancel }: {
+  title: string; message: ReactNode; confirmLabel?: string; cancelLabel?: string; danger?: boolean; onConfirm: () => void; onCancel: () => void;
+}) {
+  return (
+    <Modal title={title} onClose={onCancel}
+      footer={<>
+        <div className="grow" />
+        <Button onClick={onCancel}>{cancelLabel}</Button>
+        <Button variant={danger ? 'danger' : 'primary'} className={danger ? 'btn-danger-solid' : ''} autoFocus onClick={onConfirm}>{confirmLabel}</Button>
+      </>}>
+      <p style={{ margin: '4px 0', lineHeight: 1.55 }}>{message}</p>
+    </Modal>
+  );
+}
+
 // --- popover / context menu --------------------------------------------------------------------
 export function Popover({ x, y, onClose, children, className = '' }: {
   x: number; y: number; onClose: () => void; children: ReactNode; className?: string;
@@ -276,14 +298,16 @@ let toastId = 0;
 const toastListeners = new Set<(t: Toast[]) => void>();
 let toasts: Toast[] = [];
 
+export function dismissToast(id: number) {
+  toasts = toasts.filter((x) => x.id !== id);
+  toastListeners.forEach((l) => l(toasts));
+}
+
 export function toast(text: string, kind: 'info' | 'error' = 'info') {
   const t = { id: ++toastId, text, kind };
   toasts = [...toasts, t];
   toastListeners.forEach((l) => l(toasts));
-  setTimeout(() => {
-    toasts = toasts.filter((x) => x.id !== t.id);
-    toastListeners.forEach((l) => l(toasts));
-  }, kind === 'error' ? 7000 : 3500);
+  setTimeout(() => dismissToast(t.id), kind === 'error' ? 7000 : 3500);
 }
 
 export function Toasts() {
@@ -294,7 +318,15 @@ export function Toasts() {
   }, []);
   return (
     <div className="toasts" role="status">
-      {list.map((t) => <div key={t.id} className={`toast toast-${t.kind}`}><Icon name={t.kind === 'error' ? 'error' : 'checkCircle'} size={16} />{t.text}</div>)}
+      {list.map((t) => (
+        <div key={t.id} className={`toast toast-${t.kind}`} onClick={() => dismissToast(t.id)} title="Click to dismiss">
+          <Icon name={t.kind === 'error' ? 'error' : 'checkCircle'} size={16} />
+          <span>{t.text}</span>
+          <button type="button" className="toast-x" aria-label="Dismiss notification" onClick={(e) => { e.stopPropagation(); dismissToast(t.id); }}>
+            <Icon name="close" size={13} />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
