@@ -1,6 +1,7 @@
 """SlideSync command line.
 
     slidesync check   lesson.html          check structure, cues and files
+    slidesync review  lesson.html          director's tips (pacing, motion), storyboard, preview frames
     slidesync narrate lesson.html          speak it (cached) and write the timeline
     slidesync render  lesson.html -o out   narrate if needed, then render MP4 + subtitles
     slidesync serve                        start SlideSync Studio (the Docker image runs this)
@@ -51,6 +52,46 @@ def cmd_check(a) -> int:
             print(f"WARNING  {w}")
     print("CHECK OK" if res.ok else f"CHECK FAILED: {len(res.errors)} error(s)")
     return 0 if res.ok else 1
+
+
+def cmd_review(a) -> int:
+    from .check import check_file
+    from .review import estimate, review, storyboard
+
+    res = check_file(a.lesson)
+    for i in res.errors:
+        print(f"ERROR    {i}")
+    if not res.ok:
+        print(f"CHECK FAILED: {len(res.errors)} error(s); run slidesync check for details.")
+        return 1
+    if a.estimate:
+        from .lesson import read_lesson
+
+        lesson = read_lesson(a.lesson)
+        tl = estimate(lesson)
+    else:
+        p = _project(a.lesson)
+        lesson, tl = p.lesson(), p.narrate(engine())
+    if a.storyboard:
+        print("\n".join(storyboard(tl, lesson)))
+    tips = review(lesson, tl)
+    for i in tips:
+        print(f"TIP      {i}")
+    if a.preview:
+        from .preview import PreviewUnavailable, preview
+
+        try:
+            r = preview(lesson, tl, a.lesson.resolve().parent, a.preview)
+        except PreviewUnavailable as e:
+            print(f"PREVIEW UNAVAILABLE: {e}")
+            return 1
+        for w in r.errors:
+            print(f"ERROR    The runtime failed in the browser: {w}")
+        for w in r.layout:
+            print(f"WARNING  {w}")
+        print(f"preview: {len(r.sheets)} slide sheet(s) and {r.overview} in {a.preview}")
+    print(f"{len(tips)} tip(s)" + (" (timing estimated without a voice)" if a.estimate else ""))
+    return 0
 
 
 def cmd_narrate(a) -> int:
@@ -150,6 +191,12 @@ def main(argv=None) -> int:
     p.add_argument("--layout", action="store_true",
                    help="also open the lesson in the browser: text outside the slide, cut off, too small or at the edge")
     p.set_defaults(fn=cmd_check)
+    p = sub.add_parser("review", help="director's tips on pacing and motion, with a storyboard and preview frames")
+    p.add_argument("lesson", type=Path)
+    p.add_argument("--storyboard", action="store_true", help="print what appears when, with the words spoken")
+    p.add_argument("--preview", type=Path, metavar="DIR", help="write a contact sheet per slide and an overview")
+    p.add_argument("--estimate", action="store_true", help="estimate the timing instead of narrating with Kokoro")
+    p.set_defaults(fn=cmd_review)
     p = sub.add_parser("narrate", help="speak a lesson and write its timeline")
     p.add_argument("lesson", type=Path)
     p.set_defaults(fn=cmd_narrate)

@@ -30,7 +30,7 @@ jobs:
           npm test
       - name: "Python dependencies (without Kokoro/PyTorch: the tests use a fake voice)"
         run: |
-          pip install numpy huggingface_hub "fastapi>=0.110" "uvicorn>=0.29" python-multipart "playwright>=1.49" pytest httpx imageio-ffmpeg
+          pip install numpy huggingface_hub "fastapi>=0.110" "uvicorn>=0.29" python-multipart "playwright>=1.49" pytest httpx imageio-ffmpeg pillow
           pip install --no-deps -e .
           python -m playwright install --with-deps --only-shell chromium
       - name: Tests

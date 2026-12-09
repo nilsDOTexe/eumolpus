@@ -51,14 +51,26 @@ SlideSync keeps running in the background and starts again with Docker
 `compose.yaml` (in Explorer: `\\wsl$\<distro>\...\slidesync\data`). To keep them in your Windows
 user folder instead, start it with `SLIDESYNC_DATA=/mnt/c/Users/<you>/SlideSync docker compose up -d`.
 
+**Your fonts:** lessons can use the fonts in the image (Liberation, DejaVu, Noto, and Carlito and
+Caladea, which have the widths of Calibri and Cambria) and fonts that come with the lesson. For a
+company font in every lesson, put its `.ttf` or `.otf` files in the `fonts` folder next to
+`compose.yaml` (or set `SLIDESYNC_FONTS`) and run `docker compose up -d` again.
+
 **Update:** `git pull && docker compose pull && docker compose up -d`. Your lessons stay.
 
 ## The Copilot agent
 
 A Microsoft 365 Copilot agent (built in Agent Builder, no Copilot Studio needed) plans a lesson with
-you and writes the HTML: from a topic, a document or an existing PowerPoint, in your company's
-design if you give it one. It checks the lesson with SlideSync's own checker before it hands it to
-you. Setup takes about five minutes: [copilot/README.md](copilot/README.md).
+you and writes the HTML: from a topic or a document, in your company's design if you give it one.
+It directs every slide like a video, not a slide deck: it picks a proven pattern per slide, times
+each animation to the words, and reviews its own work (pacing estimate, storyboard, pictures of the
+key frames) with SlideSync's checker before it hands the lesson to you.
+
+Give it a **PowerPoint** and it recreates the deck exactly (every shape, picture, table and chart
+where it is, in its colours and fonts) and adds only the animations and the narration, starting
+from your speaker notes and your deck's own animations. Its checker makes sure the design stays
+untouched, and with a PDF export of the deck it compares every slide with PowerPoint's own picture.
+Setup takes about five minutes: [copilot/README.md](copilot/README.md).
 
 ## Make a video
 
@@ -168,9 +180,12 @@ A lesson is plain HTML with your own CSS. SlideSync needs three things:
   `[voice …]`, `[pause]` and friends say
   what appears when.
 
-The complete reference, for people and for Copilot: [docs/FORMAT.md](docs/FORMAT.md). A full
-example with every effect: [examples/forklift-safety/lesson.html](examples/forklift-safety/lesson.html)
-(its content and figures are made up for the demo; it is not real safety training).
+The complete reference, for people and for Copilot: [docs/FORMAT.md](docs/FORMAT.md). How to
+use it for a video that looks professional (pacing, which motion for which content, mistakes to
+avoid): [docs/DIRECTION.md](docs/DIRECTION.md). A full example lesson:
+[examples/forklift-safety/lesson.html](examples/forklift-safety/lesson.html); 17 directed slide
+patterns that use every effect: [examples/patterns/lesson.html](examples/patterns/lesson.html)
+(content and figures of both are made up for the demo; the forklift lesson is not real safety training).
 
 ## How it works
 
@@ -211,6 +226,7 @@ docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /wo
 |---|---|
 | `slidesync check lesson.html` | Check the lesson (exit code 1 on errors) |
 | `slidesync check --layout lesson.html` | Also open it in the browser: text outside the slide, cut off, smaller than 24 px or at the edge (render prints the same warnings) |
+| `slidesync review lesson.html [--storyboard] [--preview DIR] [--estimate]` | Direction tips (dead air, crowded or late steps, too many kinds of motion, …); `--storyboard` lists what happens at which second with the words spoken; `--preview` saves a picture of each slide's key moments; `--estimate` times it without the voice |
 | `slidesync narrate lesson.html` | Speak it and print the cue times |
 | `slidesync render lesson.html -o out [--height 720\|1080\|2160] [--subtitles written\|spoken]` | Narrate if needed, render MP4, subtitles and audio |
 | `slidesync serve [--port 8080] [--data DIR]` | Run Studio |
@@ -234,11 +250,11 @@ docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /wo
 
 | Folder | Contents |
 |---|---|
-| `slidesync/` | Python package: lesson parser and editor (`lesson.py`, `edit.py`), narration syntax (`narration.py`), Kokoro (`tts.py`), timeline (`timeline.py`), checker (`check.py`), runtime (`runtime/`), renderer (`render.py`), Studio API (`server/`) |
+| `slidesync/` | Python package: lesson parser and editor (`lesson.py`, `edit.py`), narration syntax (`narration.py`), Kokoro (`tts.py`), timeline (`timeline.py`), checker (`check.py`), direction review and storyboard (`review.py`), key-frame preview (`preview.py`), runtime (`runtime/`), renderer (`render.py`), Studio API (`server/`) |
 | `studio/` | Studio web app (React + TypeScript + Vite); `npm run build` writes into `slidesync/server/static` |
 | `copilot/` | The Agent Builder prompt, the skill source (`skills/`) and the packaged skill (`upload/`) |
-| `examples/` | Example lesson |
-| `docs/` | Lesson format, plan, screenshots |
+| `examples/` | Example lesson; slide patterns (`patterns/`) |
+| `docs/` | Lesson format, director's guide, plan, screenshots |
 | `tests/` | Python tests (fake voice, real Chromium); `studio/src/*.test.ts` for the timeline math |
 
 Development needs **Python 3.10 to 3.12** (Kokoro 0.9.4 doesn't install on 3.13+; with a newer system Python
@@ -252,7 +268,7 @@ slidesync models --download                       # Kokoro model and voices (~34
 (cd studio && npm ci && npm run build)            # or `npm run dev` on :5173 next to `slidesync serve`
 SLIDESYNC_FAKE_TTS=1 slidesync serve --data ./data   # a fast fake voice for UI work
 pytest                                            # and: (cd studio && npm test)
-python copilot/make_skills.py                     # rebuild the Copilot skill after changing it, docs/FORMAT.md or the checker
+python copilot/make_skills.py                     # rebuild the Copilot skill after changing it, the docs, the patterns or slidesync/
 ```
 
 CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to

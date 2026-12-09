@@ -23,7 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Tests, and FFmpeg from a wheel for development outside Docker.
-dev = ["pytest", "httpx", "imageio-ffmpeg"]
+dev = ["pytest", "httpx", "imageio-ffmpeg", "pillow"]  # pillow: contact sheets of the preview
 
 [project.scripts]
 slidesync = "slidesync.cli:main"
@@ -32,7 +32,7 @@ slidesync = "slidesync.cli:main"
 include = ["slidesync*"]  # also finds the data folders runtime/ and server/static/
 
 [tool.setuptools.package-data]
-"slidesync.runtime" = ["*.js", "*.css"]
+"slidesync.runtime" = ["*.js", "*.cjs", "*.css"]
 "slidesync.server.static" = ["*", "**/*"]
 
 [tool.pytest.ini_options]

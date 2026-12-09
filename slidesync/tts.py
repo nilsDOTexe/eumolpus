@@ -212,3 +212,29 @@ class FakeEngine:
             n = np.arange(j - i)
             audio[i:j] = 0.2 * np.sin(2 * np.pi * 220 * n / self.sample_rate) * np.hanning(j - i)
         return Synthesis(audio, words)
+
+
+class EstimateEngine:
+    """Kokoro-like word timing without a voice: for the Copilot skill's review and preview, where Kokoro
+    isn't available. Fitted to real Kokoro timelines (af_heart, speed 1): a word takes about
+    0.047 s + 0.053 s per letter, a comma adds 0.3 s, the end of a sentence 0.57 s. A whole slide comes out
+    within about 10 % of the real narration. The audio is silence."""
+
+    sample_rate = 1000  # the audio is only a length here
+    cache_id = "estimate-1"
+    WORD, LETTER, COMMA, STOP = 0.047, 0.053, 0.30, 0.57
+
+    def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
+        words, t = [], 0.1
+        speed = speed or 1.0
+        for m in re.finditer(r"[\w'’.-]*\w|[^\w\s]", text):
+            tok = m.group(0)
+            ws = text[m.end(): m.end() + 1] if text[m.end(): m.end() + 1].isspace() else ""
+            if tok[0].isalnum() or tok[0] == "_":
+                d = (self.WORD + self.LETTER * len(re.sub(r"\W", "", tok))) / speed
+                words.append(Word(tok, ws, t, t + d * 0.9, m.start()))
+            else:
+                d = (self.COMMA if tok in ",;:" else self.STOP if tok in ".!?" else 0.0) / speed
+                words.append(Word(tok, ws, t, t, m.start()))
+            t += d
+        return Synthesis(np.zeros(int(round((t + 0.1) * self.sample_rate)), np.float32), words)

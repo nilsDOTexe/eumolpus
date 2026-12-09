@@ -73,3 +73,21 @@ def build_page(lesson: Lesson, timeline: dict, mode: str, nonce: str) -> str:
     if not out.lstrip()[:15].lower().startswith("<!doctype"):
         out = "<!DOCTYPE html>\n" + out
     return out
+
+
+LAYOUT_MESSAGES = {
+    "outside": "reaches outside the slide",
+    "clipped": "is cut off (its content doesn't fit)",
+    "small": "is small text ({size} px): hard to read in a video; use at least 24 px, body text 30",
+    "edge": "is very close to the slide edge: leave at least 40 px, better 100",
+}
+
+
+def layout_messages(report: list, missing: list) -> list[str]:
+    """The runtime's layoutReport() and missingSlides() as readable warnings."""
+    out = [f"[slide {n}] This slide is not part of the page the browser shows (e.g. inside <noscript>): "
+           "it would be blank." for n in missing]
+    for r in report:
+        msg = LAYOUT_MESSAGES.get(r["kind"], r["kind"]).format(size=r.get("size"))
+        out.append(f"[slide {r['slide'] + 1}] \u201c{r['label']}\u201d {msg}.")
+    return out

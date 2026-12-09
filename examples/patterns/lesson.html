@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<!-- SlideSync pattern library: one slide per common kind of content, each directed for video.
+     It is a complete, checked lesson on a made-up topic (a parcel's way through a sorting hub); every figure in it
+     is invented for the demo. The comment above each slide says when to use the pattern, how its motion works and
+     what to change. Copy the CSS below as a starting point and keep the structure of the slides you use. -->
+<html lang="en" data-voice="af_heart" data-speed="1.0" data-transition="fade">
+<head>
+<meta charset="utf-8">
+<title>How a parcel finds its way</title>
+<style>
+  /* Design tokens: change these for a company look; everything else uses them. */
+  :root {
+    --paper: #f6f3ee;
+    --ink: #14213d;
+    --muted: #5b6476;
+    --line: #e2dcd2;
+    --card: #ffffff;
+    --accent: #e4572e;
+    --accent-soft: #fbe3da;
+    --teal: #17806d;
+    --teal-soft: #dcefea;
+    --amber: #f2a900;
+    --bar: #c9cfdb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+  section[data-slide] { padding: 110px 140px; background: var(--paper); }
+  section.center { display: flex; flex-direction: column; justify-content: center; }
+  section.dark { background: var(--ink); color: #fff; }
+  h1 { font-size: 112px; line-height: 1.02; letter-spacing: -3px; margin: 0 0 36px; }
+  h2 { font-size: 72px; line-height: 1.08; letter-spacing: -1.5px; margin: 0 0 56px; }
+  h3 { font-size: 40px; line-height: 1.15; margin: 0 0 14px; }
+  p { margin: 0; }
+  .kicker { font-size: 28px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--accent); margin: 0 0 22px; }
+  .lead { font-size: 40px; line-height: 1.4; color: var(--muted); max-width: 940px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 28px; padding: 44px 40px; }
+  .card p, .side p { font-size: 30px; line-height: 1.4; color: var(--muted); }
+  svg text { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+
+  /* 1 Title */
+  section.title { display: flex; flex-direction: column; justify-content: center; background: var(--ink); color: #fff; }
+  .title .lead { color: #b8c2d6; }
+  .title-art { position: absolute; right: 60px; top: 0; }
+
+  /* 2 Agenda, 17 Summary */
+  .stages { list-style: none; padding: 0; margin: 24px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px; }
+  .stages li { background: var(--card); border: 2px solid var(--line); border-radius: 28px; padding: 44px 40px; min-height: 560px; display: flex; flex-direction: column; }
+  .stages .icon { margin: 56px 0 0; }
+  .stages b { font-size: 72px; letter-spacing: -2px; color: var(--accent); }
+  .stages strong { font-size: 48px; margin-top: auto; }
+  .stages span { font-size: 30px; line-height: 1.35; color: var(--muted); margin-top: 14px; }
+  .stages.recap li { min-height: 340px; }
+  .closing-line { font-size: 64px; font-weight: 800; letter-spacing: -1.5px; margin-top: 64px; color: var(--accent); }
+
+  /* 3 Big number */
+  .stat { display: flex; align-items: center; gap: 110px; }
+  section.center .kicker { margin-bottom: 56px; }
+  .big { font-size: 240px; font-weight: 800; letter-spacing: -8px; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .big.second { font-size: 150px; letter-spacing: -4px; color: var(--teal); }
+  .unit { font-size: 48px; line-height: 1.25; color: var(--muted); max-width: 640px; }
+  .stat + .stat { margin-top: 90px; }
+
+  /* 4 Bar chart */
+  .chart { width: 1300px; }
+  .plot { position: relative; height: 470px; }
+  .bars { display: grid; grid-template-columns: repeat(5, 1fr); align-items: end; height: 100%; }
+  .bars i { display: block; width: 150px; margin: 0 auto; background: var(--bar); border-radius: 18px 18px 0 0; }
+  .bars i.hi { background: var(--accent); }
+  .avg { position: absolute; left: 0; right: -40px; bottom: 82.6%; border-top: 5px dashed var(--ink); }
+  .avg span { position: absolute; left: 100%; top: -24px; margin-left: 18px; white-space: nowrap; font-size: 30px; font-weight: 700; line-height: 1.2; }
+  .axis { height: 6px; background: var(--ink); border-radius: 3px; }
+  .vals, .days { display: grid; grid-template-columns: repeat(5, 1fr); text-align: center; }
+  .vals { font-size: 40px; font-weight: 700; margin-top: 22px; font-variant-numeric: tabular-nums; }
+  .days { font-size: 30px; color: var(--muted); margin-top: 6px; }
+
+  /* 5 Process */
+  .flow { display: grid; grid-template-columns: 1fr 64px 1fr 64px 1fr 64px 1fr; gap: 18px; align-items: center; }
+  .flow .card { min-height: 450px; padding: 44px 34px; }
+  .flow .card.key { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .icon { width: 84px; height: 84px; margin-bottom: 40px; }
+  .arrow { width: 64px; height: 44px; }
+
+  /* 6 Belt */
+  .belt { display: block; margin-top: -10px; }
+
+  /* 7 Comparison */
+  .compare { display: grid; grid-template-columns: 1fr 6px 1fr; gap: 60px; }
+  .side { position: relative; border-radius: 28px; padding: 48px 48px 52px; }
+  .side.bad { background: #fbe7e3; }
+  .side.good { background: var(--teal-soft); }
+  .side .pic { display: block; margin: 8px 0 34px; }
+  .badge { position: absolute; top: 40px; right: 40px; }
+  .divider { background: var(--line); border-radius: 3px; }
+
+  /* 8 Problem to fix */
+  .split2 { display: grid; grid-template-columns: 700px 1fr; gap: 90px; align-items: start; }
+  .screen { position: relative; height: 380px; border-radius: 32px; background: #0d1526; box-shadow: inset 0 0 0 14px #2b3550; }
+  .state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+  .state b { font-size: 96px; letter-spacing: 2px; }
+  .state span { font-size: 34px; color: #b8c2d6; }
+  .state.no b { color: #ff6b57; }
+  .state.ok b { color: #5fd3a9; }
+  .toast { margin-top: 36px; padding: 24px 30px; border-radius: 18px; background: var(--amber); color: var(--ink); font-size: 30px; font-weight: 700; }
+  .fix { list-style: none; padding: 0; margin: 0; }
+  .fix li { display: flex; align-items: center; gap: 30px; font-size: 40px; line-height: 1.25; padding: 30px 0; border-bottom: 2px solid var(--line); }
+  .fix li b { flex: none; width: 76px; height: 76px; border-radius: 50%; background: var(--ink); color: #fff; display: grid; place-items: center; font-size: 38px; }
+
+  /* 9 Key message */
+  .statement { font-size: 132px; font-weight: 800; line-height: 1.04; letter-spacing: -4px; max-width: 1500px; }
+  .sub { font-size: 48px; color: #b8c2d6; margin-top: 48px; }
+
+  /* 10 Network */
+  .net { display: block; margin-top: -20px; }
+
+  /* 11 Route plan */
+  .plan { display: grid; grid-template-columns: 900px 1fr; gap: 80px; align-items: center; }
+  .km { font-size: 34px; color: var(--muted); }
+  .km s { color: var(--muted); }
+  .km b { display: block; font-size: 150px; letter-spacing: -5px; color: var(--teal); line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .gauge-label { font-size: 32px; font-weight: 700; margin: 56px 0 14px; }
+
+  /* 12 Formula */
+  .formula { font-size: 60px; line-height: 1.6; font-weight: 700; }
+  .formula .op { color: var(--muted); font-weight: 400; padding: 0 10px; }
+  .worked { margin-top: 70px; padding: 40px 48px; border-radius: 28px; background: var(--card); border: 2px solid var(--line); display: flex; align-items: center; gap: 36px; font-size: 44px; }
+  .worked b { font-size: 76px; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+  /* 13 Warning */
+  section.warn { background: #fff8e6; }
+  .warn-grid { display: grid; grid-template-columns: 380px 1fr; gap: 90px; align-items: center; height: 100%; }
+  .rule { font-size: 76px; font-weight: 800; line-height: 1.1; letter-spacing: -2px; margin-bottom: 48px; }
+  .facts { list-style: none; padding: 0; margin: 0; }
+  .facts li { font-size: 38px; color: var(--muted); padding: 14px 0 14px 46px; position: relative; }
+  .facts li::before { content: ""; position: absolute; left: 0; top: 30px; width: 22px; height: 22px; border-radius: 6px; background: var(--amber); }
+
+  /* 14 Route */
+  .route { display: block; margin-top: -30px; }
+
+  /* 15 Timeline */
+  .tl { position: relative; height: 680px; margin-top: 10px; }
+  .tl-axis { position: absolute; left: 0; right: 0; top: 330px; height: 8px; border-radius: 4px; background: var(--ink); }
+  .ev { position: absolute; top: 0; width: 330px; height: 100%; margin-left: -165px; }
+  .dot { position: absolute; left: 141px; top: 310px; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); border: 8px solid var(--paper); }
+  .stem { position: absolute; left: 163px; width: 4px; height: 86px; background: var(--line); }
+  .ev.up .stem { top: 224px; }
+  .ev.down .stem { top: 358px; }
+  .lbl { position: absolute; left: 0; right: 0; text-align: center; font-size: 32px; line-height: 1.3; }
+  .lbl b { display: block; font-size: 52px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .ev.up .lbl { bottom: 466px; }
+  .ev.down .lbl { top: 454px; }
+
+  /* 16 Quote */
+  .qmark { margin-bottom: 30px; }
+  blockquote { margin: 0; font-size: 64px; line-height: 1.25; font-weight: 700; letter-spacing: -1px; max-width: 1450px; }
+  .who { font-size: 36px; color: #b8c2d6; margin-top: 56px; }
+  .who b { color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- PATTERN 1 · Title (opening)
+     Use for: the first slide; a strong opener for a long lesson.
+     Motion: everything enters at the slide start, top to bottom: kicker slide-up, title blur-up (+0.15 s), lead fade
+     (+0.6 s). The artwork draws itself (draw, data-draw="sequence"; dashes stay dashed) and, as the voice promises
+     the journey, the parcel travels the route ([travel box along trail over 3]).
+     Adapt: kicker = course and module, title = 2 to 6 words, lead = the promise of the lesson in one line. -->
+<section data-slide class="title">
+  <svg class="title-art" viewBox="0 0 700 1080" width="700" height="1080" data-enter="draw" data-draw="sequence" data-duration="2.4" data-delay="0.3" aria-label="route">
+    <path id="trail" d="M 170 930 C 170 760, 520 780, 520 610 S 250 430, 280 300 S 470 250, 470 205" fill="none" stroke="#e4572e" stroke-width="10" stroke-linecap="round" stroke-dasharray="2 28"/>
+    <circle cx="520" cy="610" r="30" fill="#14213d" stroke="#e4572e" stroke-width="10"/>
+    <circle cx="280" cy="300" r="30" fill="#14213d" stroke="#e4572e" stroke-width="10"/>
+    <path d="M 400 200 L 470 135 L 540 200 L 540 280 L 400 280 Z" fill="#14213d" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" data-draw-delay="0.2"/>
+    <g id="box">
+      <rect x="120" y="890" width="100" height="80" rx="8" fill="#e4572e" stroke="#ffffff" stroke-width="8"/>
+      <path d="M 170 890 L 170 970" stroke="#ffffff" stroke-width="8"/>
+    </g>
+  </svg>
+  <p class="kicker" data-enter="slide-up">Warehouse onboarding · Module 2</p>
+  <h1 data-enter="blur-up" data-delay="0.15">How a parcel<br>finds its way</h1>
+  <p class="lead" data-enter="fade" data-delay="0.6">From the loading dock to the customer's door in under a day.</p>
+  <aside data-narration>
+    Welcome to module two of your warehouse onboarding. [pause 0.3]
+    Today, you'll follow one parcel [travel box along trail over 3] on its way through our network, from the
+    loading dock to the customer's door, and you'll see exactly where your work makes the difference.
+  </aside>
+</section>
+
+<!-- PATTERN 2 · Agenda (chapter overview)
+     Use for: the outline after the title, 3 to 5 chapters.
+     Motion: one [click] brings the whole row in, tile after tile (data-stagger on the list, data-each sets the
+     children's effect). A box [mark] then points at the chapter that matters most (data-mark-fit="block" frames the
+     whole tile instead of its text lines).
+     Adapt: one <li> per chapter; the same tiles come back in the summary. -->
+<section data-slide>
+  <p class="kicker">What you'll learn</p>
+  <h2>Four stages, one parcel</h2>
+  <ol class="stages" data-step="1" data-each="slide-left" data-stagger="0.15">
+    <li><b>01</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#14213d" stroke-width="6" stroke-linejoin="round"><path d="M10 30 L42 14 L74 30 V70 H10 Z M28 70 V44 H56 V70"/></svg><strong>Arrive</strong><span>Thousands of parcels reach the hub every night.</span></li>
+    <li id="ag-sort" data-mark="box" data-mark-fit="block"><b>02</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#14213d" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 42 H40 C56 42 56 18 72 18 M40 42 C56 42 56 66 72 66 M62 8 L72 18 L62 28 M62 56 L72 66 L62 76"/></svg><strong>Sort</strong><span>Scan, weigh, label and route each one.</span></li>
+    <li><b>03</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#14213d" stroke-width="6" stroke-linejoin="round"><path d="M8 24 H52 V60 H8 Z M52 36 H66 L76 48 V60 H52"/><circle cx="22" cy="64" r="7" fill="#ffffff"/><circle cx="62" cy="64" r="7" fill="#ffffff"/></svg><strong>Load</strong><span>Plan the route, then fill the van.</span></li>
+    <li><b>04</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#14213d" stroke-width="6" stroke-linejoin="round"><path d="M42 78 C30 60 18 48 18 32 C18 18 29 8 42 8 C55 8 66 18 66 32 C66 48 54 60 42 78 Z"/><circle cx="42" cy="32" r="9"/></svg><strong>Deliver</strong><span>The last mile to the customer's door.</span></li>
+  </ol>
+  <aside data-narration>
+    Every parcel goes through the same [click] four stages: it arrives, it's sorted, it's loaded, and it's delivered.
+    [pause 0.4] We'll spend the most time on [mark ag-sort] sorting, because that's where a small mistake sends a
+    parcel to the wrong city.
+  </aside>
+</section>
+
+<!-- PATTERN 3 · Big number
+     Use for: one or two figures the viewer should remember.
+     Motion: the first number counts up on its [click] while the voice says it (count; font-variant-numeric:
+     tabular-nums keeps it from jittering); its meaning fades in after (data-delay). The second number doesn't count
+     again: two counts in a row feel mechanical, so it simply comes closer (zoom, "look at this"). A circle [mark]
+     when the voice refers back to the first number.
+     Chapter start: data-transition="dip" and data-lead-in="1", so the first words don't fall into the black.
+     Adapt: the numbers and their one-line meaning. Never more than two numbers on a slide. -->
+<section data-slide class="center" data-transition="dip" data-lead-in="1">
+  <p class="kicker">Stage 1 · Arrive</p>
+  <div class="stat">
+    <div class="big" id="n-day" data-step="1" data-enter="count" data-mark="circle">38,000</div>
+    <p class="unit" data-step="1" data-delay="0.8">parcels arrive at our hub every single day</p>
+  </div>
+  <div class="stat">
+    <div class="big second" data-step="2" data-enter="zoom">99.8 %</div>
+    <p class="unit" data-step="2" data-delay="0.8">of them leave the hub on the right truck</p>
+  </div>
+  <aside data-narration>
+    Let's start where every parcel starts: at the hub. [click] Every day, 38,000 parcels arrive here. [pause 0.5]
+    Speed is only half the job. [click] 99.8 percent of them leave on the right truck. [pause 0.4]
+    And with [mark n-day] 38,000 parcels, even that last fraction of a percent means dozens of disappointed
+    customers, every day.
+  </aside>
+</section>
+
+<!-- PATTERN 4 · Bar chart
+     Use for: comparing a few values (3 to 7 bars).
+     Motion: the baseline grows first (grow-right, linear, 0.4 s), the bars grow up from it one after another
+     (data-each="grow-up" + data-stagger, spring overshoot), the values fade in under them after (data-delay). The
+     voice then [flash]es the bar it talks about, and an average line grows in from its label (grow-left on [show]).
+     Adapt: bar heights in % of the highest; values and labels in the rows under the axis. -->
+<section data-slide>
+  <h2>Parcels per weekday</h2>
+  <div class="chart">
+    <div class="plot">
+      <div class="bars" data-step="1" data-each="grow-up" data-stagger="0.12" data-ease="spring">
+        <i id="b-mon" class="hi" style="height: 100%"></i><i style="height: 78%"></i><i style="height: 72%"></i><i style="height: 76%"></i><i style="height: 87%"></i>
+      </div>
+      <div class="avg" id="avg" data-enter="grow-left" data-duration="0.9"><span>average 38,000</span></div>
+    </div>
+    <div class="axis" data-step="1" data-enter="grow-right" data-ease="linear" data-duration="0.4"></div>
+    <div class="vals" data-step="1" data-each="fade" data-stagger="0.12" data-delay="0.6"><b>46,000</b><b>36,000</b><b>33,000</b><b>35,000</b><b>40,000</b></div>
+    <div class="days"><span>Monday</span><span>Tuesday</span><span>Wednesday</span><span>Thursday</span><span>Friday</span></div>
+  </div>
+  <aside data-narration>
+    Not every day is the same. [click] Here's an average week at the hub. [flash b-mon] Monday is the peak, with
+    46,000 parcels, because everything ordered over the weekend arrives at once. [show avg] The dashed line is the
+    average for the week, so on a Monday, we handle about a fifth more than usual.
+  </aside>
+</section>
+
+<!-- PATTERN 5 · Process in steps
+     Use for: a sequence of 3 to 5 steps that the voice explains one by one.
+     Motion: one card per [click] (slide-up). From the second step on, the arrow grows first (grow-right) and the card
+     follows 0.2 s later (data-delay), so the eye travels along the flow. The key card pulses once after it has
+     entered (data-emphasis="pulse").
+     Adapt: icon, verb, one short sentence per card. Five cards at most. -->
+<section data-slide data-transition="dip" data-lead-in="1">
+  <p class="kicker">Stage 2 · Sort</p>
+  <h2>Four things happen at the belt</h2>
+  <div class="flow">
+    <div class="card" data-step="1" data-enter="slide-up">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#14213d" stroke-width="6" stroke-linecap="round"><path d="M14 18 V66 M26 18 V66 M36 18 V66 M50 18 V66 M58 18 V66 M70 18 V66"/></svg>
+      <h3>Scan</h3><p>The scanner reads the barcode.</p>
+    </div>
+    <svg class="arrow" viewBox="0 0 64 44" data-step="2" data-enter="grow-right"><path d="M4 22 H52 M38 8 L56 22 L38 36" fill="none" stroke="#c9cfdb" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="card" data-step="2" data-enter="slide-up" data-delay="0.2">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#14213d" stroke-width="6" stroke-linejoin="round"><path d="M12 70 L20 30 H64 L72 70 Z"/><circle cx="42" cy="20" r="9"/></svg>
+      <h3>Weigh</h3><p>Anything too heavy for one person is flagged.</p>
+    </div>
+    <svg class="arrow" viewBox="0 0 64 44" data-step="3" data-enter="grow-right"><path d="M4 22 H52 M38 8 L56 22 L38 36" fill="none" stroke="#c9cfdb" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="card" data-step="3" data-enter="slide-up" data-delay="0.2">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#14213d" stroke-width="6" stroke-linejoin="round"><path d="M14 14 H48 L72 38 L44 66 L14 36 Z"/><circle cx="30" cy="30" r="6"/></svg>
+      <h3>Label</h3><p>A routing label shows the depot code.</p>
+    </div>
+    <svg class="arrow" viewBox="0 0 64 44" data-step="4" data-enter="grow-right"><path d="M4 22 H52 M38 8 L56 22 L38 36" fill="none" stroke="#c9cfdb" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="card key" data-step="4" data-enter="slide-up" data-delay="0.2" data-emphasis="pulse">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="#e4572e" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 42 H40 C56 42 56 18 72 18 M40 42 C56 42 56 66 72 66 M62 8 L72 18 L62 28 M62 56 L72 66 L62 76"/></svg>
+      <h3>Route</h3><p>The belt pushes it into the right chute.</p>
+    </div>
+  </div>
+  <aside data-narration>
+    At the sorting belt, four things happen to every parcel. [click] First, the scanner reads the barcode.
+    [click] Then the parcel is weighed, and anything too heavy for one person is flagged. [click] Next, it gets a
+    routing label with its depot code. [click] And finally, the belt pushes it into the right chute.
+  </aside>
+</section>
+
+<!-- PATTERN 6 · Things moving into place
+     Use for: sorting, assigning, matching, "this goes there": a mechanism the voice walks through.
+     Motion: the row shifts onto the belt on a [click] (in place: data-enter="move" with data-move="dx,dy", it stays
+     visible). Each [move id to slot] glides a parcel onto an invisible slot in its chute and it stays there; [turn]
+     swings the diverter arm; [move id 0,-230] lifts a parcel straight up by pixels; [scale] makes a chute bigger
+     for a moment and [scale id 1] brings it back.
+     Continuation of the previous slide: data-transition="push-left".
+     Adapt: draw the scene in one <svg>; give every moving part and every target an id. -->
+<section data-slide data-transition="push-left">
+  <h2>The belt sends each parcel to its chute</h2>
+  <svg class="belt" viewBox="0 0 1640 720" width="1640" height="720">
+    <rect x="300" y="150" width="300" height="16" rx="8" fill="#14213d"/>
+    <text x="620" y="164" font-size="30" fill="#5b6476">Manual desk</text>
+    <rect x="20" y="380" width="1000" height="70" rx="35" fill="#2b3550"/>
+    <g fill="#5b6476"><circle cx="70" cy="415" r="16"/><circle cx="270" cy="415" r="16"/><circle cx="470" cy="415" r="16"/><circle cx="670" cy="415" r="16"/><circle cx="870" cy="415" r="16"/></g>
+    <rect id="arm" x="940" y="300" width="150" height="18" rx="9" fill="#e4572e"/>
+    <g id="ch-n"><path d="M1060 470 V640 H1220 V470" fill="#ffffff" stroke="#14213d" stroke-width="8" stroke-linejoin="round"/><text x="1140" y="690" font-size="32" text-anchor="middle" fill="#14213d" font-weight="700">North</text></g>
+    <g id="ch-c"><path d="M1250 470 V640 H1410 V470" fill="#ffffff" stroke="#14213d" stroke-width="8" stroke-linejoin="round"/><text x="1330" y="690" font-size="32" text-anchor="middle" fill="#14213d" font-weight="700">City</text></g>
+    <g id="ch-s"><path d="M1440 470 V640 H1600 V470" fill="#ffffff" stroke="#14213d" stroke-width="8" stroke-linejoin="round"/><text x="1520" y="690" font-size="32" text-anchor="middle" fill="#14213d" font-weight="700">South</text></g>
+    <rect id="slot-n" x="1085" y="550" width="110" height="80" fill="none"/>
+    <rect id="slot-c" x="1275" y="550" width="110" height="80" fill="none"/>
+    <rect id="slot-s" x="1465" y="550" width="110" height="80" fill="none"/>
+    <g id="row" data-step="1" data-enter="move" data-move="300,0" data-duration="1.2">
+      <g id="p4"><rect x="130" y="296" width="110" height="84" rx="8" fill="#c9cfdb" stroke="#14213d" stroke-width="5"/><text x="185" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="#14213d">?</text></g>
+      <g id="p3"><rect x="260" y="296" width="110" height="84" rx="8" fill="#f2a900" stroke="#14213d" stroke-width="5"/><text x="315" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="#14213d">S</text></g>
+      <g id="p2"><rect x="390" y="296" width="110" height="84" rx="8" fill="#17806d" stroke="#14213d" stroke-width="5"/><text x="445" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="#ffffff">C</text></g>
+      <g id="p1"><rect x="520" y="296" width="110" height="84" rx="8" fill="#e4572e" stroke="#14213d" stroke-width="5"/><text x="575" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="#ffffff">N</text></g>
+    </g>
+  </svg>
+  <aside data-narration>
+    Here's what that looks like on the belt. [click] The parcels move along in a single row.
+    [move p1 to slot-n] This one is going north, so it slides into the north chute. [turn arm 35] The diverter
+    turns, [move p2 to slot-c] and the next parcel drops into the city chute. [move p3 to slot-s] The third one
+    heads south. [move p4 0,-230] A parcel the scanner can't read is lifted onto the manual desk.
+    [scale ch-c 1.1] The city chute fills fastest, so it's emptied every twenty minutes. [scale ch-c 1]
+  </aside>
+</section>
+
+<!-- PATTERN 7 · Comparison: don't / do
+     Use for: wrong vs right, before vs after, option A vs option B.
+     Motion: the two halves open from the middle outwards, each on its own [click] (wipe-left on the left half,
+     wipe-right on the right half); the divider grows down first. The ✗ and ✓ badges grow in with an overshoot
+     (grow, data-ease="back"). [shake] on the wrong example while the voice says what goes wrong; an underline
+     [mark] on the right rule.
+     Adapt: left = wrong (or before), right = right (or after). The same structure on both sides. -->
+<section data-slide>
+  <h2>A label the scanner can read</h2>
+  <div class="compare">
+    <div class="side bad" data-step="1" data-enter="wipe-left">
+      <svg class="badge" viewBox="0 0 72 72" width="72" height="72" data-step="1" data-enter="grow" data-ease="back" data-delay="0.5"><circle cx="36" cy="36" r="34" fill="#c8312b"/><path d="M24 24 L48 48 M48 24 L24 48" stroke="#ffffff" stroke-width="8" stroke-linecap="round"/></svg>
+      <svg class="pic" id="pic-bad" viewBox="0 0 300 200" width="300" height="200">
+        <path d="M40 70 L150 30 L260 70 L260 170 L150 200 L40 170 Z" fill="#e6c9a0" stroke="#14213d" stroke-width="6" stroke-linejoin="round"/>
+        <path d="M40 70 L150 110 L260 70 M150 110 V200" fill="none" stroke="#14213d" stroke-width="6" stroke-linejoin="round"/>
+        <path d="M118 52 L184 76 L184 140 L150 128" fill="#ffffff" stroke="#14213d" stroke-width="5" stroke-linejoin="round"/>
+        <path d="M100 60 L210 100" stroke="#9fb7d6" stroke-width="26" stroke-opacity="0.75"/>
+      </svg>
+      <h3>Over an edge, or under tape</h3>
+      <p>The scanner can't read it, so the parcel waits at the manual desk.</p>
+    </div>
+    <div class="divider" data-step="1" data-enter="grow-down"></div>
+    <div class="side good" data-step="2" data-enter="wipe-right">
+      <svg class="badge" viewBox="0 0 72 72" width="72" height="72" data-step="2" data-enter="grow" data-ease="back" data-delay="0.5"><circle cx="36" cy="36" r="34" fill="#17806d"/><path d="M22 37 L32 47 L51 26" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="pic" viewBox="0 0 300 200" width="300" height="200">
+        <path d="M40 70 L150 30 L260 70 L260 170 L150 200 L40 170 Z" fill="#e6c9a0" stroke="#14213d" stroke-width="6" stroke-linejoin="round"/>
+        <path d="M40 70 L150 110 L260 70 M150 110 V200" fill="none" stroke="#14213d" stroke-width="6" stroke-linejoin="round"/>
+        <path d="M108 66 L150 52 L196 68 L154 84 Z" fill="#ffffff" stroke="#14213d" stroke-width="5" stroke-linejoin="round"/>
+      </svg>
+      <h3 id="lbl-good">Flat on the largest side</h3>
+      <p>Read in a fraction of a second, every time.</p>
+    </div>
+  </div>
+  <aside data-narration>
+    The label decides how fast a parcel moves. [click] A label bent over an edge, or covered with tape, can't be
+    read. [shake pic-bad] The parcel drops out and waits until someone types in the address by hand.
+    [click] Put the label flat on the largest side, [mark lbl-good] with nothing covering it, and the scanner reads
+    it in a fraction of a second.
+  </aside>
+</section>
+
+<!-- PATTERN 8 · Problem, then the fix in the same place
+     Use for: what to do when something goes wrong; question then answer; old screen then new screen.
+     Motion: the problem is visible from the start and the voice [mark]s it; a notice drops in on [show] (slide-down,
+     snappy) and leaves on [hide]; the steps of the fix come one per [click] (slide-right, snappy). On the last step
+     the display switches instantly (data-out + data-exit="appear" on the old state, data-enter="appear" on the new
+     one, stacked in the same place).
+     Adapt: the two states, the notice, three or four steps. -->
+<section data-slide>
+  <h2>The scanner shows red. Now what?</h2>
+  <div class="split2">
+    <div>
+      <div class="screen">
+        <div class="state no" id="scr-no" data-out="4" data-exit="appear"><b>NO READ</b><span>Label not found</span></div>
+        <div class="state ok" data-step="4" data-enter="appear"><b>OK</b><span>Depot 14 · City</span></div>
+      </div>
+      <p class="toast" id="hint" data-enter="slide-down" data-ease="snappy">The belt keeps moving: act within ten seconds.</p>
+    </div>
+    <ol class="fix">
+      <li data-step="1" data-enter="slide-right" data-ease="snappy"><b>1</b>Take the parcel off the belt</li>
+      <li data-step="2" data-enter="slide-right" data-ease="snappy"><b>2</b>Flatten the label, or print a new one</li>
+      <li data-step="3" data-enter="slide-right" data-ease="snappy"><b>3</b>Put it back at the start of the belt</li>
+    </ol>
+  </div>
+  <aside data-narration>
+    Sometimes the display turns red: [mark scr-no] no read. [show hint] The belt keeps moving, so act quickly.
+    [click] Take the parcel off the belt. [hide hint] [click] Flatten the label, or print a new one.
+    [click] Then put it back at the start of the belt. [click] On its second pass, the scanner reads it, and the
+    display turns green.
+  </aside>
+</section>
+
+<!-- PATTERN 9 · Key message
+     Use for: the one sentence the viewer must remember: a rule, a definition, a principle. Once or twice a lesson.
+     Motion: a dark slide sets it apart. The sentence appears word by word as the voice says it (data-enter="words"),
+     the voice slows down for it ([speed 0.9] … [/speed]) and a [pause] lets it land; the follow-up line sharpens in
+     (blur).
+     Adapt: 3 to 8 words. Nothing else on the slide. -->
+<section data-slide class="dark center">
+  <p class="kicker" data-enter="fade">The golden rule</p>
+  <p class="statement" data-step="1" data-enter="words">Scan every parcel.<br>Every time.</p>
+  <p class="sub" data-step="2" data-enter="blur">Even when the belt is busy. Even when you're sure.</p>
+  <aside data-narration>
+    If you remember one thing from this module, make it this. [click] [speed 0.9] Scan every parcel. Every time.
+    [/speed] [pause 0.8] [click] Even when the belt is busy, and even when you're sure where it goes.
+  </aside>
+</section>
+
+<!-- PATTERN 10 · Diagram with a guided camera
+     Use for: a system, network, map or anything with regions the voice walks through.
+     Motion: the routes draw themselves on a [click], the hub first although it is written last (data-draw="sequence",
+     data-draw-order="1"), then the depots pop in one after another (pop, data-stagger-of="circle"). The camera walks
+     through it: [pan region] frames a part without dimming ([pan reg-north 1.5]: a calm zoom of 1.5×), [focus hub dim=0.5] zooms in (data-zoom="1.6" on the hub
+     sets the factor) and dims the rest by half, [unfocus] returns to the whole picture.
+     Adapt: invisible or soft region shapes make good [pan] targets. At most one [focus] sequence per slide. -->
+<section data-slide data-transition="dip" data-lead-in="1">
+  <p class="kicker">Stage 3 · Load</p>
+  <h2>From the hub to twelve depots</h2>
+  <svg class="net" viewBox="0 0 1640 680" width="1640" height="680">
+    <rect id="reg-north" x="110" y="20" width="600" height="300" rx="40" fill="#dcefea"/>
+    <text x="140" y="70" font-size="30" font-weight="700" fill="#17806d">North</text>
+    <rect id="reg-city" x="1160" y="190" width="330" height="290" rx="40" fill="#dcefea"/>
+    <text x="1190" y="240" font-size="30" font-weight="700" fill="#17806d">City</text>
+    <rect x="460" y="530" width="820" height="140" rx="40" fill="#dcefea"/>
+    <text x="490" y="580" font-size="30" font-weight="700" fill="#17806d">South</text>
+    <g data-step="1" data-enter="draw" data-draw="sequence" data-duration="2.4" fill="none" stroke="#5b6476" stroke-width="5" stroke-linecap="round">
+      <path d="M820 360 L190 140"/><path d="M820 360 L430 100"/><path d="M820 360 L640 160"/><path d="M820 360 L320 260"/>
+      <path d="M820 360 L1250 300"/><path d="M820 360 L1330 250"/><path d="M820 360 L1320 370"/><path d="M820 360 L1410 320"/><path d="M820 360 L1240 420"/>
+      <path d="M820 360 L560 620"/><path d="M820 360 L900 630"/><path d="M820 360 L1200 610"/>
+      <circle id="hub" cx="820" cy="360" r="74" fill="#14213d" stroke="#14213d" data-draw-order="1" data-zoom="1.6"/>
+    </g>
+    <text x="820" y="372" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle" data-step="1" data-delay="0.6">HUB</text>
+    <g data-step="1" data-enter="pop" data-delay="2" data-stagger="0.05" data-stagger-of="circle" fill="#e4572e" stroke="#ffffff" stroke-width="6">
+      <circle cx="190" cy="140" r="24"/><circle cx="430" cy="100" r="24"/><circle cx="640" cy="160" r="24"/><circle cx="320" cy="260" r="24"/>
+      <circle cx="1250" cy="300" r="24"/><circle cx="1330" cy="250" r="24"/><circle cx="1320" cy="370" r="24"/><circle cx="1410" cy="320" r="24"/><circle cx="1240" cy="420" r="24"/>
+      <circle cx="560" cy="620" r="24"/><circle cx="900" cy="630" r="24"/><circle cx="1200" cy="610" r="24"/>
+    </g>
+  </svg>
+  <aside data-narration>
+    From the hub, parcels travel on to twelve local depots. [click] Every night, our trucks drive these routes.
+    [pan reg-north 1.5] In the north, the depots are far apart, so those trucks leave first, at ten in the evening.
+    [pan reg-city 1.6] The city depots are close together, and one truck serves several of them.
+    [focus hub dim=0.5] And everything runs through the hub, where you work. [unfocus] By six in the morning,
+    every depot has its parcels.
+  </aside>
+</section>
+
+<!-- PATTERN 11 · Before and after as a change of shape
+     Use for: an improvement, a simplification, "this becomes that".
+     Motion: [morph route to loop] reshapes the tangled route into the planned loop (both paths have the same number
+     of points, so every corner slides to its new place); the new distance counts down from the old one on [show]
+     (count with data-from above the value). On the [click] the load gauge fills in place (data-enter="morph" with
+     data-morph-points on a <polygon>).
+     Adapt: the two shapes in the same <svg>, the target in <defs>. -->
+<section data-slide>
+  <h2>Plan the route, then fill the van</h2>
+  <div class="plan">
+    <svg viewBox="0 0 900 660" width="900" height="660">
+      <defs><path id="loop" d="M 110 600 L 250 380 L 260 140 L 480 90 L 720 170 L 800 420 L 640 580 L 380 560 L 110 600"/></defs>
+      <path id="route" d="M 110 600 L 800 420 L 260 140 L 640 580 L 480 90 L 380 560 L 720 170 L 250 380 L 110 600" fill="none" stroke="#e4572e" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
+      <g fill="#ffffff" stroke="#14213d" stroke-width="6">
+        <circle cx="250" cy="380" r="20"/><circle cx="260" cy="140" r="20"/><circle cx="480" cy="90" r="20"/><circle cx="720" cy="170" r="20"/>
+        <circle cx="800" cy="420" r="20"/><circle cx="640" cy="580" r="20"/><circle cx="380" cy="560" r="20"/>
+      </g>
+      <rect x="80" y="570" width="60" height="60" rx="10" fill="#14213d"/>
+      <text x="110" y="660" font-size="28" text-anchor="middle" fill="#5b6476">Depot</text>
+    </svg>
+    <div>
+      <p class="km">Drive <s>64 km</s></p>
+      <p class="km"><b id="km" data-enter="count" data-from="64">41 km</b></p>
+      <p class="gauge-label">Van load</p>
+      <svg viewBox="0 0 560 70" width="560" height="70">
+        <rect x="3" y="3" width="554" height="64" rx="14" fill="#ffffff" stroke="#14213d" stroke-width="6"/>
+        <polygon points="14,14 60,14 60,56 14,56" fill="#17806d" data-step="1" data-enter="morph" data-morph-points="14,14 500,14 500,56 14,56" data-duration="1.4"/>
+      </svg>
+    </div>
+  </div>
+  <aside data-narration>
+    Loading starts with the route. Without a plan, a driver would zigzag between the stops.
+    [morph route to loop] The planning system turns that tangle into one smooth loop, [show km] and cuts the drive
+    from 64 to 41 kilometres. [click] Then the van is filled in reverse order: the last stop goes in first, so the
+    driver never has to dig for a parcel.
+  </aside>
+</section>
+
+<!-- PATTERN 12 · Formula, explained term by term
+     Use for: a calculation, a rule of thumb, a definition with parts.
+     Motion: the formula wipes in on a [click]; each term gets a highlighter [mark] in its own colour
+     (data-mark="highlight", data-mark-color) as the voice explains it; [unmark] clears them before the worked
+     example slides up; the result counts up on [show] and pulses once at the end ([pulse]).
+     Adapt: write formulas in words for a general audience; use <math> (MathML) for real maths. -->
+<section data-slide class="center">
+  <h2>When will the parcel arrive?</h2>
+  <p class="formula" data-step="1" data-enter="wipe">time <span class="op">=</span> <span id="f-dist" data-mark="highlight">distance</span> <span class="op">÷</span> <span id="f-speed" data-mark="highlight" data-mark-color="#8fd8c4">average speed</span> <span class="op">+</span> <span id="f-stops" data-mark="highlight" data-mark-color="#ffd08a">stops × 4 min</span></p>
+  <div class="worked" data-step="2" data-enter="slide-up">
+    <span>41 km ÷ 30 km/h + 18 × 4 min</span><span class="op">=</span><b id="eta" data-enter="count">2.6 hours</b>
+  </div>
+  <aside data-narration>
+    To give the customer a delivery window, the system estimates the time. [click] It takes [mark f-dist] the
+    distance, divides it by [mark f-speed] the average speed, and adds [mark f-stops] four minutes for every stop.
+    [unmark] [click] For our loop, that's 41 kilometres at 30 kilometres an hour, plus 18 stops:
+    [show eta] about two and a half hours. [pulse eta]
+  </aside>
+</section>
+
+<!-- PATTERN 13 · Warning or safety rule
+     Use for: a rule people must follow, a risk, a hard limit.
+     Motion: a warm background marks the slide as different. The sign springs in at the start with a bounce (pop,
+     data-ease="elastic") and flashes once when the voice raises the topic ([flash sign]); the rule appears word by
+     word with the newest word lit (words-highlight); a [pause] after it gives it weight; the facts follow together
+     (data-stagger).
+     Adapt: one rule in under 10 words; two or three facts. -->
+<section data-slide class="warn">
+  <div class="warn-grid">
+    <svg id="sign" viewBox="0 0 380 340" width="380" height="340" data-enter="pop" data-ease="elastic" data-duration="1.1">
+      <path d="M190 20 L364 320 H16 Z" fill="#f2a900" stroke="#14213d" stroke-width="14" stroke-linejoin="round"/>
+      <path d="M190 120 V220" stroke="#14213d" stroke-width="26" stroke-linecap="round"/>
+      <circle cx="190" cy="268" r="16" fill="#14213d"/>
+    </svg>
+    <div>
+      <p class="kicker">Safety</p>
+      <h2>Heavy parcels</h2>
+      <p class="rule" data-step="1" data-enter="words-highlight">Over 23 kg? Lift it with a colleague.</p>
+      <ul class="facts" data-step="2" data-each="fade" data-stagger="0.25">
+        <li>The weight is printed on the label.</li>
+        <li>Over 31.5 kg: always use the lifting aid.</li>
+      </ul>
+    </div>
+  </div>
+  <aside data-narration>
+    One more rule before you load a van. [flash sign] Some parcels are heavy. [click] If a parcel weighs more than
+    23 kilograms, lift it with a colleague. [pause 1] [click] You'll find the weight on the label, and anything over
+    31.5 kilograms always goes on the lifting aid.
+  </aside>
+</section>
+
+<!-- PATTERN 14 · Journey along a path
+     Use for: a route, a flow through a building, a customer journey, a point moving along a curve.
+     Motion: the road draws itself at the start (draw). On the [click] the van follows the road and turns with it
+     (in place: data-enter="follow", data-follow="#road", data-follow-rotate="auto", data-duration to match the
+     words); each stop pops in on [show] as the voice names it. For a move on a cue, use [travel id along path].
+     Adapt: draw the object pointing right and place it at the start of the path. -->
+<section data-slide data-transition="dip" data-lead-in="1">
+  <p class="kicker">Stage 4 · Deliver</p>
+  <h2>The last mile</h2>
+  <svg class="route" viewBox="0 0 1640 640" width="1640" height="640">
+    <g data-enter="draw" data-duration="1.4">
+      <path d="M 80 520 C 300 520, 360 300, 560 300 S 820 500, 1020 500 S 1260 240, 1500 240" fill="none" stroke="#d9d2c5" stroke-width="44" stroke-linecap="round"/>
+      <path id="road" d="M 80 520 C 300 520, 360 300, 560 300 S 820 500, 1020 500 S 1260 240, 1500 240" fill="none" stroke="#ffffff" stroke-width="5" stroke-dasharray="18 20"/>
+    </g>
+    <g id="st1" data-enter="pop"><path d="M560 246 C536 246 524 228 524 210 C524 186 542 170 560 170 C578 170 596 186 596 210 C596 228 584 246 560 246 Z" fill="#17806d"/><text x="560" y="140" font-size="32" font-weight="700" text-anchor="middle" fill="#14213d">Shop</text></g>
+    <g id="st2" data-enter="pop"><path d="M1020 446 C996 446 984 428 984 410 C984 386 1002 370 1020 370 C1038 370 1056 386 1056 410 C1056 428 1044 446 1020 446 Z" fill="#17806d"/><text x="1020" y="340" font-size="32" font-weight="700" text-anchor="middle" fill="#14213d">Office</text></g>
+    <g id="st3" data-enter="pop"><path d="M1500 186 C1476 186 1464 168 1464 150 C1464 126 1482 110 1500 110 C1518 110 1536 126 1536 150 C1536 168 1524 186 1500 186 Z" fill="#e4572e"/><text x="1500" y="80" font-size="32" font-weight="700" text-anchor="middle" fill="#14213d">Customer</text></g>
+    <g id="van" data-step="1" data-enter="follow" data-follow="#road" data-follow-rotate="auto" data-duration="7.5" data-ease="in-out">
+      <rect x="32" y="494" width="76" height="46" rx="6" fill="#14213d"/>
+      <path d="M108 504 H124 L136 522 V540 H108 Z" fill="#14213d"/>
+      <circle cx="54" cy="542" r="10" fill="#e4572e"/><circle cx="114" cy="542" r="10" fill="#e4572e"/>
+    </g>
+  </svg>
+  <aside data-narration>
+    The last mile is the trip from the depot to the customer. [click] The driver follows the planned loop,
+    [show st1] stopping at a shop, [show st2] then at an office, [show st3] and finally at a house at the end of the
+    street. The customer gets a message ten minutes before the van arrives.
+  </aside>
+</section>
+
+<!-- PATTERN 15 · Timeline
+     Use for: history, a schedule, the stages of a day or a project.
+     Motion: the time axis grows from left to right at the start (grow-right). One event per [click]: its dot pops,
+     its stem grows away from the axis (grow-up above, grow-down below), its label is revealed in the same direction
+     (wipe-up above, wipe-down below), each 0.15 s after the other. Above/below alternate so labels have room.
+     Adapt: 3 to 6 events; place each with left: n%. -->
+<section data-slide>
+  <h2>One parcel's day</h2>
+  <div class="tl">
+    <div class="tl-axis" data-enter="grow-right" data-duration="0.8"></div>
+    <div class="ev up" style="left: 9%">
+      <i class="dot" data-step="1" data-enter="pop"></i><span class="stem" data-step="1" data-enter="grow-up" data-delay="0.15"></span>
+      <div class="lbl" data-step="1" data-enter="wipe-up" data-delay="0.3"><b>06:10</b>Arrives at the hub</div>
+    </div>
+    <div class="ev down" style="left: 36%">
+      <i class="dot" data-step="2" data-enter="pop"></i><span class="stem" data-step="2" data-enter="grow-down" data-delay="0.15"></span>
+      <div class="lbl" data-step="2" data-enter="wipe-down" data-delay="0.3"><b>07:45</b>Scanned and sorted</div>
+    </div>
+    <div class="ev up" style="left: 63%">
+      <i class="dot" data-step="3" data-enter="pop"></i><span class="stem" data-step="3" data-enter="grow-up" data-delay="0.15"></span>
+      <div class="lbl" data-step="3" data-enter="wipe-up" data-delay="0.3"><b>09:30</b>Loaded onto van 14</div>
+    </div>
+    <div class="ev down" style="left: 90%">
+      <i class="dot" data-step="4" data-enter="pop"></i><span class="stem" data-step="4" data-enter="grow-down" data-delay="0.15"></span>
+      <div class="lbl" data-step="4" data-enter="wipe-down" data-delay="0.3"><b>14:20</b>Delivered</div>
+    </div>
+  </div>
+  <aside data-narration>
+    Let's put it all together and follow one parcel through its day. [click] At ten past six in the morning, it
+    arrives at the hub. [click] By a quarter to eight, it's scanned, weighed and sorted. [click] At half past nine,
+    it's loaded onto van fourteen. [click] And at twenty past two, it's in the customer's hands.
+  </aside>
+</section>
+
+<!-- PATTERN 16 · Quote, read by a second voice
+     Use for: a testimonial, a customer's words, an expert's statement, one side of a dialogue.
+     Motion: the quote mark opens as a circle (iris), the quote fades in at the start and then lights up word by word
+     while the second voice reads it ([read q] right after [voice am_michael]); the name sharpens in (blur).
+     Adapt: 1 to 3 sentences, read word for word. Second voices only for real quotes or dialogues. -->
+<section data-slide class="dark center">
+  <svg class="qmark" viewBox="0 0 140 110" width="140" height="110" data-enter="iris"><path d="M10 100 V60 C10 30 26 12 58 6 L62 24 C44 30 38 40 38 56 H58 V100 Z M80 100 V60 C80 30 96 12 128 6 L132 24 C114 30 108 40 108 56 H128 V100 Z" fill="#e4572e"/></svg>
+  <blockquote id="q" data-enter="fade" data-delay="0.3">When the label is right, my day runs like clockwork. When it isn't, I'm the one who knocks on the wrong door.</blockquote>
+  <p class="who" data-enter="blur" data-delay="0.9"><b>Sam</b> · delivery driver</p>
+  <aside data-narration>
+    We asked one of our drivers what your work means for theirs.
+    [voice am_michael] [read q] When the label is right, my day runs like clockwork. When it isn't, I'm the one who
+    knocks on the wrong door. [/voice]
+  </aside>
+</section>
+
+<!-- PATTERN 17 · Summary and closing line
+     Use for: the last slide.
+     Motion: the agenda tiles come back (the same structure the viewer saw at the start) and enter one after another
+     at the pace the voice lists them (data-stagger="0.7" with data-stagger-max="2.4", because a group normally
+     starts within 1.5 s); the closing line types itself (type: one short line only).
+     Adapt: one tile per chapter, the key takeaway as the closing line. -->
+<section data-slide>
+  <p class="kicker">Summary</p>
+  <h2>Every stage depends on the label</h2>
+  <ol class="stages recap" data-step="1" data-each="slide-up" data-stagger="0.7" data-stagger-max="2.4">
+    <li><b>01</b><strong>Arrive</strong><span>Up to 46,000 parcels on a Monday.</span></li>
+    <li><b>02</b><strong>Sort</strong><span>Scan, weigh, label, route.</span></li>
+    <li><b>03</b><strong>Load</strong><span>One loop, loaded in reverse.</span></li>
+    <li><b>04</b><strong>Deliver</strong><span>On time, to the right door.</span></li>
+  </ol>
+  <p class="closing-line" data-step="2" data-enter="type">Scan every parcel. Every time.</p>
+  <aside data-narration>
+    To sum up. [click] Parcels arrive, they're sorted, loaded and delivered, and at every stage, a readable label
+    keeps them moving. [click] So scan every parcel, every time. [pause 0.5] Thanks for watching.
+  </aside>
+</section>
+
+</body>
+</html>

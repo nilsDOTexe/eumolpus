@@ -24,11 +24,31 @@ def test_committed_zip_is_up_to_date(tmp_path):
 
 
 def test_skill_contents_and_limits():
-    names = set(contents(ZIP))
-    assert {"SKILL.md", "FORMAT.md", "example/lesson.html", "scripts/check_lesson.py", "scripts/slidesync/check.py"} <= names
+    files = contents(ZIP)
+    assert {"SKILL.md", "FORMAT.md", "DIRECTION.md", "patterns.html", "LICENSE.txt", "example/lesson.html",
+            "scripts/check_lesson.py", "scripts/slidesync/check.py", "scripts/slidesync/review.py",
+            "scripts/slidesync/preview.py", "scripts/runtime/runtime.js", "scripts/runtime/runtime.css.txt",
+            "scripts/runtime/preview.cjs"} <= set(files)
     assert ZIP.stat().st_size < 50e6
-    head = contents(ZIP)["SKILL.md"].decode()
+    assert make_skills.problems(files) == []
+    head = files["SKILL.md"].decode()
     assert head.startswith("---\nname: slidesync-lesson\ndescription: ")
+
+
+def test_package_limits_are_enforced():
+    files = {"SKILL.md": b"---\nname: x\n---\n" + b"x" * 20000, "a/b/c/d/e.py": b"", "style.css": b"", "Makefile": b""}
+    out = "\n".join(make_skills.problems(files))
+    assert "a/b/c/d/e.py: folders" in out and "style.css: Agent Builder doesn't take" in out and "Makefile:" in out
+    assert "SKILL.md: 20001 characters" in out
+
+
+def test_agent_instructions_fit_and_match_the_builder_prompt():
+    """Agent Builder takes at most 8,000 characters of instructions; the builder prompt carries the same text."""
+    text = (ROOT / "copilot" / "agent-instructions.txt").read_text(encoding="utf-8")
+    assert len(text) < 8000
+    assert text.strip() in (ROOT / "copilot" / "agent-builder-prompt.md").read_text(encoding="utf-8")
+    for name in ("DIRECTION.md", "FORMAT.md", "patterns.html", "--storyboard", "--preview", "storyboard table"):
+        assert name in text, name
 
 
 def run_checker(tmp_path, *args):
@@ -46,6 +66,36 @@ def test_checker_passes_the_example_and_packages_it(tmp_path):
     code, out, d = run_checker(tmp_path, d / "example" / "lesson.html", "--zip", tmp_path / "lesson.zip")
     assert code == 0 and "CHECK OK" in out, out
     assert zipfile.ZipFile(tmp_path / "lesson.zip").namelist() == ["lesson.html"]
+
+
+def test_checker_reviews_storyboards_and_previews_the_patterns(tmp_path):
+    d = tmp_path / "skill"
+    with zipfile.ZipFile(ZIP) as z:
+        z.extractall(d)
+    code, out, _ = run_checker(tmp_path, d / "patterns.html", "--storyboard")
+    assert code == 0 and "CHECK OK" in out and "REVIEW OK" in out and "Slide 17 ·" in out, out
+    assert "(estimated)" in out and "Traceback" not in out
+
+
+def test_checker_shows_tips_but_still_passes(tmp_path):
+    f = tmp_path / "flat.html"
+    f.write_text(lesson_html("<h1>Title</h1><aside data-narration>Hello.</aside>",
+                             "<h2>Static</h2><p>Text</p><aside data-narration>" + "Words here and there. " * 12 + "</aside>",
+                             "<h2>Thanks</h2><aside data-narration>Bye.</aside>"))
+    code, out, _ = run_checker(tmp_path, f)
+    assert code == 0 and "CHECK OK" in out and "REVIEW: 3 tip(s)" in out, out
+    assert "title slide doesn't move" in out and "Nothing moves on this slide" in out and "No slide transitions" in out
+    code, out, _ = run_checker(tmp_path, f, "--no-review")
+    assert code == 0 and "TIP" not in out and "REVIEW" not in out
+
+
+def test_checker_preview_runs_or_says_why_not(tmp_path):
+    d = tmp_path / "skill"
+    with zipfile.ZipFile(ZIP) as z:
+        z.extractall(d)
+    code, out, _ = run_checker(tmp_path, d / "example" / "lesson.html", "--preview", tmp_path / "preview")
+    assert code == 0 and "Traceback" not in out, out
+    assert "PREVIEW:" in out or "PREVIEW UNAVAILABLE:" in out, out
 
 
 def test_checker_reports_errors_and_packages_media(tmp_path):

@@ -1,85 +1,219 @@
 ---
 name: slidesync-lesson
-description: Writes a narrated training lesson for SlideSync as one HTML file (slides, styling and narration with [click] cues), from a topic, a document or an existing PowerPoint, checks it with SlideSync's checker and packages it as lesson.zip. Use when the user wants a new training video or lesson, approves a slide plan, asks to change a lesson, uploads a lesson.html to edit or check, or asks to convert a PowerPoint into a SlideSync lesson.
+description: Plans, directs and writes a narrated training video for SlideSync as one HTML file (slides, design, narration with cues that time every animation), from a topic or a document; recreates an existing PowerPoint exactly and only adds motion and narration to it; reviews its pacing and motion, previews its frames, checks it with SlideSync's checker and packages it as lesson.zip. Use when the user wants a new training video or lesson, gives a PowerPoint to turn into a video, approves a slide plan, asks to change, improve or convert a lesson, or uploads a lesson.html to edit or check.
 ---
 
-# SlideSync lesson writer
+# SlideSync lesson director
 
-SlideSync turns one HTML file into a narrated training video: it voices the narration in each slide with the Kokoro text-to-speech voice and shows every element exactly when the narration reaches its cue. You write that HTML file. The format is in `FORMAT.md` in this skill's folder: **read it completely before you write the first lesson.** `example/lesson.html` is a complete, good-looking lesson that uses every feature: read it too and match its quality.
+SlideSync turns one HTML file into a narrated training video: Kokoro (an English text-to-speech voice) speaks the
+narration of each slide, and every element appears, moves or is highlighted exactly when the narration reaches its
+cue. You write that HTML file, and you direct it like a video, not like a slide deck: what the viewer sees changes
+with what they hear.
 
-Find this skill's folder: the folder of this `SKILL.md`. If you don't know its path, search the file system for `check_lesson.py`.
+## The files in this skill
+
+Find this skill's folder: the folder of this `SKILL.md` (if you don't know its path, search the file system for
+`check_lesson.py`).
+
+| File | What it is | When to read it |
+|---|---|---|
+| `DIRECTION.md` | How to direct: principles, pacing numbers, which layout and motion for which content, the meaning of every effect, mistakes to avoid | **Completely, before you plan the first lesson in a chat** |
+| `FORMAT.md` | The exact format: slides, narration cues, every attribute and effect, rules | **Completely, before you write the first lesson** |
+| `patterns.html` | 17 directed slide patterns (title, agenda, process, big number, chart, diagram with camera, comparison, journey, timeline, quote, …) with a comment on each, sharing one CSS design system | Before you write: the CSS and the patterns you plan to use |
+| `example/lesson.html` | A short complete lesson | For a quick look at a whole file |
+| `scripts/check_lesson.py` | Check, review, storyboard, preview, compare with the deck and zip (SlideSync's own code) | Run it, step 4 |
+| `scripts/pptx_to_lesson.py` | Recreates a PowerPoint as a lesson that looks exactly like it | "From a PowerPoint" |
+| `scripts/direct.py` | Adds animations, timing and narration to a lesson from a JSON plan, without touching its design | "From a PowerPoint" |
 
 ## Step 1: Gather
 
-Find out the topic, the audience, the target length in minutes and the source material (attached files or text). Ask only for what is missing, in one message.
+Find out the topic, the audience, the target length in minutes and the source material (attached files or
+text). Ask only for what is missing, all in one message.
 
-- If the user attaches a **PowerPoint** to convert: read it with the code interpreter (python-pptx: slide titles, texts, the order of the points, speaker notes, and the theme colors and fonts). Its speaker notes are the first draft of the narration. Keep its content and order; rebuild the design in HTML with its colors.
-- If the user describes or attaches their **company design** (template, colors, fonts, logo): use those colors and fonts in the lesson's CSS for every slide.
-- One minute of narration is about 150 words.
+- **A PowerPoint (.pptx):** don't plan or write slides. Follow **"From a PowerPoint"** below instead of steps 2
+  and 3: the deck is recreated exactly, and you only direct it.
+- **Company design** (template, colours, fonts, logo): put the colours into the CSS tokens of `patterns.html`
+  (`--ink`, `--paper`, `--accent`, `--teal`, …) and keep the rest of the design system.
+- One minute of narration is about 165 words.
 
-## Step 2: Plan
+## Step 2: Plan as a storyboard
 
-Show the plan as a table: Slide | Title | What appears, in order | Words of narration. Wait until the user approves or changes it.
+Show the plan as a table and wait until the user approves or changes it:
 
-- One slide per 30 to 60 seconds of narration. At most 5 points that appear one by one per slide.
-- Slide 1 is a title slide. The last slide is a short summary.
-- Vary the slide designs: a list, cards in a row, a big number, a diagram drawn in SVG, a quote, a comparison. Don't make every slide a bullet list.
+| Slide | Pattern | What the viewer sees, in order (and how it moves) | Narration in one line | Seconds |
+|---|---|---|---|---|
+
+- Choose each slide's pattern from **"Content to treatment" in DIRECTION.md**. Vary them: at most one slide in four
+  is a list. A lesson of 5 minutes has about 10 to 14 slides.
+- Slide 1 is a title slide, the last slide a summary with one closing line. A lesson of more than about 8 slides
+  has 2 to 4 chapters, each starting with a kicker ("Stage 2 · Sort") and `dip`.
+- One slide per 15 to 45 seconds (40 to 120 words), 2 to 5 steps per slide.
+- The "what the viewer sees" column names the motion: "3 cards, one per click, slide-up; arrow grows before each",
+  "number counts up, circle mark when referred back". Keep it short.
+- Plan one key message slide (pattern 9) for the most important rule, at most two per lesson.
 
 ## Step 3: Write the lesson
 
-Write the whole file in one go with the code interpreter (`open("lesson.html", "w", encoding="utf-8").write(html)`), following `FORMAT.md` exactly.
+Read `patterns.html` and build the lesson from its CSS and patterns. Write it with the code interpreter as
+Python: one `CSS` string (the patterns' `<style>`, with the company tokens and only the rules the lesson uses) and
+one string per slide, joined and written with `open("lesson.html", "w", encoding="utf-8").write(html)`. When you
+fix one slide later, change only that string and write the file again.
 
-Design rules, so the video looks professional:
+**Direction** (details and numbers in DIRECTION.md):
 
-- The stage is 1920 × 1080. Leave generous margins (at least 100 px). Titles 60 to 110 px, body text at least 30 px. Nothing may reach outside the stage. (Your checker can't measure these; SlideSync's layout check later warns about text smaller than 24 px, text closer than 40 px to the edge and anything outside the stage, so keep to them yourself.)
-- Put all styling into one `<style>` block in `<head>`, with the colors as CSS variables (`--accent`, `--ink`, `--paper`, …) and the same look on every slide.
-- Use `font-family: "Liberation Sans", "DejaVu Sans", sans-serif` unless the user provides font files: other names (Segoe UI, Calibri, Inter) fall back to DejaVu Sans, which is 10 to 15 % wider than Calibri or Arial, so leave room. **No external URLs** at all: no web fonts, no images from the internet, no scripts.
-- Draw icons and illustrations as **inline SVG** (simple shapes, the lesson's colors). If you create image files, put them in a `media/` folder and refer to them as `media/name.png`.
-- Every point that the narration introduces gets `data-step` and appears on its `[click]`. Titles may enter at the slide start with `data-enter` and a small `data-delay`.
-- Slides are plain, visible `<section data-slide>` elements, never nested, never in `<template>` or `<details>`, never `display:none`/`hidden`, and no slide framework. Each `id` is used once per slide. An element has either `data-step` or a `[show]` cue, not both; a child's `data-step` is not lower than its parent's. `[focus]`/`[mark]` targets must already be visible when the cue fires.
-- Formulas: prefer `<math>` (MathML) or SVG. LaTeX (`$x^2$`, `$$…$$`) is converted to MathML by SlideSync, but your checker can't confirm the conversion, so use it only for formulas MathML would make long. Don't use `text-transform: uppercase` on text with Greek letters (π would become Π); use `<span style="text-transform:none">π</span>`. Don't use SVG animation tags (`<animate>`) for cues.
-- Use the effects with taste: `slide-up` or `fade` for most points, `pop` for a callout, `draw` for an SVG diagram, `zoom` for a big number, `type` for one short closing line. More effects (see "More effects" in FORMAT.md): `wipe-up`/`wipe-left`…, `iris`, `blur`, `grow-up` for bars and axes, `count` for a number that counts up, `data-stagger="0.12"` to bring in the children of a list or chart one after another, `data-ease="spring"`, `data-draw="sequence"` for diagrams; `[pulse id]`, `[shake id]`, `[flash id]` to emphasise something already visible. `[focus id]` once or twice in a lesson for a detail worth zooming into. `data-enter="words"` reveals a key sentence word by word. `[move id to other]` and `[travel id along path]` move something that is already visible (a token to its slot, a point along a curve), `[morph path to other]` reshapes an SVG path, and `[pan id]` walks the camera across a large diagram without dimming. Also available (see FORMAT.md): `[move id 300,-80]`, `[turn id 90]`, `[scale id 1.5]`, in-place `data-enter="move|morph|follow"`, `data-emphasis="pulse"`, `[read id]` for a read-along of a key sentence, `[focus id 1.5 dim=0.5]`, `[pulse id x2]`, `[flash id #ffd23f]`, `words-highlight`, `blur-up`, `data-ease="elastic"`, `data-stagger-from="center"`, `count` with `data-to`/`data-decimals`, `draw` with `data-draw-order`/`data-draw-delay`. Use them sparingly: one or two kinds of motion per slide read calmer than many.
-- Transitions: set one calm transition for the whole lesson on `<html>` (`data-transition="fade"`), and `data-transition="dip"` on a slide that starts a new chapter. Use `push-left` only for a sequence of slides that belong together. Never mix many different transitions.
-- Marks: `[mark id]` when the narration refers back to something already on the slide ("this number", "the second rule"), at most two or three per slide. Use `data-mark="highlight"` for a phrase in a sentence, `circle` for a number or icon, the default (underline or box) otherwise.
-- Two speakers: only if the user asks for a dialogue or interview. Then use `[voice am_michael] … [/voice]` (or another voice from FORMAT.md) for the second speaker and keep each passage to a few sentences.
+- Every point the narration introduces appears on its own `[click]`, placed **right before the words that name
+  it**: `Then [click] the parcel is weighed.` Titles and the frame of the slide may enter at the slide start
+  (`data-enter` without a step, small `data-delay`s from top to bottom).
+- One kind of motion for the content of a slide, plus at most one accent. The same kind of element moves the same
+  way in the whole lesson. Effects carry meaning: grow for amounts, draw for diagrams, count for numbers, move for
+  "this goes there", morph for a change of form, words for the key sentence.
+- When the narration refers back to something visible, `[mark]` it (at most three per slide). `[pulse]`,
+  `[shake]` (wrong examples only) and `[flash]` at most twice per slide. Camera (`[pan]`, `[focus]`, `[unfocus]`) on
+  at most a third of the slides, for diagrams and detail, zoom 1.4 to 1.8.
+- Something on screen changes every 3 to 8 seconds; never nothing for more than 12 seconds; never two [click]s
+  less than a second apart (bring such items in together with `data-stagger`).
+- Transitions: `<html data-transition="fade">`, `data-transition="dip"` plus `data-lead-in="1"` on chapter
+  starts, `push-left` only for a slide that continues the previous one.
 
-Narration rules:
+**Design** (details in DIRECTION.md, "Visual design for video"):
 
-- English, spoken style: short sentences, active voice, "you". Write numbers as they are spoken. Leave company acronyms as they are written (SAP, KPI): the user decides their pronunciation once in SlideSync's Words tab.
-- One `[click]` per step, placed just before the words that introduce the point.
-- Math may be written as math: 1/3, x², 10^6, P(A|B), f(x), ≤, √ are read aloud correctly ("one third", "x squared"), and subtitles show them as written. Write decimals with a point (1.5), or put `data-decimal=","` on `<html>` for a lesson written with decimal commas; write dates in words. Put `[speed]` and `[voice]` at sentence boundaries (the checker warns otherwise).
-- 40 to 120 words per slide.
+- Stage 1920 × 1080, padding at least 100 px, titles 60 to 112 px, body text at least 30 px, labels at least 26 px.
+  Nothing may reach outside the stage. Fill the stage; centre sparse slides vertically.
+- All styling in one `<style>` in `<head>`, colours as CSS variables. Style slide variants as `section.dark`,
+  `section.title` (a plain `.title` loses against `section[data-slide]`).
+- `font-family: "Liberation Sans", "DejaVu Sans", sans-serif` unless the user provides font files (other names
+  fall back to DejaVu Sans, 10 to 15 % wider). **No external URLs**: no web fonts, no images from the internet, no
+  scripts. Icons and illustrations as inline SVG in the lesson's colours; give every part that moves, is marked or is
+  a camera target an `id`. Image files go in `media/` (`media/name.png`).
+- Numbers that count: `font-variant-numeric: tabular-nums`.
 
-## Step 4: Check
+**Narration:**
 
-Run the checker on the file:
+- English, spoken style: short sentences, active voice, "you". 40 to 120 words per slide.
+- Numbers and symbols may be written normally (38,000, 99.8 percent, 1/3, x²); they are read correctly and the
+  subtitles show them as written. Decimals with a point; dates in words. Leave company acronyms as written (SAP, KPI):
+  the user sets their pronunciation once in SlideSync's Words tab.
+- `[pause 0.5]` after a big reveal or before the key sentence; `[speed 0.9] … [/speed]` around the key sentence;
+  `[speed]` and `[voice]` only at sentence boundaries.
+- A second voice (`[voice am_michael] … [/voice]`, others in FORMAT.md) only for a real quote or when the user asks
+  for a dialogue; `[read id]` when the voice reads the text on screen word for word.
+
+**Format rules the checker enforces** (all in FORMAT.md): slides are plain, visible `<section data-slide>`
+elements, never nested; one `<aside data-narration>` per slide; `data-step` numbers count 1, 2, 3 … without gaps and
+the narration has exactly one `[click]` per step; every cue names an `id` on the same slide, unique per slide; an
+element has either `data-step` or a `[show]` cue, not both; a child's `data-step` is not lower than its parent's;
+`[mark]`, `[focus]`, emphasis and move cues need their target visible when they fire. Square brackets in narration
+are only for cues. No `<script>`, no SVG `<animate>`, no `text-transform: uppercase` on Greek letters. Formulas as
+`<math>` (MathML) or SVG; LaTeX only where MathML would be long.
+
+## Step 4: Check, review and look
+
+Run the script on the file:
 
 ```python
 import subprocess, sys
 skill = "<this skill's folder>"
-r = subprocess.run([sys.executable, f"{skill}/scripts/check_lesson.py", "lesson.html"], capture_output=True, text=True)
+r = subprocess.run([sys.executable, f"{skill}/scripts/check_lesson.py", "lesson.html", "--storyboard",
+                    "--preview", "preview"], capture_output=True, text=True)
 print(r.stdout, r.stderr)
 ```
 
-It prints every problem with its slide and line, and `CHECK OK` when the lesson is valid. Fix every ERROR and run it again until it prints `CHECK OK`. Fix warnings unless there is a good reason.
+It prints, in this order:
+
+1. **The check:** every problem with its slide and line, then `CHECK OK` or `CHECK FAILED`. Fix every ERROR and run
+   it again until it prints `CHECK OK`. Fix warnings unless there is a good reason.
+2. **The review:** `TIP` lines about pacing and motion (nothing changes for 15 s, steps too close, an animation still
+   running at the next step, a busy slide, too many lists, transitions, marks, camera), then `REVIEW OK` or the
+   number of tips. Fix the tips; keep one only for a reason you can name.
+3. **The storyboard** (with `--storyboard`): per slide, every moment something changes, with the seconds (estimated
+   from the text, within about 10 %) and the words spoken at that moment. Read it like a director: does each cue sit
+   on the word it belongs to? Are the steps 2 to 5 s apart? Does each slide show something new within 7 s?
+4. **The preview** (with `--preview DIR`): `DIR/overview.png` (every slide as it ends) and one contact sheet per slide
+   with a frame after every step, plus layout `WARNING`s (text outside the slide, cut off, too small, at the edge).
+   Look at the images if you can; fix every layout warning. If it prints `PREVIEW UNAVAILABLE`, the sandbox has no
+   browser: skip the preview, keep the sizes and margins above, and rely on the check and the review.
+
+Repeat until the check is OK, the review has no tips you can't justify, and the preview has no layout warnings.
+Tell the user only what affects them.
 
 ## Step 5: Deliver
 
-Package and offer the lesson:
-
 ```python
-r = subprocess.run([sys.executable, f"{skill}/scripts/check_lesson.py", "lesson.html", "--zip", "lesson.zip"], capture_output=True, text=True)
+r = subprocess.run([sys.executable, f"{skill}/scripts/check_lesson.py", "lesson.html", "--zip", "lesson.zip"],
+                   capture_output=True, text=True)
 print(r.stdout, r.stderr)
 ```
 
-This writes `lesson.zip` with the HTML and every file it uses (only if the check passes). Offer `lesson.zip` (or `lesson.html` if the lesson has no other files) as a download and tell the user to download it right away, because generated files are kept only for this chat. In SlideSync Studio they drop it into the library, or onto an existing lesson to replace it.
+This writes `lesson.zip` with the HTML and every file it uses (only if the check passes). Offer `lesson.zip` (or
+`lesson.html` if the lesson uses no other files) as a download, with a short summary: slides, estimated length,
+anything the user should know. If the preview worked, show `overview.png` too. Tell the user to download the lesson
+right away, because generated files are kept only for this chat. In SlideSync Studio they drop it into the library,
+or onto an existing lesson to replace it.
+
+## From a PowerPoint
+
+The user's deck is the design. The video must look **exactly** like it: every slide, position, colour, font,
+picture and word stays. You add only motion, timing and narration. DIRECTION.md and `patterns.html` are your
+inspiration for *how things move and when*, never for layout, colours, fonts or content. Don't rebuild, restyle,
+reword, move, add or remove anything on the slides, not even to fix a layout warning, unless the user asks.
+
+1. **Convert** (no python-pptx, no rewriting by hand):
+   `python {skill}/scripts/pptx_to_lesson.py deck.pptx --out lesson` (add `--fonts DIR` with font files the user
+   attached: .ttf, .otf or .woff). An old `.ppt`: ask for a `.pptx` (PowerPoint: File > Save As). It writes
+   `lesson/lesson.html`, `lesson/media/` and `lesson/conversion.txt`. Read the whole report: **FONTS** (a font that
+   is NOT AVAILABLE changes letter shapes and may move line breaks: tell the user and offer to use their font
+   files), **NOT CONVERTED EXACTLY** (tell the user each point in plain words), and per slide the element ids,
+   PowerPoint's own animations and transition, and the speaker notes.
+2. **Look:** `check_lesson.py lesson/lesson.html --preview preview`. If the user gave a PDF export of the deck or
+   its slides as PNG files, add `--reference deck.pdf`: every slide next to PowerPoint's own picture of it
+   (`preview/compare.png`, `DIFFERS` lines). Look at slides that differ and tell the user why (usually a missing
+   font or a chart PowerPoint draws a little differently). Without a reference, compare `overview.png` with the deck
+   yourself if you can see it.
+3. **Plan the direction** as the storyboard table of step 2 (the "Pattern" column becomes "PowerPoint animation"):
+   per slide, what appears on which `[click]` and how it moves, and one line of narration. Start from the deck's
+   own animations in conversion.txt (their order and the effect named after ≈) and improve with DIRECTION.md: the
+   point appears right before the words that name it, one kind of motion per slide, marks when the voice refers
+   back. Wait for the user's approval.
+4. **Narration:** from the speaker notes (in English: translate them), rewritten in spoken style with cues; from the
+   slide's text where there are no notes. 40 to 120 words per slide.
+5. **Apply** with a plan file and `direct.py`, never by editing the HTML:
+
+```python
+import json, subprocess, sys
+plan = {"lesson": {"data-transition": "fade"},
+        "slides": {"2": {"elements": {"s2-title-1": {"data-enter": "fade"},
+                                      "s2-content-2-p1": {"data-step": "1", "data-enter": "slide-up"},
+                                      "s2-content-2-p2": {"data-step": "2", "data-enter": "slide-up"}},
+                         "wrap": [{"in": "s2-content-2-p2", "text": "40 %", "id": "s2-forty"}],
+                         "narration": "Two rules. [click] First, … [click] Second, [mark s2-forty] forty percent …"}}}
+open("plan.json", "w", encoding="utf-8").write(json.dumps(plan, ensure_ascii=False, indent=1))
+subprocess.run([sys.executable, f"{skill}/scripts/direct.py", "lesson/lesson.html", "plan.json"])
+```
+
+   Targets are the ids in conversion.txt: a shape or text box (`#s2-content-2`), its paragraphs (`-p1`, `-p2` …:
+   one point per click), table rows (`-r1` …), chart series (`-s1` …), a group's parts. `wrap` gives a word or number
+   its own id for `[mark]`. Leave elements from the layout or master (logo, footer, page number) alone. Good
+   effects on converted slides: `fade`, `slide-up`/`-left`/`-right`, `wipe`, `zoom`, `blur-up`, `pop`; `[mark]`,
+   `[focus]` and `[pulse]` work on any id. Run `direct.py` again with a corrected plan to change something.
+6. **Check** as in step 4: it must print `DESIGN KEPT` and `CHECK OK`. `DESIGN CHANGED` means something else than
+   animations and narration changed: convert again and re-apply the plan. Only if the user asked for a design
+   change, run the check with `--accept-design`. Layout remarks of a converted deck are summed up in one `NOTE`:
+   leave them. Then step 5.
 
 ## Changing a lesson
 
-- If the user uploads a `lesson.html` (usually exported from SlideSync Studio with **Export → for Copilot**), it is the **newest version**: edit that file, not one you wrote earlier in this chat. Studio stores the user's tweaks in it (`[click +0.3]`, `[pause 0.5]`, `[voice …]`, `[mark …]`, `data-duration`, `data-delay`, `data-lead-in`, `data-tail`, `data-transition`, `data-mark`). Keep every one of them that belongs to a part you don't change.
-- The export comes with a message that lists the problems SlideSync found. Fix those as well as what the user asks for.
-- Change only what the user asks for, check again (step 4) and deliver again (step 5).
+- If the user uploads a `lesson.html` (usually exported from SlideSync Studio with **Export → for Copilot**), it is
+  the **newest version**: edit that file, not one you wrote earlier in this chat. Studio stores the user's tweaks in
+  it (`[click +0.3]`, `[pause 0.5]`, `[voice …]`, `[mark …]`, `data-duration`, `data-delay`, `data-lead-in`,
+  `data-tail`, `data-transition`, `data-mark`). Keep every one of them in the parts you don't change.
+- Edit with targeted string replacements on that file, not by regenerating it.
+- The export comes with a message that lists the problems SlideSync found. Fix those as well as what the user asks
+  for.
+- Change only what the user asks for, then step 4 and step 5 again.
+- "Make it better / more engaging": run the review and the storyboard first, then fix what they show with
+  DIRECTION.md (patterns instead of lists, steps on the right words, marks where the voice refers back).
 
 ## Checking a lesson
 
-If the user uploads a lesson and asks what is wrong (or reports errors from SlideSync's check report), run the checker on it, explain each problem in one short sentence, and offer to fix it.
+If the user uploads a lesson and asks what is wrong (or reports errors from SlideSync's check), run the script on
+it, explain each problem and each tip in one short sentence, and offer to fix them.

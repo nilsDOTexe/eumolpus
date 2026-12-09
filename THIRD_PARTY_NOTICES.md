@@ -11,6 +11,7 @@ packages in `slidesync/server/static/THIRD_PARTY_LICENSES.md`.
 | Component | License | Where |
 |---|---|---|
 | [Geist and Geist Mono](https://github.com/vercel/geist-font) fonts, © 2024 The Geist Project Authors | SIL Open Font License 1.1 | `studio/src/fonts/`, text in [studio/src/fonts/OFL.txt](studio/src/fonts/OFL.txt) (in the image: `/app/licenses/OFL-1.1-Geist.txt`) |
+| Preset shape definitions (`presetShapeDefinitions.xml`) of the ECMA-376 Office Open XML standard, © Ecma International, taken from the copy in [Apache POI](https://poi.apache.org) and converted to JSON | Ecma International's copyright terms for ECMA-376; Apache POI: Apache-2.0 ([text](licenses/Apache-2.0.txt)) | `copilot/skills/slidesync-lesson/scripts/pptximport/shapes.json` (only in the Copilot skill) |
 
 Everything else in this repository is SlideSync's own work under the MIT License, including the
 icon, the screenshots and the example lesson.
@@ -56,6 +57,7 @@ library (misaki) only as a fallback for words that are not in its dictionary.
 | [FastAPI](https://fastapi.tiangolo.com), [Starlette](https://www.starlette.io), [Uvicorn](https://www.uvicorn.org), [NumPy](https://numpy.org) | MIT / BSD-3-Clause |
 | [React](https://react.dev), react-dom, scheduler (bundled into Studio) | MIT |
 | DejaVu, Liberation, Noto and Noto Color Emoji fonts (Debian packages) | Bitstream Vera / SIL OFL 1.1 / Apache-2.0 |
+| Carlito and Caladea fonts, with the same widths as Calibri and Cambria (Debian packages `fonts-crosextra-carlito`, `fonts-crosextra-caladea`) | SIL OFL 1.1 / Apache-2.0 |
 | Latin Modern fonts incl. Latin Modern Math, for formulas (Debian package `fonts-lmodern`) | GUST Font License |
 
 ## Video formats

@@ -26,7 +26,7 @@ from typing import Callable, Optional
 
 from . import subtitles
 from .check import check
-from .page import RUNTIME_DIR, build_page, csp, new_nonce
+from .page import RUNTIME_DIR, build_page, csp, layout_messages, new_nonce
 from .project import Project, atomic_write
 from .tts import Engine
 
@@ -461,14 +461,6 @@ def snapshots(project: Project, timeline: dict, shots: list[tuple[float, Path]],
     return [target for _, target in shots]
 
 
-LAYOUT_MESSAGES = {
-    "outside": "reaches outside the slide",
-    "clipped": "is cut off (its content doesn't fit)",
-    "small": "is small text ({size} px): hard to read in a video; use at least 24 px, body text 30",
-    "edge": "is very close to the slide edge: leave at least 40 px, better 100",
-}
-
-
 def layout_issues(project: Project, timeline: dict) -> list[str]:
     """The layout report of the real page (what Studio's Check panel shows), as warnings: elements outside the
     stage or cut off, tiny text, text at the edge, and slides the browser didn't build."""
@@ -476,9 +468,4 @@ def layout_issues(project: Project, timeline: dict) -> list[str]:
         return await page.evaluate("[slidesync.layoutReport(), slidesync.missingSlides()]")
 
     report, missing = _with_page(project, timeline, use)
-    out = [f"[slide {n}] This slide is not part of the page the browser shows (e.g. inside <noscript>): "
-           "it would be blank." for n in missing]
-    for r in report:
-        msg = LAYOUT_MESSAGES.get(r["kind"], r["kind"]).format(size=r.get("size"))
-        out.append(f"[slide {r['slide'] + 1}] \u201c{r['label']}\u201d {msg}.")
-    return out
+    return layout_messages(report, missing)

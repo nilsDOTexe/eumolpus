@@ -6,6 +6,8 @@ __pycache__/
 .slidesync/
 /data/*
 !/data/.gitkeep
+/fonts/*
+!/fonts/.gitkeep
 dist/
 node_modules/
 slidesync/server/static/

@@ -411,8 +411,9 @@ class _Parser(HTMLParser):
         for o in self.stack:
             if o.el is not None:
                 o.el.text += " " + text
-        if self.heading and not self.slide.title:
-            self.slide.title = text[:80]
+        if self.heading and (self.heading == 2 or not self.slide.title):  # the whole first heading, also across <br>
+            self.slide.title = (self.slide.title + " " + text).strip()[:80]
+            self.heading = 2
         sep = " · " if self.block_break else " "
         self.block_break = False
         for el in self.pending:  # labels collect text until they are long enough to recognize

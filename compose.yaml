@@ -9,6 +9,8 @@ services:
       # Lessons, renders and settings. Set SLIDESYNC_DATA to a folder under /mnt/c/... to see them in
       # Windows Explorer directly; the default keeps them next to this file (\\wsl$\... in Explorer).
       - "${SLIDESYNC_DATA:-./data}:/data"
+      # Your company fonts (.ttf, .otf): put them in this folder and restart; every lesson can use them by name.
+      - "${SLIDESYNC_FONTS:-./fonts}:/usr/local/share/fonts/company:ro"
     restart: unless-stopped
     init: true
     shm_size: "1gb"               # Chromium renders in shared memory

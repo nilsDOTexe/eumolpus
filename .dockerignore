@@ -12,3 +12,4 @@ slidesync/server/static
 .idea
 .vscode
 .claude
+fonts/*

@@ -1,0 +1,228 @@
+"""Shape outlines: PowerPoint's preset shapes and custom geometry as SVG paths.
+
+The preset shapes come from ECMA-376's presetShapeDefinitions.xml (shapes.json is a compact copy of it). Each
+shape is a list of guide formulas evaluated for the shape's size, then paths drawn with those guides.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from .ooxml import A, local
+
+_PRESETS: Optional[dict] = None
+DEG = 60000  # DrawingML angles are in 1/60000 degree
+
+
+def presets() -> dict:
+    global _PRESETS
+    if _PRESETS is None:
+        _PRESETS = json.loads((Path(__file__).parent / "shapes.json").read_text(encoding="utf-8"))
+    return _PRESETS
+
+
+def _builtins(w: float, h: float) -> Dict[str, float]:
+    ss, ls = min(w, h), max(w, h)
+    g = {"w": w, "h": h, "l": 0.0, "t": 0.0, "r": w, "b": h, "hc": w / 2, "vc": h / 2, "ss": ss, "ls": ls,
+         "cd2": 10800000.0, "cd4": 5400000.0, "cd8": 2700000.0, "3cd4": 16200000.0, "3cd8": 8100000.0,
+         "5cd8": 13500000.0, "7cd8": 18900000.0}
+    for n in (2, 3, 4, 5, 6, 8, 10, 12, 16, 32):
+        g[f"wd{n}"] = w / n
+        g[f"hd{n}"] = h / n
+        g[f"ssd{n}"] = ss / n
+    return g
+
+
+def _angle(v: float) -> float:
+    return math.radians(v / DEG)
+
+
+def evaluate(fmla: str, g: Dict[str, float]) -> float:
+    parts = fmla.split()
+    op, args = parts[0], [_value(a, g) for a in parts[1:]]
+    a = args + [0.0] * (3 - len(args))
+    x, y, z = a[0], a[1], a[2]
+    if op == "val":
+        return x
+    if op == "*/":
+        return x * y / z if z else 0.0
+    if op == "+-":
+        return x + y - z
+    if op == "+/":
+        return (x + y) / z if z else 0.0
+    if op == "?:":
+        return y if x > 0 else z
+    if op == "abs":
+        return abs(x)
+    if op == "at2":
+        return math.degrees(math.atan2(y, x)) * DEG
+    if op == "cat2":
+        return x * math.cos(math.atan2(z, y))
+    if op == "sat2":
+        return x * math.sin(math.atan2(z, y))
+    if op == "cos":
+        return x * math.cos(_angle(y))
+    if op == "sin":
+        return x * math.sin(_angle(y))
+    if op == "tan":
+        return x * math.tan(_angle(y))
+    if op == "max":
+        return max(x, y)
+    if op == "min":
+        return min(x, y)
+    if op == "mod":
+        return math.sqrt(x * x + y * y + z * z)
+    if op == "pin":
+        return y if x <= y <= z else (x if y < x else z)
+    if op == "sqrt":
+        return math.sqrt(max(x, 0.0))
+    raise ValueError(f"unknown formula {op}")
+
+
+def _value(token: str, g: Dict[str, float]) -> float:
+    if token in g:
+        return g[token]
+    try:
+        return float(token)
+    except ValueError:
+        return 0.0
+
+
+def custom_definition(cust) -> dict:
+    """A <a:custGeom> element in the same form as a preset from shapes.json."""
+    def gds(el):
+        return [[gd.get("name"), gd.get("fmla")] for gd in (el.findall(A + "gd") if el is not None else [])]
+
+    paths = []
+    plst = cust.find(A + "pathLst")
+    for p in (plst.findall(A + "path") if plst is not None else []):
+        cmds = []
+        for c in p:
+            t = local(c.tag)
+            pts = [[q.get("x"), q.get("y")] for q in c.findall(A + "pt")]
+            if t == "moveTo" and pts:
+                cmds.append(["M", *pts[0]])
+            elif t == "lnTo" and pts:
+                cmds.append(["L", *pts[0]])
+            elif t == "cubicBezTo" and len(pts) == 3:
+                cmds.append(["C", *pts[0], *pts[1], *pts[2]])
+            elif t == "quadBezTo" and len(pts) == 2:
+                cmds.append(["Q", *pts[0], *pts[1]])
+            elif t == "arcTo":
+                cmds.append(["A", c.get("wR"), c.get("hR"), c.get("stAng"), c.get("swAng")])
+            elif t == "close":
+                cmds.append(["Z"])
+        d = {"cmds": cmds}
+        for k in ("w", "h"):
+            if p.get(k):
+                d[k] = int(p.get(k))
+        if p.get("fill") and p.get("fill") != "norm":
+            d["fill"] = p.get("fill")
+        if p.get("stroke") in ("0", "false"):
+            d["stroke"] = False
+        paths.append(d)
+    rect = cust.find(A + "rect")
+    out = {"av": gds(cust.find(A + "avLst")), "gd": gds(cust.find(A + "gdLst")), "paths": paths}
+    if rect is not None:
+        out["tx"] = [rect.get("l"), rect.get("t"), rect.get("r"), rect.get("b")]
+    return out
+
+
+class Outline:
+    """The evaluated shape: SVG paths in px and the text rectangle."""
+
+    def __init__(self, paths: List[Tuple[str, str, bool]], text_rect: Tuple[float, float, float, float]):
+        self.paths = paths  # (d, fill mode: norm/none/lighten/darken/…, stroked)
+        self.text_rect = text_rect  # left, top, right, bottom in px
+
+
+def outline(definition: dict, w_emu: float, h_emu: float, scale: float, adjust: Optional[Dict[str, str]] = None) \
+        -> Outline:
+    """Evaluate a shape definition for a size in EMU; coordinates of the result are in px."""
+    g = _builtins(w_emu, h_emu)
+    for name, fmla in definition.get("av", []):
+        g[name] = evaluate((adjust or {}).get(name, fmla), g)
+    for name, fmla in (adjust or {}).items():  # adjust values without a default
+        if name not in g:
+            g[name] = evaluate(fmla, g)
+    for name, fmla in definition.get("gd", []):
+        try:
+            g[name] = evaluate(fmla, g)
+        except (ValueError, ZeroDivisionError, OverflowError):
+            g[name] = 0.0
+    paths = []
+    for p in definition.get("paths", []):
+        pw, ph = p.get("w"), p.get("h")
+        sx = (w_emu / pw if pw else 1.0) * scale
+        sy = (h_emu / ph if ph else 1.0) * scale
+        paths.append((_path(p["cmds"], g, sx, sy), p.get("fill", "norm"), p.get("stroke", True)))
+    tx = definition.get("tx")
+    if tx:
+        rect = tuple(_value(v, g) * scale for v in tx)
+    else:
+        rect = (0.0, 0.0, w_emu * scale, h_emu * scale)
+    return Outline(paths, rect)  # type: ignore[arg-type]
+
+
+def _num(v: float) -> str:
+    s = f"{v:.2f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def _path(cmds: list, g: Dict[str, float], sx: float, sy: float) -> str:
+    out: List[str] = []
+    cx = cy = 0.0  # current point in path units
+    start = (0.0, 0.0)
+    for c in cmds:
+        k = c[0]
+        if k in ("M", "L"):
+            cx, cy = _value(c[1], g), _value(c[2], g)
+            if k == "M":
+                start = (cx, cy)
+            out.append(f"{k}{_num(cx * sx)} {_num(cy * sy)}")
+        elif k == "C":
+            pts = [_value(v, g) for v in c[1:]]
+            out.append("C" + " ".join(f"{_num(pts[i] * sx)} {_num(pts[i + 1] * sy)}" for i in (0, 2, 4)))
+            cx, cy = pts[4], pts[5]
+        elif k == "Q":
+            pts = [_value(v, g) for v in c[1:]]
+            out.append("Q" + " ".join(f"{_num(pts[i] * sx)} {_num(pts[i + 1] * sy)}" for i in (0, 2)))
+            cx, cy = pts[2], pts[3]
+        elif k == "A":
+            wr, hr = _value(c[1], g), _value(c[2], g)
+            st, sw = _value(c[3], g), _value(c[4], g)
+            seg, (cx, cy) = _arc(cx, cy, wr, hr, st, sw, sx, sy)
+            out.append(seg)
+        elif k == "Z":
+            out.append("Z")
+            cx, cy = start
+    return "".join(out)
+
+
+def _param(angle_deg: float, wr: float, hr: float) -> float:
+    """DrawingML arc angles are directions from the centre; SVG needs the ellipse's parameter angle."""
+    a = math.radians(angle_deg)
+    return math.atan2(wr * math.sin(a), hr * math.cos(a))
+
+
+def _arc(x: float, y: float, wr: float, hr: float, st: float, sw: float, sx: float, sy: float):
+    if wr <= 0 or hr <= 0 or sw == 0:
+        return "", (x, y)
+    st_deg, sw_deg = st / DEG, sw / DEG
+    t0 = _param(st_deg, wr, hr)
+    centre = (x - wr * math.cos(t0), y - hr * math.sin(t0))
+    segs = []
+    done = 0.0
+    px, py = x, y
+    while abs(done) < abs(sw_deg) - 1e-9:  # at most 180° per SVG arc
+        step = max(-180.0, min(180.0, sw_deg - done))
+        t1 = _param(st_deg + done + step, wr, hr)
+        ex, ey = centre[0] + wr * math.cos(t1), centre[1] + hr * math.sin(t1)
+        sweep = 1 if step > 0 else 0
+        segs.append(f"A{_num(wr * sx)} {_num(hr * sy)} 0 0 {sweep} {_num(ex * sx)} {_num(ey * sy)}")
+        done += step
+        px, py = ex, ey
+    return "".join(segs), (px, py)

@@ -48,7 +48,10 @@ exactly these rules.
 </html>
 ```
 
-`examples/forklift-safety/lesson.html` is a longer example with every feature.
+`examples/forklift-safety/lesson.html` is a complete lesson (`example/lesson.html` in the Copilot skill).
+`examples/patterns/lesson.html` (`patterns.html` in the skill) is a library of 17 directed slides (title,
+chart, process, comparison, diagram with a camera, journey, quote, …) that together use every effect,
+easing, mark and cue. How to choose among them for a good video: [DIRECTION.md](DIRECTION.md).
 
 ## Slides
 
