@@ -118,6 +118,8 @@ def speech(text: str, lexicon: dict[str, str], normalize: bool = True, decimal: 
         for m in rx.finditer(text):
             orig = m.group(0)
             rep = (lexicon.get(orig) or lower[orig.lower()]).strip()
+            if rep == orig:
+                continue  # identity ("keep as Kokoro says it"): don't block normalize.py on symbols like 1/3
             # phonemes use Kokoro's [word](/ipa/) syntax; anything else is a respelling
             reps.append((m.start(), m.end(), f"[{orig}]({rep})" if rep.startswith("/") and rep.endswith("/") else rep))
     if normalize:
@@ -139,10 +141,10 @@ def speech(text: str, lexicon: dict[str, str], normalize: bool = True, decimal: 
     return "".join(out), cmap, spans
 
 
-def apply_lexicon(text: str, lexicon: dict[str, str], normalize: bool = True) -> tuple[str, list[int]]:
+def apply_lexicon(text: str, lexicon: dict[str, str], normalize: bool = True, decimal: str = ".") -> tuple[str, list[int]]:
     """The text Kokoro speaks (lexicon entries and math rules applied) and, per new character, the
     index of the character in `text` it came from."""
-    spoken, cmap, _ = speech(text, lexicon, normalize)
+    spoken, cmap, _ = speech(text, lexicon, normalize, decimal=decimal)
     return spoken, cmap
 
 

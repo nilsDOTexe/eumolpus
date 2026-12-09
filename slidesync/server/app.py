@@ -160,7 +160,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         tl = p.cached_timeline(engine)
         if tl:
             issues += [i.__dict__ for i in timing_issues(tl)]
-        open_terms = unreviewed(find_terms(lesson), p.lexicon())
+        voice = lesson.setting(None, "voice") or lib.settings().voice
+        open_terms = unreviewed(find_terms(lesson, voice=voice, acronyms_only=True), p.lexicon())
         if open_terms:
             names = ", ".join(t.text for t in open_terms[:6]) + (", …" if len(open_terms) > 6 else "")
             issues.append({"level": "warning", "slide": None, "line": None, "key": None, "kind": "terms",
@@ -379,13 +380,26 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         except (TypeError, ValueError):
             speed = 1.0
         lex = read_lexicon(lib.lexicon_path)
+        decimal = "."
         if d.get("lesson"):
             if not isinstance(d["lesson"], str):
                 raise HTTPException(400, "lesson must be a lesson id.")
-            lex.update(read_lexicon(project(d["lesson"]).folder / "lexicon.txt"))
+            p = project(d["lesson"])
+            for k, v in read_lexicon(p.folder / "lexicon.txt").items():
+                for old in [x for x in lex if x.lower() == k.lower()]:
+                    del lex[old]
+                lex[k] = v
+            try:
+                decimal = "," if p.lesson().setting(None, "decimal", ".") == "," else "."
+            except LessonError:
+                pass
         if isinstance(d.get("lexicon"), dict):
-            lex.update({k: v for k, v in d["lexicon"].items() if isinstance(k, str) and isinstance(v, str) and v})
-        spoken, _ = apply_lexicon(text, lex)
+            for k, v in d["lexicon"].items():
+                if isinstance(k, str) and isinstance(v, str) and v:
+                    for old in [x for x in lex if x.lower() == k.lower()]:
+                        del lex[old]
+                    lex[k] = v
+        spoken, _ = apply_lexicon(text, lex, decimal=decimal)
         syn = await run_in_threadpool(engine.synthesize, spoken, voice, speed)
         return Response(_wav_bytes(syn.audio, engine.sample_rate), media_type="audio/wav")
 
@@ -478,7 +492,15 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
         def run():
             lesson = p.lesson()
-            found = describe(find_terms(lesson), read_lexicon(p.folder / "lexicon.txt"), read_lexicon(lib.lexicon_path))
+            voice = lesson.setting(None, "voice") or lib.settings().voice
+            decimal = "," if lesson.setting(None, "decimal", ".") == "," else "."
+            found = describe(
+                find_terms(lesson, voice=voice),
+                read_lexicon(p.folder / "lexicon.txt"),
+                read_lexicon(lib.lexicon_path),
+                voice=voice,
+                decimal=decimal,
+            )
             return [t.to_json() for t in found]
 
         try:

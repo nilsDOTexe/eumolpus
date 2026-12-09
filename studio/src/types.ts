@@ -290,10 +290,10 @@ export const EFFECTS = ['fade', 'appear', 'wipe', 'wipe-left', 'wipe-right', 'wi
   'slide-up', 'slide-down', 'zoom', 'pop', 'iris', 'blur', 'grow', 'grow-up', 'grow-down', 'grow-left', 'grow-right', 'draw', 'type',
   'words', 'words-highlight', 'blur-up', 'count', 'move', 'morph', 'follow'];
 
-/** An acronym or name in the narration that Kokoro may say differently than intended (slidesync/terms.py). */
+/** An acronym, name, unknown word, or math/symbol in the narration that Kokoro may say differently than intended (slidesync/terms.py). */
 export interface Term {
   text: string;
-  kind: 'acronym' | 'name' | 'symbol';
+  kind: 'acronym' | 'name' | 'word' | 'symbol';
   count: number;
   slides: number[];
   example: string;
@@ -304,4 +304,5 @@ export interface Term {
   entry: { scope: 'lesson' | 'all'; value: string } | null;
   spoken?: string | null; // symbol: what the math rules say instead ("1/3" -> "one third")
   issue?: string | null; // symbol: why Kokoro can't say it well, with a suggestion
+  suggested?: string | null; // one-click suggested pronunciation ("two", "1.5", "dot net", ...)
 }

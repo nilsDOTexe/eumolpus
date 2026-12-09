@@ -5,10 +5,15 @@ import { termsCache } from './termsCache';
 import type { Term } from './types';
 import { Button, Icon, Seg, toast } from './ui';
 
-type Choice = 'spell' | 'word' | 'keep' | 'custom';
+type Choice = 'spell' | 'word' | 'suggested' | 'keep' | 'custom';
 type Scope = 'all' | 'lesson';
 
 const ph = (p: string | null) => (p ? `/${p}/` : null);
+
+function spellLabel(text: string): string {
+  if (/^[A-Z]{2,}s$/.test(text)) return `${text.slice(0, -1).split('').join('-')}s`;
+  return text.split('').filter((x) => /[A-Za-z0-9]/.test(x)).join('-');
+}
 
 /** Which choice a pronunciation entry stands for. */
 function choiceOf(t: Term): Choice | null {
@@ -16,6 +21,7 @@ function choiceOf(t: Term): Choice | null {
   if (v == null) return null;
   if (v === ph(t.spelled)) return 'spell';
   if (v === ph(t.asWord)) return 'word';
+  if (t.suggested && v.toLowerCase() === t.suggested.toLowerCase()) return 'suggested';
   if (v.toLowerCase() === t.text.toLowerCase()) return 'keep';
   return 'custom';
 }
@@ -23,11 +29,12 @@ function choiceOf(t: Term): Choice | null {
 function valueOf(t: Term, c: Choice, custom: string): string | null {
   if (c === 'spell') return ph(t.spelled);
   if (c === 'word') return ph(t.asWord);
+  if (c === 'suggested') return t.suggested ?? null;
   if (c === 'keep') return t.text;
   return custom.trim() || null;
 }
 
-const TAG: Record<Term['kind'], string> = { acronym: 'Acronym', name: 'Name', symbol: 'Math' };
+const TAG: Record<Term['kind'], string> = { acronym: 'Acronym', name: 'Name', word: 'Word', symbol: 'Math' };
 
 const SAID: Record<string, string> = {
   spelled: 'spells it out',
@@ -96,7 +103,7 @@ export function TermsPanel({ lessonId, voice, version, onGo }: {
   if (!terms.length) {
     return <>{head}<div className="check-ok"><Icon name="checkCircle" size={20} /> No acronyms, unusual names or math in the narration.</div></>;
   }
-  const noVoice = terms.every((t) => t.said === null);
+  const noVoice = terms.every((t) => t.phonemes === null && t.said === null);
   // Open decisions first, then the decided ones.
   const rank = (t: Term) => (t.entry ? 2 : t.kind === 'acronym' ? 0 : 1);
   const sorted = [...terms].sort((a, b) => rank(a) - rank(b));
@@ -113,7 +120,7 @@ export function TermsPanel({ lessonId, voice, version, onGo }: {
       )}
       {noVoice && <p className="note note-info">The voice engine isn't available, so SlideSync can't tell how Kokoro says these words.</p>}
       {sorted.map((t) => (
-        <TermRow key={t.text} term={t} lessonId={lessonId} voice={voice} busy={busy === t.text || busy === '*'}
+        <TermRow key={`${t.kind}:${t.text}`} term={t} lessonId={lessonId} voice={voice} busy={busy === t.text || busy === '*'}
           onDecide={(value) => decide([{ term: t, value }])} onGo={onGo} />
       ))}
     </div>
@@ -132,8 +139,9 @@ function TermRow({ term: t, lessonId, voice, busy, onDecide, onGo }: {
     playSample(t.example || t.text, voice, undefined, lessonId, { [t.text]: v ?? t.text });
   };
   const options: { c: Choice; label: string; title: string }[] = [
-    ...(t.kind === 'acronym' && t.spelled ? [{ c: 'spell' as Choice, label: t.text.split('').filter((x) => /[A-Za-z0-9]/.test(x)).join('-'), title: 'Spell it out, letter by letter' }] : []),
+    ...(t.kind === 'acronym' && t.spelled ? [{ c: 'spell' as Choice, label: spellLabel(t.text), title: 'Spell it out, letter by letter' }] : []),
     ...(t.kind === 'acronym' && t.asWord ? [{ c: 'word' as Choice, label: 'as a word', title: `Read it like a word (“${t.text.toLowerCase()}”)` }] : []),
+    ...(t.suggested ? [{ c: 'suggested' as Choice, label: `“${t.suggested}”`, title: `Say it as “${t.suggested}”` }] : []),
     { c: 'keep', label: t.kind === 'acronym' ? 'keep' : 'sounds right', title: 'Keep how Kokoro says it now' },
   ];
   return (
