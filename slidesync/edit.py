@@ -7,21 +7,22 @@ parsed again before it is accepted, so an edit can never leave a broken file beh
 
 from __future__ import annotations
 
+import html
 import re
 from typing import Optional
 
 from .lesson import Lesson, parse_lesson, replace, set_attr
 from .narration import NarrationError, Voice, format_cue, format_pause, parse_narration
-from .timeline import EFFECTS, MARKS, MAX_TRANSITION, TRANSITIONS
+from .timeline import AMBIENT, EFFECTS, MARKS, MAX_TRANSITION, TRANSITIONS
 
 
 class EditError(ValueError):
     pass
 
 
-SLIDE_ATTRS = {"lead-in", "tail", "voice", "speed", "transition", "transition-duration"}
-LESSON_ATTRS = {"voice", "speed", "transition", "transition-duration"}
-ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step", "mark", "mark-color"}
+SLIDE_ATTRS = {"lead-in", "tail", "voice", "speed", "transition", "transition-duration", "skip"}
+LESSON_ATTRS = {"voice", "speed", "transition", "transition-duration", "fps"}
+ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step", "mark", "mark-color", "ambient", "morph-id"}
 
 
 # Edits that may go together in one "batch" (one undo step, one narration): settings only, so the
@@ -407,7 +408,110 @@ def _value(cmd: dict, name: str) -> Optional[str]:
         if v not in VOICES:
             raise EditError(f"Unknown voice {v!r}.")
         return v
+    if name == "fps":
+        if str(v) not in ("30", "60"):
+            raise EditError("fps must be 30 or 60.")
+        return str(v)
+    if name == "skip":
+        return "true" if str(v).lower() not in ("0", "false", "no") else None
+    if name == "ambient":
+        if v not in AMBIENT:
+            raise EditError(f"Unknown ambient motion {v!r}.")
+        return v
+    if name == "morph-id":
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", str(v)):
+            raise EditError("morph-id must use letters, digits, - or _.")
+        return str(v)
     return str(v)
+
+
+def set_element_text(lesson, timeline, cmd):
+    """Inline text typo fix for a simple leaf element (no nested child tags)."""
+    key = cmd.get("key")
+    el = lesson.element(key) if isinstance(key, int) else None
+    if el is None:
+        raise EditError("Unknown element.")
+    if el.close < el.end or el.desc:
+        raise EditError("Only simple text elements without nested tags can be edited inline.")
+    text = cmd.get("text")
+    if not isinstance(text, str):
+        raise EditError("text is missing.")
+    escaped = html.escape(text, quote=False)
+    return replace(lesson.source, el.end, el.close, escaped), f"Edit text of {el.label or el.tag}"
+
+
+def _slide_span(source: str, slide) -> tuple[int, int]:
+    """Full character span of a <section data-slide>…</section> block, including leading indentation."""
+    a = slide.start
+    b = slide.close_end if slide.close_end > slide.close else len(source)
+    return a, b
+
+
+def move_slide(lesson, timeline, cmd):
+    """Reorder a slide from index `from` to index `to`."""
+    n = len(lesson.slides)
+    src_i, dst_i = cmd.get("from"), cmd.get("to")
+    if not (isinstance(src_i, int) and isinstance(dst_i, int) and 0 <= src_i < n and 0 <= dst_i < n):
+        raise EditError("Invalid slide index.")
+    if src_i == dst_i:
+        return lesson.source, f"Move slide {src_i + 1}"
+    spans = [_slide_span(lesson.source, s) for s in lesson.slides]
+    blocks = [lesson.source[a:b] for a, b in spans]
+    order = list(range(n))
+    order.insert(dst_i, order.pop(src_i))
+    out = [lesson.source[:spans[0][0]]]
+    for k, idx in enumerate(order):
+        out.append(blocks[idx])
+        if k + 1 < n:
+            out.append(lesson.source[spans[k][1]:spans[k + 1][0]])
+    out.append(lesson.source[spans[-1][1]:])
+    return "".join(out), f"Move slide {src_i + 1} to position {dst_i + 1}"
+
+
+def duplicate_slide(lesson, timeline, cmd):
+    """Duplicate a slide right after it, renaming any duplicate element ids inside the copy."""
+    slide, _ = _slide(lesson, timeline, cmd)
+    a, b = _slide_span(lesson.source, slide)
+    block = lesson.source[a:b]
+    taken = {e.id for s in lesson.slides for e in s.elements if e.id}
+    renames: dict[str, str] = {}
+    for el in slide.elements:
+        if el.id and el.id not in renames:
+            base = el.id
+            k = 2
+            while f"{base}-{k}" in taken:
+                k += 1
+            new_id = f"{base}-{k}"
+            taken.add(new_id)
+            renames[el.id] = new_id
+    for old_id, new_id in renames.items():
+        block = re.sub(r'(\bid\s*=\s*["\'])' + re.escape(old_id) + r'(["\'])', rf"\g<1>{new_id}\g<2>", block)
+        block = re.sub(
+            r'(\[(?:show|hide|focus|pan|mark|unmark|pulse|shake|flash|move|morph|travel|turn|scale|read)\s+)'
+            + re.escape(old_id) + r'(?=[\s\]])',
+            rf"\g<1>{new_id}",
+            block,
+        )
+    indent = _indent(lesson.source, a)
+    sep = "\n\n" + indent
+    return replace(lesson.source, b, b, sep + block), f"Duplicate slide {slide.number}"
+
+
+def delete_slide(lesson, timeline, cmd):
+    """Remove a slide (refuses if it is the only slide in the lesson)."""
+    if len(lesson.slides) <= 1:
+        raise EditError("Cannot delete the only slide in the lesson.")
+    slide, _ = _slide(lesson, timeline, cmd)
+    a, b = _slide_span(lesson.source, slide)
+    # Trim leading spaces on the slide's line and one trailing newline so the HTML stays tidy.
+    line_start = lesson.source.rfind("\n", 0, a) + 1
+    if lesson.source[line_start:a].strip() == "":
+        a = line_start
+    if lesson.source[b:b + 2] == "\r\n":
+        b += 2
+    elif lesson.source[b:b + 1] == "\n":
+        b += 1
+    return replace(lesson.source, a, b, ""), f"Delete slide {slide.number}"
 
 
 OPS = {
@@ -426,4 +530,8 @@ OPS = {
     "setSlideAttr": set_slide_attr,
     "setLessonAttr": set_lesson_attr,
     "setElementAttr": set_element_attr,
+    "setElementText": set_element_text,
+    "moveSlide": move_slide,
+    "duplicateSlide": duplicate_slide,
+    "deleteSlide": delete_slide,
 }

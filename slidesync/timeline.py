@@ -54,8 +54,9 @@ FOCUS_IN, FOCUS_OUT = 0.8, 0.6
 # Slide transitions (how a slide replaces the previous one) and their default length.
 TRANSITIONS = {
     "none": 0.0, "fade": 0.6, "dip": 1.0, "push-left": 0.8, "push-right": 0.8, "push-up": 0.8, "push-down": 0.8,
-    "zoom": 0.7, "wipe": 0.8,
+    "zoom": 0.7, "wipe": 0.8, "morph": 0.8,
 }
+AMBIENT = ("ken-burns", "zoom-in", "zoom-out", "pan-left", "pan-right", "float")
 MAX_TRANSITION = 3.0
 
 # Highlight marks ([mark id]): how long drawing them takes, and how long they take to fade.
@@ -700,23 +701,42 @@ def build(lesson: Lesson, engine: Engine, lexicon: dict[str, str] | None = None,
     slides, audio = [], []
     t = 0.0
     W, H = lesson.size
+    fps = lesson.fps if lesson.html_attrs.get("data-fps") else settings.fps
+    seen_active = False
     for k, slide in enumerate(lesson.slides):
         progress(k, len(lesson.slides))
         raw = lesson.narration_raw(slide)
-        error = None
-        try:
-            narr = parse_narration(raw)
-        except NarrationError as e:  # the check report shows it; the slide stays silent meanwhile
-            narr, error = Narration(raw, []), str(e)
         voice = lesson.setting(slide, "voice", settings.voice)
         speed = _num(lesson.setting(slide, "speed", settings.speed), settings.speed, 0.5, 2.0)
         lead_in = _num(lesson.setting(slide, "lead-in", settings.lead_in), settings.lead_in, 0.0, 30.0)
         tail = _num(lesson.setting(slide, "tail", settings.tail), settings.tail, 0.0, 30.0)
         decimal = decimal_of(lesson, slide)
+        if slide.skipped:
+            slides.append({
+                "index": slide.index, "number": slide.number, "title": slide.title or f"Slide {slide.number}",
+                "start": round(t, 4), "duration": 0.0, "leadIn": lead_in, "tail": tail, "skipped": True,
+                "voice": voice, "speed": speed, "narration": raw, "hasNarration": slide.narration is not None, "error": None,
+                "words": [], "cues": [], "pauses": [], "passages": [],
+                "elements": [], "focus": [], "marks": [], "emphasis": [], "actions": [], "ambient": [],
+                "transition": None, "fallbacks": [], "decimal": decimal,
+            })
+            audio.append(np.zeros(0, np.float32))
+            continue
+        error = None
+        try:
+            narr = parse_narration(raw)
+        except NarrationError as e:  # the check report shows it; the slide stays silent meanwhile
+            narr, error = Narration(raw, []), str(e)
         sa = narrate(narr, engine, voice, speed, lexicon, settings, lead_in, tail, decimal)
-        transition = transition_of(lesson, slide, sa.duration)
+        transition = transition_of(lesson, slide, sa.duration) if seen_active else None
+        seen_active = True
         elements, focus, marks, emphasis, actions = schedule(slide, sa.cues, sa.duration, transition, lesson.source,
                                                              sa.words)
+        ambient = []
+        for el in slide.elements:
+            amb = (el.attr("data-ambient") or "").strip().lower()
+            if amb in AMBIENT:
+                ambient.append({"key": el.key, "kind": amb})
         shift(sa.words, t, ("start", "end"))
         shift(sa.cues, t, ("time",))
         shift(sa.pauses, t, ("start", "end"))
@@ -732,17 +752,17 @@ def build(lesson: Lesson, engine: Engine, lexicon: dict[str, str] | None = None,
                 w["start"], w["end"] = round(w["start"] + t, 4), round(w["end"] + t, 4)
         slides.append({
             "index": slide.index, "number": slide.number, "title": slide.title or f"Slide {slide.number}",
-            "start": round(t, 4), "duration": round(sa.duration, 4), "leadIn": lead_in, "tail": tail,
+            "start": round(t, 4), "duration": round(sa.duration, 4), "leadIn": lead_in, "tail": tail, "skipped": False,
             "voice": voice, "speed": speed, "narration": raw, "hasNarration": slide.narration is not None, "error": error,
             "words": sa.words, "cues": sa.cues, "pauses": sa.pauses, "passages": sa.passages,
             "elements": elements, "focus": focus, "marks": marks, "emphasis": emphasis, "actions": actions,
-            "transition": transition, "fallbacks": fallbacks(slide), "decimal": decimal,
+            "ambient": ambient, "transition": transition, "fallbacks": fallbacks(slide), "decimal": decimal,
         })
         audio.append(sa.audio)
         t += sa.duration
     progress(len(lesson.slides), len(lesson.slides))
     timeline = {
-        "version": VERSION, "size": [W, H], "fps": settings.fps, "duration": round(t, 4),
+        "version": VERSION, "size": [W, H], "fps": fps, "duration": round(t, 4),
         "clickLead": settings.click_lead, "title": lesson.title, "slides": slides,
     }
     return Narrated(timeline, audio, engine.sample_rate)

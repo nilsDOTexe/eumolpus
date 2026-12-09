@@ -99,6 +99,7 @@ export interface SlideTimeline {
   duration: number;
   leadIn: number;
   tail: number;
+  skipped?: boolean;
   voice: string;
   speed: number;
   narration: string;
@@ -111,6 +112,7 @@ export interface SlideTimeline {
   focus: Focus[];
   marks: Mark[];
   passages: Passage[];
+  ambient?: { key: number; kind: string }[];
   transition: Transition | null;
   /** Unknown effect/mark names on this slide and what plays instead (the Check panel lists them as errors). */
   fallbacks?: { key: number; attr: string; value: string; used: string }[];
@@ -171,6 +173,8 @@ export interface Meta {
 export interface RenderInfo {
   id: string;
   height: number;
+  fps?: number;
+  quality?: 'standard' | 'high';
   subtitles?: 'written' | 'spoken'; // missing in videos rendered before the option existed
   created: number;
   duration: number;
@@ -192,6 +196,7 @@ export interface LessonState {
   /** Why the last narration failed (Kokoro could not speak the text), or null. */
   narrateError?: string | null;
   size: [number, number];
+  fps?: number;
   voice: string | null;
   speed: string | null;
   transition: string | null;
@@ -272,15 +277,29 @@ export type EditCommand =
   | { op: 'setVoice'; slide: number; from: number; to: number; voice: string }
   | { op: 'setPassageVoice'; slide: number; passage: number; voice: string }
   | { op: 'removePassage'; slide: number; passage: number }
-  | { op: 'setSlideAttr'; slide: number; name: 'lead-in' | 'tail' | 'voice' | 'speed' | 'transition' | 'transition-duration'; value: string | number | null }
-  | { op: 'setLessonAttr'; name: 'voice' | 'speed' | 'transition' | 'transition-duration'; value: string | number | null }
-  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step' | 'mark' | 'mark-color'; value: string | number | null }
+  | { op: 'setSlideAttr'; slide: number; name: 'lead-in' | 'tail' | 'voice' | 'speed' | 'transition' | 'transition-duration' | 'skip'; value: string | number | null }
+  | { op: 'setLessonAttr'; name: 'voice' | 'speed' | 'transition' | 'transition-duration' | 'fps'; value: string | number | null }
+  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step' | 'mark' | 'mark-color' | 'ambient' | 'morph-id'; value: string | number | null }
+  | { op: 'setElementText'; key: number; text: string }
+  | { op: 'moveSlide'; from: number; to: number }
+  | { op: 'duplicateSlide'; slide: number }
+  | { op: 'deleteSlide'; slide: number }
   /** Several settings at once (one undo step, one narration). Only setSlideAttr and setLessonAttr. */
   | { op: 'batch'; commands: EditCommand[] };
+
+export interface ReviewNote {
+  id: string;
+  slide: number;
+  time: number;
+  text: string;
+  quote?: string;
+  done?: boolean;
+}
 
 export const TRANSITIONS: { id: string; label: string; duration: number }[] = [
   { id: 'none', label: 'Cut', duration: 0 },
   { id: 'fade', label: 'Fade', duration: 0.6 },
+  { id: 'morph', label: 'Magic Move', duration: 0.8 },
   { id: 'dip', label: 'Dip to black', duration: 1 },
   { id: 'push-left', label: 'Push left', duration: 0.8 },
   { id: 'push-right', label: 'Push right', duration: 0.8 },
@@ -288,6 +307,16 @@ export const TRANSITIONS: { id: string; label: string; duration: number }[] = [
   { id: 'push-down', label: 'Push down', duration: 0.8 },
   { id: 'zoom', label: 'Zoom', duration: 0.7 },
   { id: 'wipe', label: 'Soft wipe', duration: 0.8 },
+];
+
+export const AMBIENT_MOTIONS: { id: string; label: string }[] = [
+  { id: '', label: 'None' },
+  { id: 'ken-burns', label: 'Ken Burns (slow zoom)' },
+  { id: 'zoom-in', label: 'Zoom in' },
+  { id: 'zoom-out', label: 'Zoom out' },
+  { id: 'pan-left', label: 'Pan left' },
+  { id: 'pan-right', label: 'Pan right' },
+  { id: 'float', label: 'Gentle float' },
 ];
 
 export const MARK_STYLES = ['underline', 'box', 'circle', 'highlight'] as const;

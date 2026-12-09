@@ -1,16 +1,19 @@
 import { useMemo, useState } from 'react';
 import { urls } from './api';
-import type { Issue, LayoutIssue, LessonState } from './types';
+import { fmtTime } from './timelineMath';
+import type { Issue, LayoutIssue, LessonState, ReviewNote } from './types';
 import { Button, Icon, Modal, toast } from './ui';
 
 /**
  * Take the current version back to Copilot: the HTML (with every Studio edit) and a message that
  * tells Copilot to continue from this file and fix what SlideSync found.
  */
-export function ExportDialog({ id, state, layout, onClose }: {
-  id: string; state: LessonState; layout: LayoutIssue[]; onClose: () => void;
+export function ExportDialog({ id, state, layout, notes = [], onClose }: {
+  id: string; state: LessonState; layout: LayoutIssue[]; notes?: ReviewNote[]; onClose: () => void;
 }) {
   const [request, setRequest] = useState('');
+  const [includeNotes, setIncludeNotes] = useState(true);
+  const openNotes = useMemo(() => notes.filter((n) => !n.done), [notes]);
   const name = state.meta.filename || 'lesson.html';
   const file = state.hasFiles ? name.replace(/\.html?$/i, '') + '.zip' : name;
   const problems = useMemo(() => {
@@ -27,9 +30,14 @@ export function ExportDialog({ id, state, layout, onClose }: {
     return list;
   }, [state.issues, layout]);
 
+  const notesBlock = includeNotes && openNotes.length
+    ? `\nReview notes from watching the video:\n${openNotes.map((n) => `- Slide ${n.slide} (${fmtTime(n.time)}): ${n.text}${n.quote ? ` [near “${n.quote}”]` : ''}`).join('\n')}`
+    : '';
+
   const message = [
-    `Here is the current version of my SlideSync lesson (${file}). I changed it in SlideSync Studio, so use this file as the starting point, not an earlier version from this chat. Keep everything SlideSync added in the parts you don't change: cue offsets like [click +0.3], [pause], [voice], [mark], data-duration, data-delay, data-lead-in, data-tail, data-transition and data-mark.`,
+    `Here is the current version of my SlideSync lesson (${file}). I changed it in SlideSync Studio, so use this file as the starting point, not an earlier version from this chat. Keep everything SlideSync added in the parts you don't change: cue offsets like [click +0.3], [pause], [voice], [mark], data-duration, data-delay, data-lead-in, data-tail, data-transition, data-mark, data-ambient, data-morph-id and data-fps.`,
     problems.length ? `\nSlideSync found these problems. Please fix them:\n${problems.join('\n')}` : '',
+    notesBlock,
     request.trim() ? `\nPlease change this:\n${request.trim()}` : '',
     '\nCheck the lesson with the checker and give me the new file.',
   ].join('\n').replace(/\n{3,}/g, '\n\n');
@@ -61,6 +69,12 @@ export function ExportDialog({ id, state, layout, onClose }: {
         </li>
         <li>
           <strong>What should Copilot change?</strong> <span className="muted">(optional)</span>
+          {openNotes.length > 0 && (
+            <label className="row gap-s" style={{ marginTop: 6, fontSize: 12 }}>
+              <input type="checkbox" checked={includeNotes} onChange={(e) => setIncludeNotes(e.target.checked)} />
+              <span>Include {openNotes.length} open review note{openNotes.length > 1 ? 's' : ''} from Review Mode</span>
+            </label>
+          )}
           <textarea className="export-request" rows={3} value={request} onChange={(e) => setRequest(e.target.value)}
             placeholder="e.g. Shorten slide 3 and add a slide about loading ramps after it." />
         </li>

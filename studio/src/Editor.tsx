@@ -6,11 +6,13 @@ import { navigate } from './nav';
 import { CheckPanel, HistoryPanel, Inspector, NarrationPanel, PronunciationDialog, RendersPanel, UploadDialog } from './Panels';
 import { ExportDialog } from './ExportDialog';
 import { Preview } from './Preview';
+import { ReviewModal, loadReviewNotes, saveReviewNotes } from './ReviewModal';
 import { SlideStrip, slideFlags } from './SlideStrip';
 import { TermsPanel } from './Terms';
+import { termsCache } from './termsCache';
 import { Timeline, type Selection } from './Timeline';
 import { fmtTime, slideAt } from './timelineMath';
-import type { AnimElement, CssAnimation, EditCommand, Job, LayoutIssue, LessonState, SlideTimeline, UploadDiff } from './types';
+import type { AnimElement, CssAnimation, EditCommand, Job, LayoutIssue, LessonState, ReviewNote, SlideTimeline, Term, UploadDiff } from './types';
 import { EFFECTS, MARK_STYLES } from './types';
 import { Button, Elapsed, Icon, Remaining, SmoothProgress, Spinner, ThemeButton, toast } from './ui';
 
@@ -60,7 +62,15 @@ export function Editor({ id }: { id: string }) {
   const [upload, setUpload] = useState<UploadDiff | null>(null);
   const [say, setSay] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewNotes, setReviewNotesState] = useState<ReviewNote[]>(() => loadReviewNotes(id));
+  const [inlineTerms, setInlineTerms] = useState<Term[]>(() => termsCache.get(id)?.terms ?? []);
   const [version, setVersion] = useState(0); // bumps when renders/history should reload
+  const setReviewNotes = useCallback((next: ReviewNote[]) => {
+    setReviewNotesState(next);
+    saveReviewNotes(id, next);
+  }, [id]);
+  useEffect(() => { setReviewNotesState(loadReviewNotes(id)); }, [id]);
   const [loop, setLoopState] = useState<[number, number] | null>(null);
   const clock = useMemo(() => new Clock(), []);
   const audio = useRef<HTMLAudioElement>(null);
@@ -115,6 +125,15 @@ export function Editor({ id }: { id: string }) {
     prevInputsRef.current = tl.inputs;
     clock.setDuration(tl.duration);
     api.peaks(id).then(setPeaks).catch(() => setPeaks(null));
+    const cached = termsCache.get(id);
+    if (cached && cached.version === tl.inputs) {
+      setInlineTerms(cached.terms);
+    } else {
+      api.terms(id).then((r) => {
+        termsCache.set(id, tl.inputs, r.terms);
+        setInlineTerms(r.terms);
+      }).catch(() => null);
+    }
   }, [tl?.inputs, id, clock]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { clock.setAudio(audio.current); }, [clock, tl?.inputs]);
@@ -340,6 +359,9 @@ export function Editor({ id }: { id: string }) {
           <Button icon="redo" variant="ghost" tip="Redo · Ctrl Shift Z" disabled={!state.history.redo || busy} onClick={() => step(1)} />
           <ThemeButton />
           <span className="vsep" />
+          <Button icon="play" tip="Full-screen review with timestamped notes for Copilot" disabled={!tl} onClick={() => setReviewOpen(true)}>
+            Review{reviewNotes.filter((n) => !n.done).length > 0 && <span className="badge warn">{reviewNotes.filter((n) => !n.done).length}</span>}
+          </Button>
           <Button icon="download" tip="The lesson with your edits, and a message for Copilot" onClick={() => setExporting(true)}>Export</Button>
           <Button icon="upload" tip="Upload a new version from Copilot" onClick={() => fileInput.current?.click()}>Upload</Button>
           <input ref={fileInput} type="file" accept=".html,.htm,.zip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f); e.target.value = ''; }} />
@@ -352,12 +374,13 @@ export function Editor({ id }: { id: string }) {
       {tl ? (
         <div className="editor-body">
           <SlideStrip lessonId={id} tl={tl} state={state} flags={flags} clock={clock} current={current} thumbs={state.slideThumbs}
-            onPick={goToSlide} onTransition={(i) => { select({ kind: 'slide', slide: i }); }} />
+            busy={busy} onPick={goToSlide} onTransition={(i) => { select({ kind: 'slide', slide: i }); }} onEdit={edit} />
 
           <section className="panel stage" aria-label="Preview">
             <div className="stage-canvas" ref={previewBox}>
               <Preview lessonId={id} version={tl.inputs} size={tl.size} clock={clock} selectedKey={selectedKey}
                 onSelect={pickInPreview} onReport={setReport}
+                onSaveText={(key, text) => { void edit({ op: 'setElementText', key, text }); }}
                 toolbar={!playing && selectedKey !== null && selSlide
                   ? <ElementTools el={selEl} slide={selSlide} onEdit={edit} onClose={() => select(null)} /> : null} />
             </div>
@@ -390,7 +413,8 @@ export function Editor({ id }: { id: string }) {
                   {selection && selection.kind !== 'slide' && selection.kind !== 'words' && (
                     <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} busy={speaking} />
                   )}
-                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} speaking={speaking} element={selEl} />
+                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} speaking={speaking} element={selEl}
+                    terms={inlineTerms} onPronounce={(w) => setSay(w)} />
                   <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults busy={speaking} />
                 </>
               )}
@@ -401,7 +425,7 @@ export function Editor({ id }: { id: string }) {
                 if (s && tl.slides[s - 1]) clock.seek(tl.slides[s - 1].start + Math.min(1, tl.slides[s - 1].duration / 2));
                 if (key !== null) pickInPreview(key);
               }} />}
-              {tab === 'renders' && <RendersPanel id={id} job={renderJob} canRender={errors === 0} version={version} updated={state.meta.updated} />}
+              {tab === 'renders' && <RendersPanel id={id} job={renderJob} canRender={errors === 0} version={version} updated={state.meta.updated} defaultFps={state.fps ?? 30} />}
               {tab === 'history' && <HistoryPanel id={id} version={version} onRestore={(vid) => {
                 process({ label: `Restoring version ${vid}…`, speaking: true, slide: null }, () => api.restore(id, vid),
                   () => `Restored version ${vid}`);
@@ -439,7 +463,12 @@ export function Editor({ id }: { id: string }) {
         </div>
       )}
       {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setState(s); setNarrateJob(anchorJob(s.narrating)); setVersion((v) => v + 1); }} />}
-      {exporting && <ExportDialog id={id} state={state} layout={report.layout} onClose={() => setExporting(false)} />}
+      {exporting && <ExportDialog id={id} state={state} layout={report.layout} notes={reviewNotes} onClose={() => setExporting(false)} />}
+      {reviewOpen && tl && (
+        <ReviewModal lessonId={id} version={tl.inputs} tl={tl} clock={clock}
+          notes={reviewNotes} onChangeNotes={setReviewNotes}
+          onExport={() => setExporting(true)} onClose={() => setReviewOpen(false)} />
+      )}
       {say && slide && <PronunciationDialog lessonId={id} word={say} voice={slide.voice} onClose={() => setSay(null)} />}
     </div>
   );

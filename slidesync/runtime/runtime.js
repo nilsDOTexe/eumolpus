@@ -738,8 +738,10 @@
 
   // --- setup ---------------------------------------------------------------------------------
   const slides = TL.slides.map((s) => ({
-    ...s, marks: s.marks || [], emphasis: s.emphasis || [], actions: s.actions || [], transition: s.transition || null,
-    el: null, layer: null, dim: null, svg: null, items: [], focusItems: [], markItems: [], emphItems: [], actItems: [], css: [], smil: [],
+    ...s, marks: s.marks || [], emphasis: s.emphasis || [], actions: s.actions || [], ambient: s.ambient || [],
+    transition: s.transition || null, skipped: !!s.skipped,
+    el: null, layer: null, dim: null, svg: null, items: [], focusItems: [], markItems: [], emphItems: [], actItems: [],
+    ambientItems: [], morphEls: new Map(), css: [], smil: [],
     orig: {}, backdrop: null,
   }));
   let veil = null;
@@ -995,6 +997,14 @@
         else s.actItems.push(moverFor(s, el, acts));
       }
       s.actItems = s.actItems.filter(Boolean);
+      for (const a of s.ambient) {
+        const el = s.el.querySelector(`[data-ss-el="${a.key}"]`);
+        if (el) s.ambientItems.push(ambientHandler(s, el, a));
+      }
+      for (const mel of s.el.querySelectorAll('[data-morph-id]')) {
+        const mid = (mel.getAttribute('data-morph-id') || '').trim();
+        if (mid && !s.morphEls.has(mid)) s.morphEls.set(mid, mel);
+      }
       // SVG animations (<animate>, <set>, ...) run on the slide's clock instead of the real one.
       for (const svg of s.el.querySelectorAll('svg')) {
         if (svg.ownerSVGElement || !svg.querySelector('animate,animateTransform,animateMotion,set')) continue;
@@ -1025,8 +1035,104 @@
   let lastT = 0;
 
   function slideAt(t) {
-    for (let i = slides.length - 1; i >= 0; i--) if (t >= slides[i].start - 1e-6) return i;
-    return 0;
+    for (let i = slides.length - 1; i >= 0; i--) {
+      if (!slides[i].skipped && t >= slides[i].start - 1e-6) return i;
+    }
+    const first = slides.findIndex((s) => !s.skipped);
+    return first >= 0 ? first : 0;
+  }
+
+  function prevActive(si) {
+    for (let i = si - 1; i >= 0; i--) if (!slides[i].skipped) return i;
+    return -1;
+  }
+
+  /** Subtle deterministic ambient motion (data-ambient="ken-burns|zoom-in|zoom-out|pan-left|pan-right|float"). */
+  function ambientHandler(s, el, amb) {
+    const g = geometryOf(el);
+    const kind = amb.kind;
+    let frames;
+    if (kind === 'zoom-out') {
+      frames = [{ transform: scaleAt(g, 'center', 1.08, 1.08) }, { transform: scaleAt(g, 'center', 1, 1) }];
+    } else if (kind === 'pan-left') {
+      frames = [
+        { transform: `${moveBy(g, g.box.w * 0.025, 0)} ${scaleAt(g, 'center', 1.06, 1.06)}` },
+        { transform: `${moveBy(g, -g.box.w * 0.025, 0)} ${scaleAt(g, 'center', 1.06, 1.06)}` },
+      ];
+    } else if (kind === 'pan-right') {
+      frames = [
+        { transform: `${moveBy(g, -g.box.w * 0.025, 0)} ${scaleAt(g, 'center', 1.06, 1.06)}` },
+        { transform: `${moveBy(g, g.box.w * 0.025, 0)} ${scaleAt(g, 'center', 1.06, 1.06)}` },
+      ];
+    } else if (kind === 'float') {
+      frames = [
+        { transform: moveBy(g, 0, -6) },
+        { transform: moveBy(g, 0, 6) },
+      ];
+    } else { // ken-burns / zoom-in
+      frames = [
+        { transform: scaleAt(g, 'center', 1, 1) },
+        { transform: `${moveBy(g, -g.box.w * 0.015, -g.box.h * 0.01)} ${scaleAt(g, 'center', 1.08, 1.08)}` },
+      ];
+    }
+    const anim = el.animate(frames, { duration: 1000, fill: 'both', composite: 'add', easing: 'linear' });
+    anim.pause();
+    anim.currentTime = 0;
+    const enter = enterStartOf(el);
+    const start = enter != null ? enter : contentStart(s);
+    const span = Math.max(0.5, s.start + s.duration - start);
+    return {
+      apply(t) {
+        if (t < start) { anim.currentTime = 0; return 0; }
+        if (kind === 'float') {
+          const p = 0.5 + 0.5 * Math.sin((t - start) * 1.4);
+          anim.currentTime = p * 1000;
+          return Math.max(0.0001, Math.min(0.9999, p));
+        }
+        const p = clamp01((t - start) / span);
+        anim.currentTime = p * 1000;
+        return p;
+      },
+    };
+  }
+
+  // --- cross-slide Magic Move (data-morph-id) ---------------------------------------------------
+  let activeMorphs = [];
+  function clearMorphs() {
+    for (const m of activeMorphs) {
+      if (m.anim) m.anim.cancel();
+      if (m.fromEl) m.fromEl.style.visibility = m.fromVis;
+    }
+    activeMorphs = [];
+  }
+  function applyMorphs(prev, s, q) {
+    clearMorphs();
+    if (!prev || !prev.morphEls.size || !s.morphEls.size) return '';
+    const e = easeInOut(q);
+    let key = '';
+    for (const [mid, toEl] of s.morphEls) {
+      const fromEl = prev.morphEls.get(mid);
+      if (!fromEl) continue;
+      const fb = boxOf(prev, fromEl);
+      const tb = boxOf(s, toEl);
+      if (!fb || !tb || tb.w < 1 || tb.h < 1) continue;
+      const fromVis = fromEl.style.visibility;
+      fromEl.style.visibility = 'hidden';
+      const dx = (fb.x - tb.x) * (1 - e);
+      const dy = (fb.y - tb.y) * (1 - e);
+      const sx = 1 + (fb.w / tb.w - 1) * (1 - e);
+      const sy = 1 + (fb.h / tb.h - 1) * (1 - e);
+      const g = geometryOf(toEl);
+      const b = g.box;
+      const ox = n4(b.x), oy = n4(b.y);
+      const tf = `${moveBy(g, dx, dy)} translate(${ox}px, ${oy}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)}) translate(${-ox}px, ${-oy}px)`;
+      const anim = toEl.animate([{ transform: tf }, { transform: tf }], { duration: 1000, fill: 'both', composite: 'add' });
+      anim.pause();
+      anim.currentTime = 0;
+      activeMorphs.push({ fromEl, fromVis, anim });
+      key += `|M${mid}:${e.toFixed(4)}`;
+    }
+    return key;
   }
 
   function stateOf(item, t) {
@@ -1132,6 +1238,11 @@
       const p = em.apply(t);
       if (p > 0 && p < 1) { moving = true; key += `|e${p.toFixed(4)}`; }
     }
+    for (const am of s.ambientItems) {
+      const p = am.apply(t);
+      key += `|am${p.toFixed(4)}`;
+      if (p > 0 && p < 1) moving = true;
+    }
     // Marks and camera last: they measure elements in their state at t.
     for (const mk of s.markItems) {
       const [p, fade, geom] = mk.apply(t);
@@ -1168,6 +1279,9 @@
       const x = -TSOFT + (100 + TSOFT) * easeInOut(q);
       inc.mask = `linear-gradient(90deg, #000 ${x.toFixed(3)}%, transparent ${(x + TSOFT).toFixed(3)}%)`;
       inc.backdrop = true;
+    } else if (effect === 'morph') {
+      inc.opacity = easeInOutSine(q);
+      inc.backdrop = true;
     }
     return { out, inc, veil: veilOpacity };
   }
@@ -1187,12 +1301,14 @@
   }
 
   function seek(t) {
-    t = Math.max(0, Math.min(t, TL.duration - 1e-4));
+    clearMorphs();
+    t = Math.max(0, Math.min(t, Math.max(0, TL.duration - 1e-4)));
     lastT = t;
     const si = slideAt(t);
     const s = slides[si];
-    const prev = si > 0 && s.transition && t < s.start + s.transition.duration ? slides[si - 1] : null;
-    const now = prev ? [si - 1, si] : [si];
+    const pi = prevActive(si);
+    const prev = pi >= 0 && s && s.transition && t < s.start + s.transition.duration ? slides[pi] : null;
+    const now = prev ? [pi, si] : [si];
     if (now.join() !== shown.join()) {
       for (const i of shown) {
         const o = slides[i];
@@ -1223,6 +1339,10 @@
     const cs = slideState(s, t);
     const cf = focusTransform(s, cs.cam);
     place(s, cf.css, tr ? tr.inc : {}, 3);
+    if (prev && prev.el && tr) {
+      const q = clamp01((t - s.start) / s.transition.duration);
+      key += applyMorphs(prev, s, q);
+    }
     veil.style.opacity = tr ? String(tr.veil) : '0';
     key += cs.key + '|' + cf.key;
     moving = moving || cs.moving;
@@ -1350,6 +1470,15 @@
     return { x: r.left, y: r.top, w: r.width, h: r.height };
   }
 
+  function editableInfo(key) {
+    if (key == null || current < 0) return null;
+    const el = slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`);
+    if (!el || el.children.length > 0 || el.closest('svg, math')) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 && r.height < 1) return null;
+    return { key, text: el.textContent || '', rect: { x: r.left, y: r.top, w: r.width, h: r.height } };
+  }
+
   async function waitForAssets() {
     for (const img of document.images) img.loading = 'eager';
     const imgs = Array.from(document.images).map((img) => (img.complete ? null : img.decode().catch(() => null)));
@@ -1365,7 +1494,7 @@
   })();
 
   window.slidesync = {
-    ready, seek, duration: TL.duration, timeline: TL, slideAt, cssAnimations, layoutReport, elementAt, highlight, rectOf,
+    ready, seek, duration: TL.duration, timeline: TL, slideAt, cssAnimations, layoutReport, elementAt, highlight, rectOf, editableInfo,
     missingSlides: () => slides.filter((s) => !s.el).map((s) => s.index + 1),
   };
 })();

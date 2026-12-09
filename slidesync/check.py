@@ -27,7 +27,8 @@ EFFECT_NAMES = ("fade", "appear", "wipe", "slide-left", "slide-right", "slide-up
 EASE_NAMES = ("out", "in-out", "linear", "back", "spring", "snappy", "elastic")
 EMPHASIS_NAMES = ("pulse", "shake", "flash")
 MORPHABLE = ("path", "polygon", "polyline")
-TRANSITION_NAMES = ("none", "fade", "dip", "push-left", "push-right", "push-up", "push-down", "zoom", "wipe")
+TRANSITION_NAMES = ("none", "fade", "dip", "push-left", "push-right", "push-up", "push-down", "zoom", "wipe", "morph")
+AMBIENT_NAMES = ("ken-burns", "zoom-in", "zoom-out", "pan-left", "pan-right", "float")
 MARK_NAMES = ("underline", "box", "circle", "highlight")
 SVG_GEOMETRY = {"path", "line", "polyline", "polygon", "circle", "ellipse", "rect"}  # what `draw` strokes
 NOT_RENDERED_PARENTS = {"defs", "clippath", "mask", "marker", "pattern", "symbol"}  # SVG containers that don't paint
@@ -131,6 +132,11 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
                        add)
     if "data-size" in lesson.html_attrs:
         _check_size(lesson.html_attrs["data-size"], add)
+    if "data-fps" in lesson.html_attrs:
+        v = (lesson.html_attrs["data-fps"] or "").strip()
+        if v not in ("30", "60"):
+            add("warning", f"data-fps=\"{v}\" is not supported; use 30 or 60.", None,
+                lesson.html_tag[0] if lesson.html_tag else None)
 
     for kind, pos in lesson.problems:
         if kind in ("template-slide", "noscript-slide"):
@@ -156,6 +162,8 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
 
     for s in lesson.slides:
         n = s.number
+        if s.skipped:
+            continue
         for name in SETTINGS:
             _check_setting(s.attrs.get(name), name, n, s.start, add)
         if "data-size" in s.attrs:

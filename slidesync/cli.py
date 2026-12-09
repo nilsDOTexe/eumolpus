@@ -131,6 +131,7 @@ def cmd_render(a) -> int:
 
     try:
         res = render(p, engine(), out, RenderOptions(height=a.height, workers=a.workers, subtitles=a.subtitles,
+                                                     fps=a.fps, quality=a.quality,
                                                      progress=progress, log=lambda m: print(f"\n{m}")))
     except RenderError as e:
         print(f"\nERROR: {e}")
@@ -204,6 +205,10 @@ def main(argv=None) -> int:
     p.add_argument("lesson", type=Path)
     p.add_argument("-o", "--out", type=Path, help="output folder (default: <lesson folder>_video)")
     p.add_argument("--height", type=int, choices=[720, 1080, 2160], default=1080)
+    p.add_argument("--fps", type=int, choices=[30, 60], default=None,
+                   help="frames per second: 30 or 60 (default: lesson's data-fps, or 30)")
+    p.add_argument("--quality", choices=["standard", "high"], default="standard",
+                   help="encoding quality: standard (CRF 18) or high (CRF 15, slower)")
     p.add_argument("--workers", type=int, default=0, help="parallel browser pages (default: automatic)")
     p.add_argument("--subtitles", choices=["written", "spoken"], default="written",
                    help="subtitle text: as written (1/3, x²; default) or as spoken (one third, x squared)")

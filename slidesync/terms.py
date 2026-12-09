@@ -290,7 +290,19 @@ def _shouted_spans(text: str, lex) -> list[tuple[int, int]]:
 
     def flush() -> None:
         if len(run) >= 3:
-            spans.append((run[0].start(), run[-1].end()))
+            if lex is not None:
+                spans.append((run[0].start(), run[-1].end()))
+            else:
+                # Without misaki's dictionary, treat a 3+ word ALL-CAPS run as shouted prose only
+                # when at least half the words are common English words and the rest look like
+                # ordinary words (4+ letters with a vowel), not short/vowelless acronyms (SAP, GDPR).
+                words = [m.group(0) for m in run]
+                common = sum(w in _COMMON_UPPER for w in words)
+                if common * 2 >= len(words) and all(
+                    w in _COMMON_UPPER or (len(w) >= 4 and any(c in "AEIOUY" for c in w))
+                    for w in words
+                ):
+                    spans.append((run[0].start(), run[-1].end()))
         run.clear()
 
     for m in tokens:
@@ -298,7 +310,11 @@ def _shouted_spans(text: str, lex) -> list[tuple[int, int]]:
         is_shout = (
             w.isalpha()
             and w.isupper()
-            and (w in _COMMON_UPPER or (lex is not None and w not in lex.golds and _in_english_dict(w.lower(), lex)))
+            and (
+                lex is None
+                or w in _COMMON_UPPER
+                or (w not in lex.golds and _in_english_dict(w.lower(), lex))
+            )
         )
         if is_shout:
             if run and re.search(r"[.!?\n]", text[run[-1].end(): m.start()]):

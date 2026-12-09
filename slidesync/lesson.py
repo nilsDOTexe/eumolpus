@@ -61,6 +61,7 @@ class Element:
     hidden: Optional[str] = None  # why the browser doesn't render it ("display:none", "hidden attribute", ...)
     text: str = ""  # all text inside it
     desc: set = field(default_factory=set)  # tag names of everything inside it
+    close: int = -1  # start of the closing tag, or -1 (void/unclosed)
 
     def attr(self, name: str) -> Optional[str]:
         return self.attrs.get(name)
@@ -81,6 +82,7 @@ class Slide:
     start: int  # span of the <section> start tag
     end: int
     close: int = -1  # start of </section>
+    close_end: int = -1  # end of </section>
     narration: Optional[Tuple[int, int]] = None  # inner span of <aside data-narration>
     narration_count: int = 0
     elements: List[Element] = field(default_factory=list)
@@ -92,6 +94,13 @@ class Slide:
     @property
     def number(self) -> int:
         return self.index + 1
+
+    @property
+    def skipped(self) -> bool:
+        if "data-skip" not in self.attrs:
+            return False
+        v = (self.attrs.get("data-skip") or "").strip().lower()
+        return v not in ("0", "false", "no")
 
     def element(self, key: int) -> Optional[Element]:
         return next((e for e in self.elements if e.key == key), None)
@@ -157,6 +166,11 @@ class Lesson:
             if m:
                 return int(m.group(1)), int(m.group(2))
         return DEFAULT_SIZE
+
+    @property
+    def fps(self) -> int:
+        v = (self.html_attrs.get("data-fps") or "").strip()
+        return 60 if v == "60" else 30
 
     def element(self, key: int) -> Optional[Element]:
         for s in self.slides:
@@ -383,13 +397,18 @@ class _Parser(HTMLParser):
         elif tag == "section" and self.section_depth:
             if self.slide is not None and self.section_depth == self.slide_depth:
                 self.slide.close = self.pos()
+                gt = self.src.find(">", self.slide.close)
+                self.slide.close_end = gt + 1 if gt >= 0 else len(self.src)
                 self.slide = None
                 self.pending.clear()
             self.section_depth -= 1
 
     def _pop(self, tag: str) -> None:
+        pos = self.pos()
         for i in range(len(self.stack) - 1, -1, -1):
             if self.stack[i].tag == tag:
+                if self.stack[i].el is not None:
+                    self.stack[i].el.close = pos
                 del self.stack[i:]
                 return
 

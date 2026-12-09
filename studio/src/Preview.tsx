@@ -21,6 +21,7 @@ type FromFrame =
   | { type: 'ready'; css: CssAnimation[]; layout: LayoutIssue[]; rect: Rect | null }
   | { type: 'rect'; rect: Rect | null }
   | { type: 'select'; key: number | null }
+  | { type: 'editText'; key: number; text: string; rect: Rect }
   | { type: 'key'; key: string; code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean };
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -31,7 +32,7 @@ type Frame = { v: string; ready: boolean };
  * The lesson as it will render, scaled to fit. A new timeline version loads in a hidden iframe and
  * replaces the visible one only once it is ready, so edits never flash.
  */
-export function Preview({ lessonId, version, size, clock, selectedKey, onSelect, onReport, toolbar }: {
+export function Preview({ lessonId, version, size, clock, selectedKey, onSelect, onReport, onSaveText, toolbar }: {
   /** Shown under the selected element (above it when there is no room below). */
   toolbar?: ReactNode;
   lessonId: string;
@@ -41,11 +42,13 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
   selectedKey: number | null;
   onSelect: (key: number | null) => void;
   onReport: (r: { css: CssAnimation[]; layout: LayoutIssue[] }) => void;
+  onSaveText?: (key: number, text: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const tools = useRef<HTMLDivElement>(null);
   const [rect, setRect] = useState<Rect | null>(null);
+  const [editing, setEditing] = useState<{ key: number; text: string; orig: string; rect: Rect } | null>(null);
   const [scale, setScale] = useState(0.4);
   const [frames, setFrames] = useState<Frame[]>([{ v: version, ready: false }]);
   const links = useRef(new Map<string, Link>());
@@ -101,7 +104,11 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
       } else if (m.type === 'rect') {
         setMeasured(m.rect);
       } else if (m.type === 'select') {
+        setEditing(null);
         onSelectRef.current(m.key);
+      } else if (m.type === 'editText') {
+        onSelectRef.current(m.key);
+        setEditing({ key: m.key, text: m.text, orig: m.text, rect: m.rect });
       } else if (m.type === 'key') {
         // A click in the preview focuses its frame; pass keys on so Space, arrows, Esc and Ctrl+Z keep working.
         document.body.dispatchEvent(new KeyboardEvent('keydown', {
@@ -148,6 +155,26 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
     };
   }
 
+  const commitText = () => {
+    if (!editing) return;
+    const { key, text, orig } = editing;
+    setEditing(null);
+    if (text !== orig && onSaveText) onSaveText(key, text);
+  };
+
+  // Inline text editor position over the double-clicked element.
+  let editPos: { left: number; top: number; width: number } | null = null;
+  if (editing && stage.current) {
+    const sx = stage.current.offsetLeft, sy = stage.current.offsetTop;
+    const boxW = box.current?.clientWidth ?? 400;
+    const ew = Math.max(240, Math.min(460, editing.rect.w * scale + 40));
+    editPos = {
+      left: Math.max(8, Math.min(sx + editing.rect.x * scale - 4, boxW - ew - 8)),
+      top: Math.max(8, sy + editing.rect.y * scale - 4),
+      width: ew,
+    };
+  }
+
   return (
     <div className="preview" ref={box}>
       <div className="preview-stage" ref={stage} style={{ width: W * scale, height: H * scale }}>
@@ -159,7 +186,23 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
         ))}
         {!active && <div className="preview-loading">Loading preview…</div>}
       </div>
-      {toolbar && toolPos && <div className="el-tools" ref={tools} style={toolPos}>{toolbar}</div>}
+      {editing && editPos && (
+        <div className="inline-text-edit" style={editPos}>
+          <input autoFocus value={editing.text}
+            aria-label="Edit element text"
+            onChange={(e) => setEditing((ed) => (ed ? { ...ed, text: e.target.value } : null))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); commitText(); }
+              if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
+            }} />
+          <div className="inline-text-actions">
+            <span className="muted">Enter to save · Esc to cancel</span>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={commitText}>Save</button>
+          </div>
+        </div>
+      )}
+      {!editing && toolbar && toolPos && <div className="el-tools" ref={tools} style={toolPos}>{toolbar}</div>}
     </div>
   );
 }

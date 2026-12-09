@@ -72,8 +72,8 @@ export const api = {
   applyUpload: (id: string, token: string) => call<LessonState>('POST', `${L(id)}/upload/${token}/apply`),
   discardUpload: (id: string, token: string) => call('DELETE', `${L(id)}/upload/${token}`),
   /** subtitles: 'written' shows "1/3" and "x²" as in the narration, 'spoken' shows "one third" and "x squared". */
-  render: (id: string, height: number, subtitles: 'written' | 'spoken' = 'written') =>
-    call<Job>('POST', `${L(id)}/render`, { height, subtitles }),
+  render: (id: string, height: number, subtitles: 'written' | 'spoken' = 'written', fps?: 30 | 60, quality: 'standard' | 'high' = 'standard') =>
+    call<Job>('POST', `${L(id)}/render`, { height, subtitles, ...(fps ? { fps } : {}), quality }),
   renders: (id: string) => call<RenderInfo[]>('GET', `${L(id)}/renders`),
   deleteRender: (id: string, rid: string) => call('DELETE', `${L(id)}/renders/${rid}`),
   terms: (id: string) => call<{ terms: Term[] }>('GET', `${L(id)}/terms`),

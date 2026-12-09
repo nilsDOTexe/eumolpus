@@ -57,7 +57,7 @@ easing, mark and cue. How to choose among them for a good video: [DIRECTION.md](
 
 | Markup | Meaning |
 |---|---|
-| `<section data-slide>` | One slide. Slides play in document order. |
+| `<section data-slide>` | One slide. Slides play in document order. Add `data-skip` to exclude a slide from playback and render while keeping it in the file. |
 | `<aside data-narration>` | What Kokoro says on this slide (one per slide). It never shows in the video. |
 
 - Each slide is shown on a **1920 × 1080** stage (16:9). SlideSync positions the `<section>` at
@@ -297,6 +297,7 @@ On `<html>`, or on one `<section data-slide>` to override them for that slide:
 | `data-tail="1"` | Silence after it, before the next slide (default 1 s; 0 to 30). |
 | `data-transition="fade"` | How a slide replaces the previous one (default `none`: a cut). On `<html>` for every slide. |
 | `data-transition-duration="0.8"` | Length of the transition in seconds (0 to 3). |
+| `data-fps="60"` | Frame rate on `<html>`: `30` (default) or `60` for smoother springs, zooms and pans. |
 | `data-decimal=","` | Numbers are written with a decimal comma: 1,5 is read "1 point 5" and 1.000 "1000" (default `.`). |
 
 Transitions:
@@ -305,9 +306,12 @@ Transitions:
 |---|---|---|
 | `none` | – | a cut |
 | `fade` | 0.6 s | the new slide fades in over the old one |
+| `morph` | 0.8 s | Magic Move: elements sharing `data-morph-id="name"` across consecutive slides glide and resize smoothly from their old box to their new box while the rest cross-fades |
 | `dip` | 1 s | fades through black: good between chapters |
 | `push-left`, `push-right`, `push-up`, `push-down` | 0.8 s | the new slide pushes the old one out in that direction |
 | `zoom` | 0.7 s | the old slide grows slightly while the new one fades in |
+
+Ambient motion (`data-ambient` on any element, e.g. a hero photo or diagram): `ken-burns` (slow zoom-in + slight drift), `zoom-in`, `zoom-out`, `pan-left`, `pan-right`, or `float` (gentle vertical bob). Runs deterministically while the element is visible.
 | `wipe` | 0.8 s | the new slide is revealed left to right with a soft edge |
 
 A transition starts with its slide, so it adds no time. It plays during the slide's lead-in (0.6 s by

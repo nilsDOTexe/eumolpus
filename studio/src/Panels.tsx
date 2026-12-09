@@ -5,24 +5,37 @@ import { useClock } from './clock';
 import { playSample, useVoices } from './Settings';
 import type { Selection } from './Timeline';
 import { dedentNarration, fmtTime, wordAt } from './timelineMath';
-import type { AnimElement, EditCommand, HistoryEntry, Issue, Job, LayoutIssue, LessonState, RenderInfo, SlideTimeline, Timeline, UploadDiff } from './types';
-import { EFFECTS, MARK_STYLES, TRANSITIONS } from './types';
+import type { AnimElement, EditCommand, HistoryEntry, Issue, Job, LayoutIssue, LessonState, RenderInfo, SlideTimeline, Term, Timeline, UploadDiff } from './types';
+import { AMBIENT_MOTIONS, EFFECTS, MARK_STYLES, TRANSITIONS } from './types';
 import { Button, Icon, Modal, NumberField, Progress, Seg, Spinner, fmtBytes, timeAgo, toast } from './ui';
 import type { Processing } from './Editor';
 
 // --- narration editor -------------------------------------------------------------------------
 const TOKEN_RE = /<!--[\s\S]*?-->|\[[^\[\]]*\](?!\()/g;
 
-function highlight(raw: string, now: [number, number] | null): ReactNode[] {
+function highlight(raw: string, now: [number, number] | null, termRe: RegExp | null = null): ReactNode[] {
   const out: ReactNode[] = [];
   let pos = 0;
+  const pushPlain = (text: string, start: number) => {
+    if (!text) return;
+    if (!termRe) { out.push(text); return; }
+    let p = 0;
+    for (const m of text.matchAll(termRe)) {
+      if (m.index! > p) out.push(text.slice(p, m.index));
+      out.push(<span key={`t${start + m.index!}`} className="tok-term">{m[0]}</span>);
+      p = m.index! + m[0].length;
+    }
+    if (p < text.length) out.push(text.slice(p));
+  };
   const push = (text: string, start: number) => {
     if (!text) return;
     if (now && now[0] < start + text.length && now[1] > start) {
       const a = Math.max(0, now[0] - start);
       const b = Math.min(text.length, now[1] - start);
-      out.push(text.slice(0, a), <mark key={`n${start}`} className="tok-now">{text.slice(a, b)}</mark>, text.slice(b));
-    } else out.push(text);
+      pushPlain(text.slice(0, a), start);
+      out.push(<mark key={`n${start}`} className="tok-now">{text.slice(a, b)}</mark>);
+      pushPlain(text.slice(b), start + b);
+    } else pushPlain(text, start);
   };
   for (const m of raw.matchAll(TOKEN_RE)) {
     push(raw.slice(pos, m.index), pos);
@@ -36,12 +49,15 @@ function highlight(raw: string, now: [number, number] | null): ReactNode[] {
   return out;
 }
 
-export function NarrationPanel({ slide, clock, onEdit, processing, speaking = false, element }: {
+export function NarrationPanel({ slide, clock, onEdit, processing, speaking = false, element, terms = [], onPronounce }: {
   slide: SlideTimeline; clock: Clock; onEdit: (cmd: EditCommand) => Promise<boolean>;
   processing: Processing | null;
   speaking?: boolean;
   /** The element selected in the preview: offers [show], [mark] and [focus] for it. */
   element?: AnimElement | null;
+  /** Flagged terms for this lesson, so unreviewed pronunciations on this slide show inline. */
+  terms?: Term[];
+  onPronounce?: (word: string) => void;
 }) {
   const busy = processing !== null || speaking;
   const speakingHere = (!!processing?.speaking && (processing.slide === null || processing.slide === slide.index)) || (speaking && !processing);
@@ -55,10 +71,25 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
 
   useEffect(() => { setDraft(shown.text); setError(null); }, [slide.index, shown]);
 
+  const slideTerms = useMemo(
+    () => terms.filter((t) => !t.entry && t.slides.includes(slide.number)),
+    [terms, slide.number],
+  );
+  const termRe = useMemo(() => {
+    if (!slideTerms.length) return null;
+    const alt = slideTerms.map((t) => t.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|');
+    return new RegExp(`(?<![\\w])(${alt})(?![\\w])`, 'g');
+  }, [slideTerms]);
+
   const now: [number, number] | null = !dirty && nowWord !== null
     ? [shown.toText(slide.words[nowWord].src), shown.toText(slide.words[nowWord].srcEnd)] : null;
-  const nodes = useMemo(() => highlight(draft, now), [draft, now?.[0], now?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
-  const words = useMemo(() => slide.words.filter((w) => !w.p).length, [slide.words]);
+  const nodes = useMemo(() => highlight(draft, now, termRe), [draft, now?.[0], now?.[1], termRe]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { words, wpm } = useMemo(() => {
+    const said = slide.words.filter((w) => !w.p);
+    if (said.length < 3) return { words: said.length, wpm: null as number | null };
+    const span = said[said.length - 1].end - said[0].start;
+    return { words: said.length, wpm: span > 0.5 ? Math.round((said.length / span) * 60) : null };
+  }, [slide.words]);
   // Grow with the text (up to a limit, then scroll), so short narrations don't leave an empty box.
   useLayoutEffect(() => {
     const el = area.current;
@@ -89,6 +120,12 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
       <div className="group-head">
         <h3>Narration</h3><span className="slide-tag">Slide {slide.number}</span>
         <span className="muted">{words} words · {slide.duration.toFixed(1)} s</span>
+        {wpm !== null && (
+          <span className={`pace-pill${wpm > 185 ? ' fast' : wpm < 110 ? ' slow' : ''}`}
+            title={wpm > 185 ? 'Speaking pace is fast (>185 wpm); consider adding pauses or lowering speed.' : wpm < 110 ? 'Speaking pace is slow (<110 wpm).' : 'Comfortable training video pace (130–170 wpm).'}>
+            {wpm} wpm
+          </span>
+        )}
       </div>
       {slide.error && <div className="note note-error"><Icon name="error" size={15} /> {slide.error}</div>}
       {!slide.hasNarration && !dirty && <p className="hint">This slide has no narration yet. Type it here; it is added to the HTML as <code>&lt;aside data-narration&gt;</code>.</p>}
@@ -114,6 +151,17 @@ export function NarrationPanel({ slide, clock, onEdit, processing, speaking = fa
           </>
         ) : <span className="lab" title="Give the element an id in the HTML to show, mark or zoom to it from the narration">no id</span>)}
       </div>
+      {slideTerms.length > 0 && onPronounce && (
+        <div className="inline-terms" aria-label="Pronunciation hints on this slide">
+          <span className="muted">Check pronunciation:</span>
+          {slideTerms.slice(0, 8).map((t) => (
+            <button key={t.text} type="button" className="term-chip" title={`Kokoro currently says “${t.text}” as ${t.said ?? 'default'}. Click to set pronunciation.`}
+              onClick={() => onPronounce(t.text)}>
+              {t.text}
+            </button>
+          ))}
+        </div>
+      )}
       {error && <p className="note note-error">{error}</p>}
       <div className={`apply-row${dirty ? ' dirty' : ''}`}>
         <Icon name={dirty ? 'pen' : 'checkCircle'} size={14} />
@@ -200,12 +248,19 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
     const el = s?.elements.find((e) => e.key === selection.key);
     if (!s) return null;
     if (!el) {
+      const amb = (s.ambient ?? []).find((a) => a.key === selection.key)?.kind ?? '';
       return (
         <div className="group">
           <div className="group-head"><h3>Element</h3><span className="muted">not animated</span><div className="grow" />
             <Button small variant="ghost" icon="close" tip="Deselect" className="tip-left" onClick={() => onSelect(null)} /></div>
-          <p className="hint" style={{ margin: 0 }}>Click a word in the timeline and choose <b>Show it here</b> to make it appear on that word,
-            or <b>Zoom to it here</b> to focus the camera on it.</p>
+          <p className="hint" style={{ margin: '0 0 10px' }}>Double-click text in the preview to edit it inline, or click a word in the timeline and choose <b>Show it here</b> / <b>Zoom to it here</b>.</p>
+          <div className="fields">
+            <label className="field wide">Ambient motion
+              <select value={amb} onChange={(e) => onEdit({ op: 'setElementAttr', key: selection.key, name: 'ambient', value: e.target.value || null })}>
+                {AMBIENT_MOTIONS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+            </label>
+          </div>
         </div>
       );
     }
@@ -213,6 +268,7 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
     const exit = el.events.find((e) => e.type === 'exit');
     const steps = s.cues.filter((c) => c.kind === 'click').length;
     const mark = (s.marks ?? []).find((m) => m.key === el.key);
+    const amb = (s.ambient ?? []).find((a) => a.key === el.key)?.kind ?? '';
     return (
       <div className="group">
         <div className="group-head"><h3>{el.label}</h3><span className="muted">&lt;{el.tag}{el.id ? ` #${el.id}` : ''}&gt;</span><div className="grow" />
@@ -237,6 +293,11 @@ export function Inspector({ tl, state, selection, onEdit, onSelect, lessonDefaul
               onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'mark', value: e.target.value })}>
               {MARK_STYLES.map((m) => <option key={m}>{m}</option>)}</select></label>
           )}
+          <label className="field wide">Ambient motion
+            <select value={amb} onChange={(e) => onEdit({ op: 'setElementAttr', key: el.key, name: 'ambient', value: e.target.value || null })}>
+              {AMBIENT_MOTIONS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+          </label>
         </div>
       </div>
     );
@@ -421,16 +482,18 @@ export function CheckPanel({ issues, layout, tl, onGo, onTerms, onFix }: {
 // --- renders -----------------------------------------------------------------------------------
 const FILE_LABELS: Record<string, string> = { video: 'MP4', srt: 'SRT', vtt: 'VTT', mp3: 'MP3', wav: 'WAV', thumbnail: 'PNG' };
 
-export function RendersPanel({ id, job, canRender, version, updated }: { id: string; job: Job | null; canRender: boolean; version: number; updated: number }) {
+export function RendersPanel({ id, job, canRender, version, updated, defaultFps = 30 }: { id: string; job: Job | null; canRender: boolean; version: number; updated: number; defaultFps?: number }) {
   const [renders, setRenders] = useState<RenderInfo[] | null>(null);
   const [height, setHeight] = useState(1080);
+  const [fps, setFps] = useState<30 | 60>(defaultFps === 60 ? 60 : 30);
+  const [quality, setQuality] = useState<'standard' | 'high'>('standard');
   const [subtitles, setSubtitles] = useState<'written' | 'spoken'>('written');
   const [playing, setPlaying] = useState<string | null>(null);
   useEffect(() => { api.renders(id).then(setRenders).catch(() => setRenders([])); }, [id, version]);
   const stopping = job?.message === 'Cancelling…';
   const start = async () => {
     try {
-      await api.render(id, height, subtitles);
+      await api.render(id, height, subtitles, fps, quality);
     } catch (e) {
       toast((e as Error).message, 'error');
     }
@@ -443,16 +506,22 @@ export function RendersPanel({ id, job, canRender, version, updated }: { id: str
   return (
     <>
       <div className="pane-head"><h2>Videos</h2></div>
-      <p className="pane-sub">Rendered on this computer. You can keep editing meanwhile.</p>
+      <p className="pane-sub">Rendered on this computer with lossless PNG frames. You can keep editing meanwhile.</p>
       <div className="render-box">
         <div className="field">Resolution
           <Seg value={height} onChange={setHeight} label="Resolution" options={[{ value: 720, label: '720p' }, { value: 1080, label: '1080p' }, { value: 2160, label: '4K' }]} />
+        </div>
+        <div className="field">Frame rate
+          <Seg value={fps} onChange={setFps} label="Frame rate" options={[{ value: 30 as const, label: '30 fps' }, { value: 60 as const, label: '60 fps' }]} />
+        </div>
+        <div className="field">Quality
+          <Seg value={quality} onChange={setQuality} label="Quality" options={[{ value: 'standard' as const, label: 'Standard' }, { value: 'high' as const, label: 'High' }]} />
         </div>
         <div className="field">Subtitles
           <Seg value={subtitles} onChange={setSubtitles} label="Subtitles" options={[{ value: 'written', label: 'As written' }, { value: 'spoken', label: 'As spoken' }]} />
         </div>
         <Button variant="primary" icon="film" disabled={!!job || !canRender} onClick={start} style={{ height: 36 }}>Render video</Button>
-        <p className="hint" style={{ margin: 0 }}>{canRender ? `MP4 with .srt and .vtt subtitles ${subtitles === 'spoken' ? '("one third", "x squared")' : '("1/3", "x²")'}. Only slides that changed since the last video are rendered again.` : 'Fix the errors in Check first.'}</p>
+        <p className="hint" style={{ margin: 0 }}>{canRender ? `MP4 (${fps} fps, ${quality}) with .srt and .vtt subtitles ${subtitles === 'spoken' ? '("one third", "x squared")' : '("1/3", "x²")'}. Only slides that changed since the last video are rendered again.` : 'Fix the errors in Check first.'}</p>
       </div>
       {job && (
         <div className={`render-job${stopping ? ' stopping' : ''}`} role="status">
@@ -479,7 +548,7 @@ export function RendersPanel({ id, job, canRender, version, updated }: { id: str
               )}
               <div className="render-meta" style={playing === r.id ? { gridColumn: '1 / -1' } : undefined}>
                 <b>{new Date(r.created * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</b>
-                <span>{r.height === 2160 ? '4K' : `${r.height}p`}{r.subtitles === 'spoken' ? ' · spoken subtitles' : ''} · {fmtTime(r.duration)} · {fmtBytes(r.sizes?.video ?? 0)}</span>
+                <span>{r.height === 2160 ? '4K' : `${r.height}p`}{r.fps === 60 ? ' · 60 fps' : ''}{r.quality === 'high' ? ' · High' : ''}{r.subtitles === 'spoken' ? ' · spoken subtitles' : ''} · {fmtTime(r.duration)} · {fmtBytes(r.sizes?.video ?? 0)}</span>
                 <span>Rendered in {r.seconds.toFixed(0)} s{r.cached ? ` · ${r.cached} slide${r.cached > 1 ? 's' : ''} reused` : ''}</span>
                 {k === 0 && updated > r.created + 1 && <span className="render-stale"><Icon name="warn" size={12} /> The lesson changed since this video</span>}
                 <div className="render-files">

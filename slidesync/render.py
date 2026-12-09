@@ -32,7 +32,8 @@ from .tts import Engine
 
 ORIGIN = "http://lesson.slidesync/"
 HEIGHTS = {"720p": 720, "1080p": 1080, "4k": 2160}
-JPEG_QUALITY = 92
+QUALITIES = {"standard": (18, "veryfast"), "high": (15, "medium")}
+FPS_CHOICES = (30, 60)
 
 
 class RenderError(Exception):
@@ -47,7 +48,9 @@ class Cancelled(RenderError):
 class RenderOptions:
     height: int = 1080
     workers: int = 0  # 0 = automatic
-    crf: int = 18
+    crf: Optional[int] = None
+    quality: str = "standard"  # "standard" (CRF 18, veryfast) or "high" (CRF 15, medium); frames are always PNG
+    fps: Optional[int] = None  # 30 or 60; None = use the lesson's data-fps (default 30)
     subtitles: str = "written"  # or "spoken" ("one third" for 1/3); only the .srt/.vtt files change
     cancel: Optional[threading.Event] = None
     progress: Callable[[float, str], None] = lambda fraction, message: None
@@ -148,7 +151,8 @@ def _runtime_hash() -> str:
     return h.hexdigest()[:16]
 
 
-def segment_hashes(project: Project, timeline: dict, height: int, crf: int) -> list[str]:
+def segment_hashes(project: Project, timeline: dict, height: int, crf: int, fps: Optional[int] = None,
+                   preset: str = "veryfast") -> list[str]:
     lesson = project.lesson()
     src = lesson.source
     outside = []  # everything outside the slides: styles and scripts that affect every slide
@@ -159,13 +163,15 @@ def segment_hashes(project: Project, timeline: dict, height: int, crf: int) -> l
     outside.append(src[pos:])
     files = sorted((str(p.relative_to(project.folder.resolve())), p.stat().st_size, int(p.stat().st_mtime))
                    for p in referenced_files(project.folder, lesson))
-    common = json.dumps([_runtime_hash(), height, crf, timeline["size"], timeline["fps"], "".join(outside), files])
+    use_fps = fps or timeline["fps"]
+    common = json.dumps([_runtime_hash(), "png", height, crf, preset, timeline["size"], use_fps, "".join(outside), files])
     hashes = []
     parts = [src[s.start:s.close] + json.dumps(_relative(ts), sort_keys=True)
              for s, ts in zip(lesson.slides, timeline["slides"])]
     for i, ts in enumerate(timeline["slides"]):
-        # A slide that enters with a transition shows the end of the previous slide at its start.
-        before = parts[i - 1] if i > 0 and ts.get("transition") else ""
+        # A slide that enters with a transition shows the end of the previous non-skipped slide at its start.
+        prev_i = next((j for j in range(i - 1, -1, -1) if not timeline["slides"][j].get("skipped")), None)
+        before = parts[prev_i] if prev_i is not None and ts.get("transition") else ""
         h = hashlib.sha256((common + parts[i] + before).encode("utf-8"))
         hashes.append(h.hexdigest()[:24])
     return hashes
@@ -178,8 +184,9 @@ def _relative(ts: dict) -> dict:
     marks = [{**m, "start": round(m["start"] - t0, 4), "end": round(m["end"] - t0, 4)} for m in ts.get("marks", [])]
     emphasis = [{**e, "start": round(e["start"] - t0, 4)} for e in ts.get("emphasis", [])]
     actions = [{**a, "start": round(a["start"] - t0, 4)} for a in ts.get("actions", [])]
-    return {"duration": ts["duration"], "elements": els, "focus": focus, "marks": marks, "emphasis": emphasis,
-            "actions": actions, "transition": ts.get("transition")}
+    return {"duration": ts["duration"], "skipped": bool(ts.get("skipped")), "elements": els, "focus": focus,
+            "marks": marks, "emphasis": emphasis, "actions": actions, "ambient": ts.get("ambient", []),
+            "transition": ts.get("transition")}
 
 
 MAX_VIDEO_WIDTH = 8192  # widest frame the H.264 encoder settings here accept reliably
@@ -190,6 +197,12 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
     opts = opts or RenderOptions()
     if opts.subtitles not in subtitles.FORMS:
         raise RenderError(f"subtitles must be one of: {', '.join(subtitles.FORMS)}.")
+    if opts.quality not in QUALITIES:
+        raise RenderError(f"quality must be one of: {', '.join(QUALITIES)}.")
+    if opts.fps is not None and opts.fps not in FPS_CHOICES:
+        raise RenderError(f"fps must be one of: {', '.join(map(str, FPS_CHOICES))}.")
+    default_crf, preset = QUALITIES[opts.quality]
+    crf = default_crf if opts.crf is None else opts.crf
     t_start = time.time()
     opts.progress(0.0, "Narrating")
 
@@ -214,22 +227,25 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
     for w in layout_issues(project, timeline):  # what Studio's Check panel shows, also for CLI renders
         opts.log("WARNING " + w)
 
+    active_slides = [i for i, s in enumerate(timeline["slides"]) if not s.get("skipped")]
+    if not active_slides:
+        raise RenderError("All slides are skipped; include at least one slide to render.")
+    fps = opts.fps or timeline["fps"]
     seg_dir = project.state / "segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
-    hashes = segment_hashes(project, timeline, opts.height, opts.crf)
-    todo = [i for i, h in enumerate(hashes) if not (seg_dir / f"{h}.mp4").is_file()]
-    fps = timeline["fps"]
-    frames = [max(1, round(s["duration"] * fps)) for s in timeline["slides"]]
+    hashes = segment_hashes(project, timeline, opts.height, crf, fps=fps, preset=preset)
+    todo = [i for i in active_slides if not (seg_dir / f"{hashes[i]}.mp4").is_file()]
+    frames = [max(1, round(s["duration"] * fps)) if not s.get("skipped") else 0 for s in timeline["slides"]]
     total = sum(frames)
-    done_cached = sum(frames[i] for i in range(len(frames)) if i not in todo)
-    opts.log(f"{len(todo)} of {len(hashes)} slide(s) to render, {len(hashes) - len(todo)} cached")
+    done_cached = sum(frames[i] for i in active_slides if i not in todo)
+    opts.log(f"{len(todo)} of {len(active_slides)} slide(s) to render ({fps} fps, {opts.quality}), {len(active_slides) - len(todo)} cached")
 
     if todo:
         nonce = new_nonce()
         page_html = build_page(lesson, timeline, "render", nonce)
         workers = opts.workers or max(1, min(4, (os.cpu_count() or 2) // 2, len(todo)))
         asyncio.run(_render_segments(project.folder, page_html, nonce, timeline, todo, hashes, frames, seg_dir,
-                                     opts, workers, total, done_cached))
+                                     opts, workers, total, done_cached, fps=fps, crf=crf, preset=preset))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = name or _slug(timeline.get("title") or lesson.title or project.folder.name)
@@ -238,7 +254,7 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
     tmp.mkdir(exist_ok=True)
     try:
         lst = tmp / "segments.txt"
-        lst.write_text("".join(f"file '{(seg_dir / f'{h}.mp4').as_posix()}'\n" for h in hashes), encoding="utf-8")
+        lst.write_text("".join(f"file '{(seg_dir / f'{hashes[i]}.mp4').as_posix()}'\n" for i in active_slides), encoding="utf-8")
         silent = tmp / "video.mp4"
         _run(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(silent)], opts)
         meta = tmp / "chapters.txt"
@@ -253,7 +269,7 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
         shutil.rmtree(tmp, ignore_errors=True)
 
     res = RenderResult(duration=timeline["duration"], rendered_slides=len(todo),
-                       cached_slides=len(hashes) - len(todo))
+                       cached_slides=len(active_slides) - len(todo))
     res.files["video"] = video
     # Subtitles come from the timeline after the video: their form never invalidates a cached segment.
     srt, vtt = out_dir / f"{stem}.srt", out_dir / f"{stem}.vtt"
@@ -270,7 +286,7 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
         res.files["mp3"] = mp3
     opts.progress(0.99, "Thumbnail")
     thumb = out_dir / f"{stem}.png"
-    first = timeline["slides"][0]
+    first = timeline["slides"][active_slides[0]]
     _run(["-ss", f"{max(0.0, first['duration'] - 0.2):.3f}", "-i", str(video), "-frames:v", "1",
           "-vf", "scale=1280:-2", str(thumb)], opts)
     res.files["thumbnail"] = thumb
@@ -281,7 +297,8 @@ def render(project: Project, engine: Engine, out_dir: Path, opts: Optional[Rende
 
 async def _render_segments(folder: Path, page_html: str, nonce: str, timeline: dict, todo: list[int],
                            hashes: list[str], frames: list[int], seg_dir: Path, opts: RenderOptions,
-                           workers: int, total: int, done: int) -> None:
+                           workers: int, total: int, done: int, fps: int = 30, crf: int = 18,
+                           preset: str = "veryfast") -> None:
     from playwright.async_api import async_playwright
 
     W, H = timeline["size"]
@@ -329,8 +346,8 @@ async def _render_segments(folder: Path, page_html: str, nonce: str, timeline: d
                         i = queue.get_nowait()
                     except asyncio.QueueEmpty:
                         break
-                    await _segment(page, cdp, timeline["slides"][i], frames[i], timeline["fps"],
-                                   seg_dir / f"{hashes[i]}.mp4", opts, state, total)
+                    await _segment(page, cdp, timeline["slides"][i], frames[i], fps,
+                                   seg_dir / f"{hashes[i]}.mp4", opts, state, total, crf=crf, preset=preset)
                 await ctx.close()
 
             await asyncio.gather(*(worker() for _ in range(workers)))
@@ -339,15 +356,15 @@ async def _render_segments(folder: Path, page_html: str, nonce: str, timeline: d
 
 
 async def _segment(page, cdp, slide: dict, n: int, fps: int, target: Path, opts: RenderOptions, state: dict,
-                   total: int) -> None:
-    """Render one slide to an H.264 segment of exactly n frames."""
+                   total: int, crf: int = 18, preset: str = "veryfast") -> None:
+    """Render one slide to an H.264 segment of exactly n frames using lossless PNG frame capture."""
     tmp = target.with_name(target.stem + ".part.mp4")
     proc = await asyncio.create_subprocess_exec(
         ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps),
-        "-c:v", "mjpeg", "-i", "-",
+        "-c:v", "png", "-i", "-",
         "-vf", f"scale=-2:{opts.height}:flags=lanczos:in_range=pc:out_range=tv,format=yuv420p",
         "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(opts.crf), "-tune", "stillimage",
+        "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-tune", "stillimage",
         "-r", str(fps), "-g", str(fps * 4), "-movflags", "+faststart", str(tmp),
         stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     last_key, last_frame = None, b""
@@ -358,8 +375,7 @@ async def _segment(page, cdp, slide: dict, n: int, fps: int, target: Path, opts:
             t = slide["start"] + f / fps
             key = await page.evaluate("t => slidesync.seek(t)", t)
             if key != last_key or not last_frame:
-                shot = await cdp.send("Page.captureScreenshot", {"format": "jpeg", "quality": JPEG_QUALITY,
-                                                                 "optimizeForSpeed": True})
+                shot = await cdp.send("Page.captureScreenshot", {"format": "png", "optimizeForSpeed": True})
                 last_frame, last_key = base64.b64decode(shot["data"]), key
             proc.stdin.write(last_frame)
             await proc.stdin.drain()
@@ -385,6 +401,8 @@ def _chapters(timeline: dict) -> str:
 
     lines = [";FFMETADATA1", f"title={esc(timeline.get('title') or 'Lesson')}"]
     for s in timeline["slides"]:
+        if s.get("skipped"):
+            continue
         a = int(round(s["start"] * 1000))
         b = int(round((s["start"] + s["duration"]) * 1000))
         lines += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={a}", f"END={b}", f"title={esc(s['title'])}"]

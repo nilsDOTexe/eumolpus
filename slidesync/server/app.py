@@ -73,6 +73,13 @@ PREVIEW_BRIDGE = """(() => {
     e.preventDefault();
     if (rt()) send({ type: 'select', key: rt().elementAt(e.clientX, e.clientY) });
   });
+  document.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    if (!rt() || !rt().editableInfo) return;
+    const key = rt().elementAt(e.clientX, e.clientY);
+    const info = rt().editableInfo(key);
+    if (info) send({ type: 'editText', ...info });
+  });
   // Keys Studio uses must not scroll or navigate the frame.
   const OWN = new Set([' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Backspace']);
   document.addEventListener('keydown', (e) => {
@@ -187,7 +194,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             "history": lib.history(lesson_id).can(),
             "narrating": live_narrate,
             "narrateError": None if tl else narrate_error(lesson_id, p),
-            "size": list(lesson.size), "voice": lesson.setting(None, "voice"), "speed": lesson.setting(None, "speed"),
+            "size": list(lesson.size), "fps": lesson.fps, "voice": lesson.setting(None, "voice"), "speed": lesson.setting(None, "speed"),
             "transition": lesson.setting(None, "transition"),
             "slideThumbs": slide_thumbs(lesson_id, p, tl),
             "hasFiles": bool(referenced_files(p.folder, lesson)),
@@ -339,15 +346,20 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         p = lib.project(ctx.lesson)
         height = int(ctx.params.get("height", 1080))
         subs = ctx.params.get("subtitles", "written")
+        fps = ctx.params.get("fps")
+        fps = int(fps) if fps is not None else None
+        quality = ctx.params.get("quality", "standard")
         rid = time.strftime("%Y%m%d-%H%M%S") + f"-{HEIGHTS.get(height, height)}"
         out = p.state / "renders" / rid
         try:
-            res = render(p, engine, out, RenderOptions(height=height, subtitles=subs, cancel=ctx.cancel,
-                                                       progress=ctx.progress))
+            res = render(p, engine, out, RenderOptions(height=height, subtitles=subs, fps=fps, quality=quality,
+                                                       cancel=ctx.cancel, progress=ctx.progress))
         except BaseException:
             shutil.rmtree(out, ignore_errors=True)
             raise
-        info = {"id": rid, "height": height, "subtitles": subs, "created": time.time(), "duration": res.duration,
+        used_fps = fps or p.lesson().fps
+        info = {"id": rid, "height": height, "fps": used_fps, "quality": quality, "subtitles": subs,
+                "created": time.time(), "duration": res.duration,
                 "seconds": round(res.seconds, 1), "rendered": res.rendered_slides, "cached": res.cached_slides,
                 "files": {k: v.name for k, v in res.files.items()},
                 "sizes": {k: v.stat().st_size for k, v in res.files.items()}}
@@ -773,10 +785,19 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         subs = d.get("subtitles", "written")
         if subs not in ("written", "spoken"):  # as written ("1/3") or as spoken ("one third")
             raise HTTPException(400, "subtitles must be 'written' or 'spoken'.")
+        fps = d.get("fps")
+        if fps is not None:
+            if isinstance(fps, str) and fps.isdigit():
+                fps = int(fps)
+            if isinstance(fps, bool) or fps not in (30, 60):
+                raise HTTPException(400, "fps must be 30 or 60.")
+        quality = d.get("quality", "standard")
+        if quality not in ("standard", "high"):
+            raise HTTPException(400, "quality must be 'standard' or 'high'.")
         errors = check(p.lesson(), p.folder).errors
         if errors:
             raise HTTPException(422, "Fix the errors in the check report first: " + str(errors[0]))
-        job = jobs.submit("render", lesson_id, {"height": height, "subtitles": subs})
+        job = jobs.submit("render", lesson_id, {"height": height, "subtitles": subs, "fps": fps, "quality": quality})
         return job.to_json()
 
     @app.get("/api/lessons/{lesson_id}/renders")
