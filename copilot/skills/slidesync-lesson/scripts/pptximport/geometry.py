@@ -1,14 +1,12 @@
 """Shape outlines: PowerPoint's preset shapes and custom geometry as SVG paths.
 
-The preset shapes come from ECMA-376's presetShapeDefinitions.xml (shapes.json is a compact copy of it). Each
+The preset shapes come from ECMA-376's presetShapeDefinitions.xml (preset_shapes.py is a compact copy of it). Each
 shape is a list of guide formulas evaluated for the shape's size, then paths drawn with those guides.
 """
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .ooxml import A, local
@@ -20,7 +18,9 @@ DEG = 60000  # DrawingML angles are in 1/60000 degree
 def presets() -> dict:
     global _PRESETS
     if _PRESETS is None:
-        _PRESETS = json.loads((Path(__file__).parent / "shapes.json").read_text(encoding="utf-8"))
+        from .preset_shapes import SHAPES
+
+        _PRESETS = SHAPES
     return _PRESETS
 
 
@@ -92,7 +92,7 @@ def _value(token: str, g: Dict[str, float]) -> float:
 
 
 def custom_definition(cust) -> dict:
-    """A <a:custGeom> element in the same form as a preset from shapes.json."""
+    """A <a:custGeom> element in the same form as a preset from preset_shapes.py."""
     def gds(el):
         return [[gd.get("name"), gd.get("fmla")] for gd in (el.findall(A + "gd") if el is not None else [])]
 

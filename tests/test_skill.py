@@ -36,9 +36,11 @@ def test_skill_contents_and_limits():
 
 
 def test_package_limits_are_enforced():
-    files = {"SKILL.md": b"---\nname: x\n---\n" + b"x" * 20000, "a/b/c/d/e.py": b"", "style.css": b"", "Makefile": b""}
+    files = {"SKILL.md": b"---\nname: x\n---\n" + b"x" * 20000, "a/b/c/d/e.py": b"", "style.css": b"", "Makefile": b"",
+             "data.json": b"{}"}
     out = "\n".join(make_skills.problems(files))
     assert "a/b/c/d/e.py: folders" in out and "style.css: Agent Builder doesn't take" in out and "Makefile:" in out
+    assert "data.json: Agent Builder doesn't take" in out
     assert "SKILL.md: 20001 characters" in out
 
 

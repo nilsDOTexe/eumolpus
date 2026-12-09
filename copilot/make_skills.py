@@ -7,8 +7,9 @@ writes, checks, reviews and previews lessons exactly like SlideSync reads them. 
 too, among them the PowerPoint converter (scripts/pptximport, standard library only), which exists only here:
 SlideSync itself takes finished HTML.
 
-Agent Builder accepts only some file types (.md, .html, .txt, .py, .js, .cjs, … but not .css or files without an
-extension) and folders at most three deep: runtime.css goes in as runtime.css.txt, LICENSE as LICENSE.txt.
+Agent Builder accepts only some file types (.md, .html, .txt, .py, .js, .cjs, … but not .css, .json or files without
+an extension) and folders at most three deep: runtime.css goes in as runtime.css.txt, LICENSE as LICENSE.txt, and
+data the scripts need goes in a .py module (e.g. pptximport/preset_shapes.py).
 
     python copilot/make_skills.py
 """
@@ -30,8 +31,9 @@ EXAMPLE = ROOT / "examples" / "forklift-safety"
 PATTERNS = ROOT / "examples" / "patterns" / "lesson.html"
 STAMP = (2026, 1, 1, 0, 0, 0)  # fixed timestamps: same sources -> same zip
 # Agent Builder's limits for skills (learn.microsoft.com: "Skills in declarative agents", support matrix).
+# The documented list includes .json, but Agent Builder refused a skill with a .json file (2026-12-09).
 MAX_FILE_MB, MAX_ZIP_MB, MAX_FILES, MAX_DEPTH, MAX_SKILL_CHARS = 25, 50, 350, 3, 20000
-TYPES = {".json", ".xml", ".yaml", ".yml", ".ini", ".config", ".utf8", ".docx", ".doc", ".docm", ".pdf", ".txt", ".rtf",
+TYPES = {".xml", ".yaml", ".yml", ".ini", ".config", ".utf8", ".docx", ".doc", ".docm", ".pdf", ".txt", ".rtf",
          ".md", ".ppt", ".pptx", ".ppsm", ".xlsx", ".xls", ".xlsm", ".csv", ".tsv", ".html", ".htm", ".png", ".jpg",
          ".jpeg", ".gif", ".bmp", ".log", ".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".sh", ".bash"}
 

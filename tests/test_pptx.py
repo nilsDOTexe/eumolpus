@@ -284,8 +284,9 @@ def test_skill_ships_the_converter():
         names = set(z.namelist())
         skill = z.read("SKILL.md").decode("utf-8")
     for n in ("scripts/pptx_to_lesson.py", "scripts/design.py", "scripts/direct.py", "scripts/pptximport/convert.py",
-              "scripts/pptximport/shapes.json", "scripts/pptximport/__init__.py"):
+              "scripts/pptximport/preset_shapes.py", "scripts/pptximport/__init__.py"):
         assert n in names, n
+    assert not [n for n in names if n.endswith(".json")], "Agent Builder refuses .json files in a skill"
     assert "## From a PowerPoint" in skill and "DESIGN KEPT" in skill and "rebuild each slide" not in skill
     instructions = (ROOT / "copilot" / "agent-instructions.txt").read_text(encoding="utf-8")
     assert "pixel-perfect" in instructions and "direct.py" in instructions
