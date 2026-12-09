@@ -153,6 +153,10 @@ export interface Job {
   finished: number | null;
   /** When the job should be done (epoch seconds), if it can tell. */
   eta?: number | null;
+  /** Seconds remaining (relative, immune to server/client clock skew). */
+  remaining?: number | null;
+  /** Seconds elapsed since the job started (relative). */
+  elapsed?: number | null;
   params: string;
 }
 
@@ -181,6 +185,8 @@ export interface LessonState {
   meta: Meta;
   issues: Issue[];
   timeline: Timeline | null;
+  /** Previous timeline kept visible while a re-narration is running (so reloads don't blank the editor). */
+  staleTimeline?: Timeline | null;
   history: { undo: boolean; redo: boolean };
   narrating: Job | null;
   /** Why the last narration failed (Kokoro could not speak the text), or null. */

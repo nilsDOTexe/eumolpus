@@ -12,12 +12,28 @@ import { Timeline, type Selection } from './Timeline';
 import { fmtTime, slideAt } from './timelineMath';
 import type { AnimElement, CssAnimation, EditCommand, Job, LayoutIssue, LessonState, SlideTimeline, UploadDiff } from './types';
 import { EFFECTS, MARK_STYLES } from './types';
-import { Button, Elapsed, Icon, Progress, Remaining, Spinner, ThemeButton, toast } from './ui';
+import { Button, Elapsed, Icon, Remaining, SmoothProgress, Spinner, ThemeButton, toast } from './ui';
 
 type Tab = 'edit' | 'words' | 'check' | 'renders' | 'history';
 
 /** What the server is doing after a change; shown in the title bar, the preview and the narration panel. */
 export type Processing = { label: string; speaking: boolean; since: number; slide: number | null };
+
+type AnchoredSpeaking = { data: Speaking; until: number | null; since: number | null };
+type AnchoredJob = { job: Job; until: number | null; since: number | null };
+
+/** Anchor server-reported relative remaining/elapsed seconds to this browser's clock (immune to clock skew). */
+function anchorTimes(remaining?: number | null, eta?: number | null, elapsed?: number | null, started?: number | null) {
+  const now = Date.now();
+  const until = remaining != null ? now / 1000 + remaining : (eta ?? null);
+  const since = elapsed != null ? now - elapsed * 1000 : (started ? started * 1000 : null);
+  return { until, since };
+}
+
+function anchorJob(job: Job | null): AnchoredJob | null {
+  if (!job) return null;
+  return { job, ...anchorTimes(job.remaining, job.eta, job.elapsed, job.started) };
+}
 
 /** Edits that make Kokoro speak again (new text, voice or speed). The others only re-time. */
 function speaks(cmd: EditCommand): boolean {
@@ -35,12 +51,11 @@ export function Editor({ id }: { id: string }) {
   const [selectedKey, setSelectedKey] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>('edit');
   const [processing, setProcessing] = useState<Processing | null>(null);
-  const [speak, setSpeak] = useState<Speaking | null>(null); // what Kokoro is speaking for that change
+  const [speak, setSpeak] = useState<AnchoredSpeaking | null>(null); // what Kokoro is speaking for that change
   const busy = processing !== null;
-  const speakingRef = useRef(false); // for the keyboard handler
   const [saved, setSaved] = useState<string>('');
   const [renderJob, setRenderJob] = useState<Job | null>(null);
-  const [narrateJob, setNarrateJob] = useState<Job | null>(null);
+  const [narrateJob, setNarrateJob] = useState<AnchoredJob | null>(null);
   const [report, setReport] = useState<{ css: CssAnimation[]; layout: LayoutIssue[] }>({ css: [], layout: [] });
   const [upload, setUpload] = useState<UploadDiff | null>(null);
   const [say, setSay] = useState<string | null>(null);
@@ -51,9 +66,9 @@ export function Editor({ id }: { id: string }) {
   const audio = useRef<HTMLAudioElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const previewBox = useRef<HTMLDivElement>(null);
-  const tl = state?.timeline ?? null;
+  const tl = state?.timeline ?? state?.staleTimeline ?? null;
   const baseRef = useRef<string | undefined>(undefined); // the timeline version the screen shows; sent with every edit
-  baseRef.current = tl?.inputs;
+  baseRef.current = state?.timeline?.inputs ?? tl?.inputs;
 
   const setLoop = useCallback((r: [number, number] | null) => {
     setLoopState(r);
@@ -65,8 +80,22 @@ export function Editor({ id }: { id: string }) {
   const load = useCallback(async () => {
     try {
       const s = await api.lesson(id);
-      setState(s);
-      setNarrateJob(s.narrating);
+      setState((prev) => {
+        // Never blank the editor while re-narrating: keep showing the previous timeline until the new one is ready.
+        if (!s.timeline && !s.staleTimeline && s.narrating && (prev?.timeline || prev?.staleTimeline)) {
+          return { ...s, staleTimeline: prev.timeline ?? prev.staleTimeline };
+        }
+        return s;
+      });
+      setNarrateJob((prev) => {
+        if (!s.narrating) return null;
+        const anchored = anchorJob(s.narrating);
+        // Preserve the original client start time if it's the same job and the server didn't send elapsed.
+        if (prev && prev.job.id === s.narrating.id && anchored && anchored.since === null) {
+          anchored.since = prev.since;
+        }
+        return anchored;
+      });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setNotFound(true);
       else toast((e as Error).message, 'error');
@@ -78,8 +107,12 @@ export function Editor({ id }: { id: string }) {
     api.jobs(id).then((jobs) => setRenderJob(jobs.find((j) => j.kind === 'render' && ['queued', 'running'].includes(j.status)) ?? null));
   }, [id, load]);
 
+  const prevInputsRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!tl) return;
+    // If the narration audio just updated while playing, pause cleanly instead of glitching mid-sentence.
+    if (prevInputsRef.current && prevInputsRef.current !== tl.inputs && clock.playing) clock.pause();
+    prevInputsRef.current = tl.inputs;
     clock.setDuration(tl.duration);
     api.peaks(id).then(setPeaks).catch(() => setPeaks(null));
   }, [tl?.inputs, id, clock]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -99,12 +132,20 @@ export function Editor({ id }: { id: string }) {
         if (e.job.status === 'done') { toast('Video ready.'); setVersion((v) => v + 1); setTab('renders'); }
         if (e.job.status === 'failed') toast(`Render failed: ${e.job.error}`, 'error');
       } else if (e.job.kind === 'narrate') {
-        setNarrateJob(live ? e.job : null);
+        setNarrateJob(live ? anchorJob(e.job) : null);
         if (!live) load();
       } else if (!live) load(); // new slide pictures
     }
-    if (e.type === 'speaking' && e.id === id) setSpeak(e.done ? null : e);
-    if (e.type === 'lesson' && e.id === id && !busy) load();
+    if (e.type === 'speaking' && e.id === id) {
+      if (e.done) {
+        setSpeak(null);
+        setNarrateJob((prev) => (prev?.job.id.startsWith('speaking-') ? null : prev));
+        if (!processingRef.current) load();
+      } else {
+        setSpeak({ data: e, ...anchorTimes(e.remaining, e.eta, e.elapsed, null) });
+      }
+    }
+    if (e.type === 'lesson' && e.id === id && !processingRef.current) load();
   });
 
   /** Run one server change that may make Kokoro speak again, with visible progress. */
@@ -114,11 +155,11 @@ export function Editor({ id }: { id: string }) {
     if (processingRef.current) { toast('Wait until the current change is done.'); return false; }
     processingRef.current = true;
     const since = Date.now();
-    if (p.speaking) clock.pause(); // the audio that is loaded is about to be replaced
     setProcessing({ ...p, since });
     try {
       const s = await call();
       setState(s);
+      setNarrateJob(anchorJob(s.narrating));
       setSaved(done(s, (Date.now() - since) / 1000));
       setVersion((v) => v + 1);
       return true;
@@ -136,7 +177,7 @@ export function Editor({ id }: { id: string }) {
       setProcessing(null);
       setSpeak(null);
     }
-  }, [clock, load]);
+  }, [load]);
 
   const edit = useCallback((cmd: EditCommand): Promise<boolean> => {
     const speaking = speaks(cmd);
@@ -167,7 +208,7 @@ export function Editor({ id }: { id: string }) {
       }
       if (el.closest('input, textarea, select, [contenteditable]') || document.querySelector('.modal')) return;
       const mod = e.ctrlKey || e.metaKey;
-      if (e.key === ' ') { e.preventDefault(); if (!speakingRef.current) clock.toggle(); }
+      if (e.key === ' ') { e.preventDefault(); clock.toggle(); }
       else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); step(e.shiftKey ? 1 : -1); }
       else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); step(1); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selection?.kind === 'pause') {
@@ -192,21 +233,31 @@ export function Editor({ id }: { id: string }) {
   }, [clock, step, edit, selection, tl]);
 
   const current = useClock(clock, (c) => (tl ? slideAt(tl, c.t) : 0));
-  // Something is being processed: an edit in this window, or a narration job (pronunciation
-  // change, new upload, new default voice) running on the server.
-  // The server says which passages Kokoro speaks (only changed ones; the rest is cached) and how long that should take.
-  const activity: { label: string; since: number | null; progress?: number; eta?: number | null } | null = processing
-    ? { label: (processing.speaking && speak?.message) || processing.label, since: processing.since, progress: speak?.progress, eta: speak?.eta }
-    : narrateJob && tl
-      ? { label: narrateJob.status === 'queued' ? 'Waiting to update the narration…' : narrateJob.message || 'Updating the narration…',
-          since: narrateJob.started ? narrateJob.started * 1000 : null, progress: narrateJob.progress, eta: narrateJob.eta }
+  // Unified live narration status: identical whether triggered in this tab, in another tab, via Words, or after a page reload.
+  type Activity = { label: string; since: number | null; progress: number; until: number | null; remaining: number | null };
+  const activity: Activity | null = processing
+    ? {
+        label: (processing.speaking && speak?.data.message) || processing.label,
+        since: speak?.since ?? processing.since,
+        progress: speak?.data.progress ?? 0,
+        until: speak?.until ?? null,
+        remaining: speak?.data.remaining ?? null,
+      }
+    : (speak || (narrateJob && tl))
+      ? {
+          label: speak?.data.message
+            || (narrateJob?.job.status === 'queued' ? 'Waiting to update the narration…' : narrateJob?.job.message || 'Updating the narration…'),
+          since: speak?.since ?? narrateJob?.since ?? null,
+          progress: speak?.data.progress ?? narrateJob?.job.progress ?? 0,
+          until: speak?.until ?? narrateJob?.until ?? null,
+          remaining: speak?.data.remaining ?? narrateJob?.job.remaining ?? null,
+        }
       : null;
-  const speaking = (processing?.speaking ?? false) || (!!narrateJob && !!tl);
-  const narrateError = !processing && !narrateJob ? state?.narrateError ?? null : null;
+  const speaking = (processing?.speaking ?? false) || !!speak || (!!narrateJob && !!tl);
+  const narrateError = !processing && !narrateJob && !speak ? state?.narrateError ?? null : null;
   const retryNarrate = async () => {
-    try { const s = await api.narrate(id); setState(s); setNarrateJob(s.narrating); } catch (err) { toast((err as Error).message, 'error'); load(); }
+    try { const s = await api.narrate(id); setState(s); setNarrateJob(anchorJob(s.narrating)); } catch (err) { toast((err as Error).message, 'error'); load(); }
   };
-  speakingRef.current = speaking;
   const playing = useClock(clock, (c) => c.playing);
   const focusSlide = selection && 'slide' in selection ? selection.slide : current;
 
@@ -264,7 +315,7 @@ export function Editor({ id }: { id: string }) {
             <h1 title={state.meta.title}>{state.meta.title}</h1>
             {activity ? (
               <span className="activity" role="status" title={activity.label}><Spinner size={12} /><span className="clip">{activity.label}</span>
-                {activity.eta ? <Remaining until={activity.eta} /> : activity.since ? <Elapsed since={activity.since} /> : null}</span>
+                {activity.until != null ? <Remaining until={activity.until} /> : activity.since != null ? <Elapsed since={activity.since} /> : null}</span>
             ) : narrateError ? (
               <span className="activity failed" role="alert" title={`Narration failed: ${narrateError}`}>
                 <Icon name="error" size={14} /><span className="clip">Narration failed: {narrateError}</span>
@@ -307,27 +358,26 @@ export function Editor({ id }: { id: string }) {
             <div className="stage-canvas" ref={previewBox}>
               <Preview lessonId={id} version={tl.inputs} size={tl.size} clock={clock} selectedKey={selectedKey}
                 onSelect={pickInPreview} onReport={setReport}
-                toolbar={!playing && selectedKey !== null && selSlide && !speaking
+                toolbar={!playing && selectedKey !== null && selSlide
                   ? <ElementTools el={selEl} slide={selSlide} onEdit={edit} onClose={() => select(null)} /> : null} />
             </div>
             <div className="stage-bar">
               <StageCrumb clock={clock} slide={tl.slides[current]} />
-              <Player clock={clock} tl={tl} current={current} playing={playing} speaking={speaking} loop={loop} setLoop={setLoop} />
+              <Player clock={clock} tl={tl} current={current} playing={playing} loop={loop} setLoop={setLoop} />
               <Button icon="expand" variant="ghost" small tip="Full screen" className="tip-up tip-left fs"
                 onClick={() => previewBox.current?.requestFullscreen?.().catch(() => null)} />
             </div>
             {speaking && activity && (
-              <div className="processing-overlay" role="status">
-                <div className="processing-card">
-                  <Spinner size={22} />
-                  <div>
-                    <b>{activity.label}</b>
-                    <span>{activity.eta ? <><Remaining until={activity.eta} />. </> : null}
-                      Only passages whose text changed are spoken again. Preview, audio and timeline update when it's done.</span>
-                    {activity.progress !== undefined && activity.progress > 0 && <Progress value={activity.progress} />}
-                  </div>
-                  {activity.since ? <Elapsed since={activity.since} /> : null}
+              <div className="speaking-banner" role="status" aria-live="polite">
+                <div className="speaking-banner-row">
+                  <Spinner size={14} />
+                  <b className="clip">{activity.label}</b>
+                  <span className="speaking-meta">
+                    {activity.until != null ? <Remaining until={activity.until} /> : null}
+                    {activity.since != null ? <Elapsed since={activity.since} /> : null}
+                  </span>
                 </div>
+                <SmoothProgress value={activity.progress} remaining={activity.remaining} indeterminate />
               </div>
             )}
             <audio ref={audio} src={urls.narration(id, tl.inputs)} preload="auto" />
@@ -340,7 +390,7 @@ export function Editor({ id }: { id: string }) {
                   {selection && selection.kind !== 'slide' && selection.kind !== 'words' && (
                     <Inspector tl={tl} state={state} selection={selection} onEdit={edit} onSelect={select} busy={speaking} />
                   )}
-                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} element={selEl} />
+                  <NarrationPanel slide={slide} clock={clock} onEdit={edit} processing={processing} speaking={speaking} element={selEl} />
                   <Inspector tl={tl} state={state} selection={{ kind: 'slide', slide: slide.index }} onEdit={edit} onSelect={select} lessonDefaults busy={speaking} />
                 </>
               )}
@@ -377,15 +427,18 @@ export function Editor({ id }: { id: string }) {
           ) : (
             <>
               <h2>Kokoro is speaking the lesson…</h2>
-              <p className="muted">{narrateJob?.message || 'Starting'}{narrateJob?.eta ? <> · <Remaining until={narrateJob.eta} /></> : null}</p>
-              <div style={{ width: 320 }}><Progress value={narrateJob?.progress ?? 0} /></div>
+              <p className="muted">
+                {narrateJob?.job.message || 'Starting'}
+                {narrateJob?.until != null ? <> · <Remaining until={narrateJob.until} /></> : narrateJob?.since != null ? <> · <Elapsed since={narrateJob.since} /></> : null}
+              </p>
+              <div style={{ width: 320 }}><SmoothProgress value={narrateJob?.job.progress ?? 0} remaining={narrateJob?.job.remaining} indeterminate /></div>
             </>
           )}
           {!narrateError && <p className="hint">This takes a while the first time. Later, only passages whose text changed are spoken again.</p>}
           {state.issues.filter((i) => i.level === 'error').length > 0 && <div style={{ width: 'min(520px, 100%)' }}><CheckPanel issues={state.issues} layout={[]} tl={null} onGo={() => null} /></div>}
         </div>
       )}
-      {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setState(s); setNarrateJob(s.narrating); setVersion((v) => v + 1); }} />}
+      {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setState(s); setNarrateJob(anchorJob(s.narrating)); setVersion((v) => v + 1); }} />}
       {exporting && <ExportDialog id={id} state={state} layout={report.layout} onClose={() => setExporting(false)} />}
       {say && slide && <PronunciationDialog lessonId={id} word={say} voice={slide.voice} onClose={() => setSay(null)} />}
     </div>
@@ -415,8 +468,8 @@ function StageCrumb({ clock, slide }: { clock: Clock; slide: SlideTimeline | und
   );
 }
 
-function Player({ clock, tl, current, playing, speaking, loop, setLoop }: {
-  clock: Clock; tl: NonNullable<LessonState['timeline']>; current: number; playing: boolean; speaking: boolean;
+function Player({ clock, tl, current, playing, loop, setLoop }: {
+  clock: Clock; tl: NonNullable<LessonState['timeline']>; current: number; playing: boolean;
   loop: [number, number] | null; setLoop: (r: [number, number] | null) => void;
 }) {
   const t = useClock(clock, (c) => Math.floor(c.t * 10) / 10);
@@ -424,8 +477,8 @@ function Player({ clock, tl, current, playing, speaking, loop, setLoop }: {
   const looping = !!loop && !!s && Math.abs(loop[0] - s.start) < 0.01 && Math.abs(loop[1] - (s.start + s.duration)) < 0.01;
   return (
     <div className="player">
-      <Button icon={playing ? 'pause' : 'play'} variant="primary" className="play tip-up" tip={speaking ? 'Wait until the new narration is ready' : playing ? 'Pause · Space' : 'Play · Space'}
-        disabled={speaking} onClick={() => clock.toggle()} />
+      <Button icon={playing ? 'pause' : 'play'} variant="primary" className="play tip-up" tip={playing ? 'Pause · Space' : 'Play · Space'}
+        onClick={() => clock.toggle()} />
       <span className="clock">{fmtTime(t, true)} <span className="muted">/ {fmtTime(tl.duration)}</span></span>
       <span className="vs" />
       <Button icon="prev" variant="ghost" small className="tip-up" tip="Previous slide · Page Up"

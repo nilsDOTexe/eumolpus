@@ -16,6 +16,7 @@ import shutil
 import threading
 import time
 import wave
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -126,6 +127,18 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     jobs = JobManager(home / "slidesync.db", bus)
     app = FastAPI(title="SlideSync Studio", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.state.library, app.state.jobs, app.state.bus = lib, jobs, bus
+    active_speaking: dict[str, dict] = {}
+    speaking_lock = threading.Lock()
+    app.state.active_speaking = active_speaking
+
+    if hasattr(engine, "prepare"):
+        def _warmup() -> None:
+            try:
+                engine.prepare(lib.settings().voice)
+            except Exception:  # noqa: BLE001 - missing model is reported on /api/status, never crashes startup
+                pass
+
+        threading.Thread(target=_warmup, name="slidesync-tts-warmup", daemon=True).start()
 
     # --- helpers -----------------------------------------------------------------------------
     def fail(e: Exception, status: int = 400):
@@ -167,9 +180,12 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             issues.append({"level": "warning", "slide": None, "line": None, "key": None, "kind": "terms",
                            "message": f"{len(open_terms)} acronym(s) without a pronunciation decision: {names}. "
                                       "Check how Kokoro says them in the Words tab."})
+        live_narrate = _active_narrating(lesson_id)
         return {
-            "meta": lib.meta(lesson_id), "issues": issues, "timeline": tl, "history": lib.history(lesson_id).can(),
-            "narrating": _job_json(jobs.active(lesson_id, "narrate")),
+            "meta": lib.meta(lesson_id), "issues": issues, "timeline": tl,
+            "staleTimeline": p.last_timeline() if tl is None and live_narrate is not None else None,
+            "history": lib.history(lesson_id).can(),
+            "narrating": live_narrate,
             "narrateError": None if tl else narrate_error(lesson_id, p),
             "size": list(lesson.size), "voice": lesson.setting(None, "voice"), "speed": lesson.setting(None, "speed"),
             "transition": lesson.setting(None, "transition"),
@@ -229,40 +245,92 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     def _job_json(job):
         return job.to_json() if job else None
 
+    def _active_narrating(lesson_id: str) -> Optional[dict]:
+        """The active narrate job, or a live inline narration (edit/undo/redo/restore/upload) in Job shape."""
+        job = _job_json(jobs.active(lesson_id, "narrate"))
+        if job:
+            return job
+        with speaking_lock:
+            snap = active_speaking.get(lesson_id)
+            if not snap:
+                return None
+            out = dict(snap)
+        now = time.time()
+        out["elapsed"] = round(max(0.0, now - out["started"]), 2) if out.get("started") else 0.0
+        out["remaining"] = max(0.0, round(out["eta"] - now, 2)) if out.get("eta") is not None else None
+        return out
+
     def ensure_narrated(lesson_id: str) -> Optional[dict]:
         """The current timeline, or None after starting a narrate job."""
         p = project(lesson_id)
         tl = p.cached_timeline(engine)
         if tl:
             return tl
-        if not jobs.active(lesson_id, "narrate") and not narrate_error(lesson_id, p):
+        with speaking_lock:
+            inline = lesson_id in active_speaking
+        if not inline and not jobs.active(lesson_id, "narrate") and not narrate_error(lesson_id, p):
             jobs.submit("narrate", lesson_id)
         return None
 
     def changed(lesson_id: str) -> None:
         bus.publish({"type": "lesson", "id": lesson_id})
 
-    def speaking(lesson_id: str):
-        """Progress of a narration that an edit, undo or restore waits for (not a job): sent as events."""
+    @contextmanager
+    def speaking_session(lesson_id: str):
+        """Track an inline narration (edit, undo, redo, restore, upload) so reloads and other tabs see it too."""
+        started = time.time()
+        with speaking_lock:
+            active_speaking[lesson_id] = {
+                "id": f"speaking-{lesson_id}", "lesson": lesson_id, "kind": "narrate", "status": "running",
+                "progress": 0.0, "message": "Checking what changed…", "error": None, "result": None,
+                "created": started, "started": started, "finished": None, "eta": None,
+                "remaining": None, "elapsed": 0.0, "params": "{}",
+            }
+
         def report(st) -> None:
-            bus.publish({"type": "speaking", "id": lesson_id, "message": st.message, "progress": st.fraction,
-                         "passages": st.passages, "slides": st.slides, "done": st.done,
-                         "eta": None if st.eta is None else round(time.time() + st.eta, 1)})
-        return report
+            now = time.time()
+            rem = None if st.eta is None else max(0.0, round(st.eta, 2))
+            eta_ts = None if st.eta is None else round(now + st.eta, 1)
+            elapsed = round(max(0.0, now - started), 2)
+            with speaking_lock:
+                if st.done:
+                    active_speaking.pop(lesson_id, None)
+                elif lesson_id in active_speaking:
+                    active_speaking[lesson_id].update(
+                        progress=round(st.fraction, 4), message=st.message, eta=eta_ts,
+                        remaining=rem, elapsed=elapsed,
+                    )
+            bus.publish({"type": "speaking", "id": lesson_id, "message": st.message,
+                         "progress": round(st.fraction, 4),
+                         "passages": st.passages, "spoken": st.spoken, "slides": st.slides, "done": st.done,
+                         "remaining": rem, "elapsed": elapsed, "eta": eta_ts})
+
+        try:
+            yield report
+        finally:
+            with speaking_lock:
+                active_speaking.pop(lesson_id, None)
 
     # --- jobs ----------------------------------------------------------------------------------
     def run_narrate(ctx: JobContext) -> dict:
         p = lib.project(ctx.lesson)
+        source = p.source()
+        m = thumbs_manifest(p)
+        # Visuals didn't change (e.g. lexicon or default voice edit): skip re-taking slide pictures.
+        vkey = visual_key(source)
+        thumbs_ok = bool(m.get("ok") and m.get("key") == vkey and (p.state / "thumbnail.png").is_file())
+        scale = 1.0 if thumbs_ok else 0.95
         try:
-            source = p.source()
-            tl = p.narrate(engine, progress=lambda st: ctx.progress(0.95 * st.fraction, st.message, st.eta))
+            tl = p.narrate(engine, progress=lambda st: ctx.progress(scale * st.fraction, st.message, st.eta),
+                           cancel=ctx.cancel)
         except Exception as e:  # noqa: BLE001 - remember why, for the lesson state
             if not ctx.cancel.is_set():
                 narrate_errors[ctx.lesson] = (p.inputs_hash(source, engine), str(e) or type(e).__name__)
             raise
         narrate_errors.pop(ctx.lesson, None)
-        ctx.progress(0.97, "Slide pictures")
-        make_thumbs(p, tl, lesson_thumb=True)
+        if not (thumbs_ok and m.get("count") == len(tl["slides"])):
+            ctx.progress(0.97, "Slide pictures")
+            make_thumbs(p, tl, lesson_thumb=True)
         changed(ctx.lesson)
         return {"duration": tl["duration"], "synthesized": tl.get("synthesized", 0)}
 
@@ -423,7 +491,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             renders = _renders(p)
             out.append({**meta, **info, "thumbnail": (p.state / "thumbnail.png").is_file(),
                         "lastRender": renders[0] if renders else None,
-                        "busy": _job_json(jobs.active(lid, "render") or jobs.active(lid, "narrate"))})
+                        "busy": _job_json(jobs.active(lid, "render")) or _active_narrating(lid)})
         out.sort(key=lambda m: m.get("updated", 0), reverse=True)
         return out
 
@@ -443,7 +511,9 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         state = lesson_state(lesson_id)
         if state.get("timeline") is None and "error" not in state:
             ensure_narrated(lesson_id)
-            state["narrating"] = _job_json(jobs.active(lesson_id, "narrate"))
+            state["narrating"] = _active_narrating(lesson_id)
+            if state["narrating"] is not None and state.get("staleTimeline") is None:
+                state["staleTimeline"] = project(lesson_id).last_timeline()
         return state
 
     @app.delete("/api/lessons/{lesson_id}")
@@ -535,7 +605,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         p = project(lesson_id)
 
         def narrate() -> None:
-            narrate_or_422(p, speaking(lesson_id))
+            with speaking_session(lesson_id) as report:
+                narrate_or_422(p, report)
 
         try:
             await run_in_threadpool(lib.apply_upload, lesson_id, token, narrate)
@@ -578,7 +649,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             new, label = apply(old, tl, cmd)
             p.save_source(new)
             try:
-                narrate_or_422(p, speaking(lesson_id))
+                with speaking_session(lesson_id) as report:
+                    narrate_or_422(p, report)
             except BaseException:
                 p.save_source(old)  # the failed edit must not stay in the lesson
                 raise
@@ -603,7 +675,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         h.apply_media(media)
         p.save_source(source)
         try:
-            narrate_or_422(p, speaking(lesson_id))
+            with speaking_session(lesson_id) as report:
+                narrate_or_422(p, report)
         except BaseException:
             h.apply_media(old_media)
             p.save_source(old_source)

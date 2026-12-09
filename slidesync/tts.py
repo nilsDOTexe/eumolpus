@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
+import os
 import re
 import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Optional, Protocol
 
 import numpy as np
 
@@ -37,11 +39,23 @@ class Engine(Protocol):
     def synthesize(self, text: str, voice: str, speed: float) -> Synthesis: ...
 
 
+def _strip_weight_norm(model) -> None:
+    """Fold weight_norm parametrizations into plain weights once at load time (lossless ~10% CPU speedup)."""
+    import torch
+
+    for m in model.modules():
+        if hasattr(m, "parametrizations") and "weight" in m.parametrizations:
+            torch.nn.utils.parametrize.remove_parametrizations(m, "weight")
+        elif hasattr(m, "weight_g") and hasattr(m, "weight_v"):
+            torch.nn.utils.remove_weight_norm(m)
+
+
 class KokoroEngine:
     """Kokoro-82M via the `kokoro` package (https://github.com/hexgrad/kokoro), CPU only.
 
-    The model is loaded once and shared by all voices. Calls are serialized: PyTorch already
-    uses every core for one sentence, and the pipelines are not thread-safe.
+    The model is loaded once (with weight_norm folded) and shared by all voices. Single passages use
+    all CPU cores; batches of passages pre-phonemize sequentially and run the read-only model across
+    worker threads with split PyTorch thread budgets.
     """
 
     sample_rate = SAMPLE_RATE
@@ -50,8 +64,18 @@ class KokoroEngine:
     def __init__(self):
         self._model = None
         self._pipelines: dict[str, object] = {}
-        self._voices: dict[str, object] = {}
+        self._voice_paths: dict[str, str] = {}
+        self._default_threads: Optional[int] = None
         self.lock = threading.RLock()
+
+    def _voice_path(self, voice: str) -> str:
+        path = self._voice_paths.get(voice)
+        if path is None:
+            from .models import model_file
+
+            path = model_file(f"voices/{voice}.pt")
+            self._voice_paths[voice] = path
+        return path
 
     def _pipeline(self, lang_code: str):
         if lang_code not in self._pipelines:
@@ -59,54 +83,152 @@ class KokoroEngine:
 
             warnings.filterwarnings("ignore", category=UserWarning, module=r"torch\..*")
             warnings.filterwarnings("ignore", category=FutureWarning, module=r"torch\..*")
+            import torch
             from kokoro import KModel, KPipeline
 
             from .models import REPO, model_file
 
+            if self._default_threads is None:
+                self._default_threads = max(1, torch.get_num_threads())
             if self._model is None:
                 model = KModel(repo_id=REPO, config=model_file("config.json"), model=model_file("kokoro-v1_0.pth"))
-                self._model = model.to("cpu").eval()
+                model = model.to("cpu").eval()
+                _strip_weight_norm(model)
+                self._model = model
             self._pipelines[lang_code] = KPipeline(lang_code=lang_code, repo_id=REPO, model=self._model)
         return self._pipelines[lang_code]
 
+    def prepare(self, voice: str = "af_heart") -> None:
+        """Load the model, language pipeline and voice pack ahead of time (excluded from synthesis timing)."""
+        with self.lock:
+            pipe = self._pipeline(voice[0])
+            pipe.load_voice(self._voice_path(voice))
+
+    def _assemble(self, text: str, results) -> Synthesis:
+        chunks: list[np.ndarray] = []
+        words: list[Word] = []
+        offset, cursor = 0.0, 0
+        for r in results:
+            if r.audio is None:
+                continue
+            audio = r.audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
+            for tok in r.tokens or []:
+                if not tok.text or tok.start_ts is None:
+                    continue
+                end = tok.end_ts if tok.end_ts is not None else tok.start_ts
+                pos = text.find(tok.text, cursor)
+                if pos < 0:
+                    # misaki joins "[A](/ˈA/)." into one token "A.": find the word inside its markup and
+                    # the punctuation after it.
+                    core = tok.text.rstrip(".,;:!?…\"'”’)")
+                    m = re.compile(r"\[" + re.escape(core) + r"\]\(/[^)]*/\)").search(text, cursor) if core else None
+                    if m is None:
+                        continue
+                    words.append(Word(core, "", offset + tok.start_ts, offset + end, m.start() + 1))
+                    cursor = m.end()
+                    rest = tok.text[len(core):]
+                    if rest and text.startswith(rest, cursor):
+                        words.append(Word(rest, tok.whitespace or "", offset + end, offset + end, cursor))
+                        cursor += len(rest)
+                    continue
+                cursor = pos + len(tok.text)
+                words.append(Word(tok.text, tok.whitespace or "", offset + tok.start_ts, offset + end, pos))
+            chunks.append(audio)
+            offset += len(audio) / self.sample_rate
+        audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
+        return Synthesis(audio, words)
+
     def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
-        from .models import model_file
+        import torch
 
         with self.lock:
             # Voice names start with the language code: a = American, b = British English.
             pipe = self._pipeline(voice[0])
-            chunks: list[np.ndarray] = []
-            words: list[Word] = []
-            offset, cursor = 0.0, 0
-            for r in pipe(text, voice=model_file(f"voices/{voice}.pt"), speed=speed, split_pattern=r"\n+"):
-                if r.audio is None:
-                    continue
-                audio = r.audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
-                for tok in r.tokens or []:
-                    if not tok.text or tok.start_ts is None:
+            with torch.inference_mode():
+                results = list(pipe(text, voice=self._voice_path(voice), speed=speed, split_pattern=r"\n+"))
+        return self._assemble(text, results)
+
+    def synthesize_batch(
+        self,
+        items: list[tuple[str, str, float]],
+        on_done: Optional[Callable[[int, Synthesis], None]] = None,
+        cancel: Optional[threading.Event] = None,
+    ) -> list[Optional[Synthesis]]:
+        """Synthesize multiple passages, running the read-only model across CPU workers in parallel."""
+        if not items:
+            return []
+        import torch
+        from kokoro import KPipeline
+
+        out: list[Optional[Synthesis]] = [None] * len(items)
+        with self.lock:
+            cpus = self._default_threads or max(1, torch.get_num_threads())
+            if len(items) < 2 or cpus < 2:
+                for i, (text, voice, speed) in enumerate(items):
+                    if cancel and cancel.is_set():
+                        break
+                    syn = self.synthesize(text, voice, speed)
+                    out[i] = syn
+                    if on_done:
+                        on_done(i, syn)
+                return out
+
+            # 1. Pre-phonemize sequentially (misaki/spaCy are not thread-safe; takes ~20 ms total).
+            prepared: list[tuple[int, str, list[tuple[str, str, list]], object, float]] = []
+            for i, (text, voice, speed) in enumerate(items):
+                if cancel and cancel.is_set():
+                    return out
+                pipe = self._pipeline(voice[0])
+                pack = pipe.load_voice(self._voice_path(voice)).to(self._model.device)
+                chunks: list[tuple[str, str, list]] = []
+                for seg in re.split(r"\n+", text.strip()):
+                    if not seg.strip():
                         continue
-                    end = tok.end_ts if tok.end_ts is not None else tok.start_ts
-                    pos = text.find(tok.text, cursor)
-                    if pos < 0:
-                        # misaki joins "[A](/ˈA/)." into one token "A.": find the word inside its markup and
-                        # the punctuation after it.
-                        core = tok.text.rstrip(".,;:!?…\"'”’)")
-                        m = re.compile(r"\[" + re.escape(core) + r"\]\(/[^)]*/\)").search(text, cursor) if core else None
-                        if m is None:
+                    _, tokens = pipe.g2p(seg)
+                    for gs, ps, tks in pipe.en_tokenize(tokens):
+                        if not ps:
                             continue
-                        words.append(Word(core, "", offset + tok.start_ts, offset + end, m.start() + 1))
-                        cursor = m.end()
-                        rest = tok.text[len(core):]
-                        if rest and text.startswith(rest, cursor):
-                            words.append(Word(rest, tok.whitespace or "", offset + end, offset + end, cursor))
-                            cursor += len(rest)
-                        continue
-                    cursor = pos + len(tok.text)
-                    words.append(Word(tok.text, tok.whitespace or "", offset + tok.start_ts, offset + end, pos))
-                chunks.append(audio)
-                offset += len(audio) / self.sample_rate
-        audio = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
-        return Synthesis(audio, words)
+                        if len(ps) > 510:
+                            ps = ps[:510]
+                        chunks.append((gs, ps, tks))
+                prepared.append((i, text, chunks, pack, speed))
+
+            # 2. Run the read-only eval model in parallel across passages with split thread budgets.
+            # Schedule longest passages first (LPT) so short passages fill the tail and minimize makespan.
+            prepared.sort(key=lambda e: sum(len(ps) for _gs, ps, _tks in e[2]), reverse=True)
+            workers = min(len(prepared), cpus)
+            threads_per_worker = max(1, cpus // workers)
+            model = self._model
+
+            def run_item(entry):
+                idx, text, chunks, pack, speed = entry
+                if cancel and cancel.is_set():
+                    return idx, None
+                results = []
+                with torch.inference_mode():
+                    for gs, ps, tks in chunks:
+                        if cancel and cancel.is_set():
+                            return idx, None
+                        output = KPipeline.infer(model, ps, pack, speed)
+                        if output is not None and output.pred_dur is not None:
+                            KPipeline.join_timestamps(tks, output.pred_dur)
+                        results.append(KPipeline.Result(graphemes=gs, phonemes=ps, tokens=tks, output=output))
+                return idx, self._assemble(text, results)
+
+            prev_threads = torch.get_num_threads()
+            torch.set_num_threads(threads_per_worker)
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                    futs = [pool.submit(run_item, entry) for entry in prepared]
+                    for fut in concurrent.futures.as_completed(futs):
+                        idx, syn = fut.result()
+                        if syn is not None:
+                            out[idx] = syn
+                            if on_done:
+                                on_done(idx, syn)
+            finally:
+                torch.set_num_threads(prev_threads)
+        return out
 
 
 class CachedEngine:
@@ -129,6 +251,17 @@ class CachedEngine:
     def cached(self, text: str, voice: str, speed: float) -> bool:
         return (self.dir / f"{self.key(text, voice, speed)}.npy").exists()
 
+    def store(self, text: str, voice: str, speed: float, s: Synthesis) -> None:
+        k = self.key(text, voice, speed)
+        npy, meta = self.dir / f"{k}.npy", self.dir / f"{k}.json"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        tmp = npy.with_name(f".{npy.name}.{os.getpid()}.{threading.get_ident()}.tmp.npy")
+        np.save(tmp, s.audio)
+        tmp.replace(npy)
+        meta_tmp = meta.with_name(f".{meta.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        meta_tmp.write_text(json.dumps([asdict(w) for w in s.words]), encoding="utf-8")
+        meta_tmp.replace(meta)
+
     def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
         k = self.key(text, voice, speed)
         npy, meta = self.dir / f"{k}.npy", self.dir / f"{k}.json"
@@ -141,11 +274,7 @@ class CachedEngine:
                 pass  # damaged entry: synthesize again
         self.misses += 1
         s = self.engine.synthesize(text, voice, speed)
-        self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = npy.with_suffix(".tmp.npy")
-        np.save(tmp, s.audio)
-        tmp.replace(npy)
-        meta.write_text(json.dumps([asdict(w) for w in s.words]), encoding="utf-8")
+        self.store(text, voice, speed, s)
         return s
 
 

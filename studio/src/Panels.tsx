@@ -36,14 +36,15 @@ function highlight(raw: string, now: [number, number] | null): ReactNode[] {
   return out;
 }
 
-export function NarrationPanel({ slide, clock, onEdit, processing, element }: {
+export function NarrationPanel({ slide, clock, onEdit, processing, speaking = false, element }: {
   slide: SlideTimeline; clock: Clock; onEdit: (cmd: EditCommand) => Promise<boolean>;
   processing: Processing | null;
+  speaking?: boolean;
   /** The element selected in the preview: offers [show], [mark] and [focus] for it. */
   element?: AnimElement | null;
 }) {
-  const busy = processing !== null;
-  const speakingHere = !!processing?.speaking && (processing.slide === null || processing.slide === slide.index);
+  const busy = processing !== null || speaking;
+  const speakingHere = (!!processing?.speaking && (processing.slide === null || processing.slide === slide.index)) || (speaking && !processing);
   const shown = useMemo(() => dedentNarration(slide.narration), [slide.narration]);
   const [draft, setDraft] = useState(shown.text);
   const [error, setError] = useState<string | null>(null);
@@ -93,30 +94,30 @@ export function NarrationPanel({ slide, clock, onEdit, processing, element }: {
       {!slide.hasNarration && !dirty && <p className="hint">This slide has no narration yet. Type it here; it is added to the HTML as <code>&lt;aside data-narration&gt;</code>.</p>}
       <div className={`code-edit${speakingHere ? ' is-processing' : ''}`}>
         <div className="code-mirror" ref={mirror} aria-hidden="true">{nodes}</div>
-        <textarea ref={area} value={draft} spellCheck readOnly={busy} aria-busy={busy} aria-label={`Narration of slide ${slide.number}`}
+        <textarea ref={area} value={draft} spellCheck aria-busy={busy} aria-label={`Narration of slide ${slide.number}`}
           onChange={(e) => setDraft(e.target.value)}
           onScroll={(e) => { if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop; }}
           onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (dirty) apply(); }
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (dirty && !busy) apply(); }
             if (e.key === 'Escape') setDraft(shown.text);
           }} />
       </div>
       <div className="inserts" aria-label="Insert at the cursor">
-        <button type="button" className="ins" disabled={busy} title="Next step of the slide: [click]" onClick={() => insert('[click]')}><span className="sw" style={{ background: 'var(--sky)' }} />Click</button>
-        <button type="button" className="ins" disabled={busy} title="One second of silence: [pause 1]" onClick={() => insert('[pause 1]')}><span className="sw" style={{ background: 'var(--amber)' }} />Pause</button>
+        <button type="button" className="ins" title="Next step of the slide: [click]" onClick={() => insert('[click]')}><span className="sw" style={{ background: 'var(--sky)' }} />Click</button>
+        <button type="button" className="ins" title="One second of silence: [pause 1]" onClick={() => insert('[pause 1]')}><span className="sw" style={{ background: 'var(--amber)' }} />Pause</button>
         {element && (target ? (
           <>
             <span className="lab">#{target}</span>
-            <button type="button" className="ins" disabled={busy} title={`Show it here: [show ${target}]`} onClick={() => insert(`[show ${target}]`)}><span className="sw" style={{ background: 'var(--teal)' }} />Show</button>
-            <button type="button" className="ins" disabled={busy} title={`Mark it here: [mark ${target}]`} onClick={() => insert(`[mark ${target}]`)}><span className="sw" style={{ background: 'var(--red)' }} />Mark</button>
-            <button type="button" className="ins" disabled={busy} title={`Zoom to it here: [focus ${target}]`} onClick={() => insert(`[focus ${target}]`)}><span className="sw" style={{ background: 'var(--violet)' }} />Focus</button>
+            <button type="button" className="ins" title={`Show it here: [show ${target}]`} onClick={() => insert(`[show ${target}]`)}><span className="sw" style={{ background: 'var(--teal)' }} />Show</button>
+            <button type="button" className="ins" title={`Mark it here: [mark ${target}]`} onClick={() => insert(`[mark ${target}]`)}><span className="sw" style={{ background: 'var(--red)' }} />Mark</button>
+            <button type="button" className="ins" title={`Zoom to it here: [focus ${target}]`} onClick={() => insert(`[focus ${target}]`)}><span className="sw" style={{ background: 'var(--violet)' }} />Focus</button>
           </>
         ) : <span className="lab" title="Give the element an id in the HTML to show, mark or zoom to it from the narration">no id</span>)}
       </div>
       {error && <p className="note note-error">{error}</p>}
       <div className={`apply-row${dirty ? ' dirty' : ''}`}>
         <Icon name={dirty ? 'pen' : 'checkCircle'} size={14} />
-        <span>{busy ? 'Editing is paused while the narration updates.' : dirty
+        <span>{busy ? 'Updating narration in the background…' : dirty
           ? 'Changed · applying speaks the changed passages again' : 'In sync with the timeline'}</span>
         {dirty && <Button small variant="ghost" disabled={busy} onClick={() => setDraft(shown.text)}>Revert</Button>}
         <Button small variant="primary" disabled={!dirty || busy} onClick={apply}>{speakingHere ? 'Speaking…' : <>Apply <span className="kbd">Ctrl ↵</span></>}</Button>
@@ -500,8 +501,12 @@ export function RendersPanel({ id, job, canRender, version, updated }: { id: str
 }
 
 function eta(job: Job): string | null {
+  if (job.remaining != null) {
+    const left = job.remaining;
+    return left < 60 ? `${Math.max(1, Math.round(left))} s` : `${Math.round(left / 60)} min`;
+  }
   if (!job.started || job.progress < 0.12) return null;
-  const elapsed = Date.now() / 1000 - job.started;
+  const elapsed = job.elapsed ?? (Date.now() / 1000 - job.started);
   const left = (elapsed / job.progress) * (1 - job.progress);
   return left < 60 ? `${Math.max(1, Math.round(left))} s` : `${Math.round(left / 60)} min`;
 }

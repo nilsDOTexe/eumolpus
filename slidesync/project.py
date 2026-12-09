@@ -158,6 +158,10 @@ class NarrateStatus:
 Progress = Callable[[NarrateStatus], None]
 
 
+class Cancelled(Exception):
+    """Raised when a narration is cancelled mid-way."""
+
+
 class _Probe:
     """Engine stand-in for a dry run: notes every passage that is not cached yet, speaks nothing."""
 
@@ -165,35 +169,40 @@ class _Probe:
         self.ce = ce
         self.sample_rate, self.cache_id = ce.sample_rate, ce.cache_id
         self.slide = 0
-        self.todo: dict[str, tuple[int, int]] = {}  # cache key -> (slide number, characters)
+        self.todo: dict[str, tuple[int, int, str, str, float]] = {}  # cache key -> (slide, chars, text, voice, speed)
         self.total = 0
 
     def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
         self.total += 1
         k = self.ce.key(text, voice, speed)
         if k not in self.todo and not self.ce.cached(text, voice, speed):
-            self.todo[k] = (self.slide, len(text))
+            self.todo[k] = (self.slide, len(text), text, voice, speed)
         return Synthesis(np.zeros(0, np.float32), [])
 
 
 class _Tracked:
     """Engine wrapper that reports progress and measures Kokoro's speed for the passages in the plan."""
 
-    def __init__(self, ce: CachedEngine, todo: dict[str, tuple[int, int]], status: NarrateStatus,
-                 rate: SpeechRate, progress: Progress):
+    def __init__(self, ce: CachedEngine, todo: dict[str, tuple[int, int, str, str, float]], status: NarrateStatus,
+                 rate: SpeechRate, progress: Progress, cancel: Optional[threading.Event] = None):
         self.ce, self.todo, self.status, self.rate, self.progress = ce, dict(todo), status, rate, progress
+        self.cancel = cancel
         self.sample_rate, self.cache_id = ce.sample_rate, ce.cache_id
         self.busy = 0.0  # seconds spent speaking in this run
 
     def eta(self) -> Optional[float]:
         st = self.status
         left = st.chars - st.chars_done
+        if left <= 0:
+            return 0.0
         if st.chars_done:  # this run's own speed, once there is one
             return left * self.busy / st.chars_done
         r = self.rate.seconds_per_char
         return left * r if r else None
 
     def synthesize(self, text: str, voice: str, speed: float) -> Synthesis:
+        if self.cancel and self.cancel.is_set():
+            raise Cancelled()
         k = self.ce.key(text, voice, speed)
         planned = self.todo.pop(k, None)
         if planned is None:
@@ -260,17 +269,22 @@ class Project:
             h.update(b"\0")
         return h.hexdigest()[:32]
 
-    def cached_timeline(self, engine: Engine) -> Optional[dict]:
+    def last_timeline(self) -> Optional[dict]:
+        """The most recently built timeline on disk, even if its inputs are now out of date."""
         p = self.state / "timeline.json"
         if not p.is_file() or not (self.state / "narration.wav").is_file():
             return None
         try:
-            tl = json.loads(p.read_text(encoding="utf-8"))
-        except ValueError:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             return None
-        return tl if tl.get("inputs") == self.inputs_hash(self.source(), engine) else None
 
-    def narrate(self, engine: Engine, progress: Progress = lambda status: None) -> dict:
+    def cached_timeline(self, engine: Engine) -> Optional[dict]:
+        tl = self.last_timeline()
+        return tl if tl and tl.get("inputs") == self.inputs_hash(self.source(), engine) else None
+
+    def narrate(self, engine: Engine, progress: Progress = lambda status: None,
+                cancel: Optional[threading.Event] = None) -> dict:
         """Speak the lesson (cached per passage) and write timeline.json, narration.wav and peaks.json.
 
         A dry run first finds the passages that are not cached, so `progress` can say exactly what
@@ -286,17 +300,66 @@ class Project:
             ce = CachedEngine(engine, self.state / "tts")
             probe = _Probe(ce)
             build(lesson, probe, lexicon, self.settings, lambda d, n: setattr(probe, "slide", d + 1))
-            status = NarrateStatus(total=probe.total, passages=len(probe.todo),
-                                   chars=sum(c for _s, c in probe.todo.values()),
-                                   slides=sorted({s for s, _c in probe.todo.values()}))
-            tracked = _Tracked(ce, probe.todo, status, self.speech_rate, progress)
-            status.eta = tracked.eta()
-            progress(status)
-            res: Narrated = build(lesson, tracked, lexicon, self.settings)
+            entries = list(probe.todo.values())
+            status = NarrateStatus(total=probe.total, passages=len(entries),
+                                   chars=sum(e[1] for e in entries),
+                                   slides=sorted({e[0] for e in entries}))
+            if entries and hasattr(engine, "prepare"):
+                # Warm up the model/voice before timing so model load never inflates ETA or SpeechRate.
+                engine.prepare(entries[0][3])
+            if len(entries) >= 2 and hasattr(engine, "synthesize_batch"):
+                prior = self.speech_rate.seconds_per_char
+                status.slide = entries[0][0]
+                status.eta = status.chars * prior if prior else None
+                progress(status)
+                t0 = time.monotonic()
+                synthesized = 0
+                workers = min(len(entries), os.cpu_count() or 1)
+
+                def on_done(i: int, syn: Synthesis) -> None:
+                    nonlocal synthesized
+                    slide_n, chars, text, voice, speed = entries[i]
+                    ce.store(text, voice, speed, syn)
+                    synthesized += 1
+                    status.spoken += 1
+                    status.chars_done += chars
+                    status.slide = slide_n
+                    elapsed = time.monotonic() - t0
+                    left = status.chars - status.chars_done
+                    if left <= 0 or not status.chars_done:
+                        status.eta = 0.0
+                    else:
+                        obs = elapsed / status.chars_done
+                        if status.spoken >= workers:
+                            w = status.chars_done / status.chars
+                            eff = ((1.0 - w) * prior + w * obs) if prior else obs
+                        else:
+                            # Fewer than `workers` passages finished: `workers` are running in parallel while
+                            # only `status.spoken` have reported, so scale observed rate by spoken / workers.
+                            eff = prior if prior else obs * status.spoken / max(1, min(workers, status.passages))
+                        status.eta = left * eff
+                    progress(status)
+
+                engine.synthesize_batch([(e[2], e[3], e[4]) for e in entries], on_done=on_done, cancel=cancel)
+                if cancel and cancel.is_set():
+                    raise Cancelled()
+                wall = time.monotonic() - t0
+                if status.chars_done > 0 and wall > 0:
+                    self.speech_rate.record(status.chars_done, wall)
+                res: Narrated = build(lesson, ce, lexicon, self.settings)
+                misses = synthesized
+            else:
+                tracked = _Tracked(ce, probe.todo, status, self.speech_rate, progress, cancel=cancel)
+                status.eta = tracked.eta()
+                progress(status)
+                res = build(lesson, tracked, lexicon, self.settings)
+                misses = ce.misses
+            if cancel and cancel.is_set():
+                raise Cancelled()
             audio = np.concatenate(res.audio) if res.audio else np.zeros(0, np.float32)
             res.timeline["inputs"] = self.inputs_hash(source, engine)
             res.timeline["sampleRate"] = res.sample_rate
-            res.timeline["synthesized"] = ce.misses
+            res.timeline["synthesized"] = misses
             write_wav(self.state / "narration.wav", audio, res.sample_rate)
             atomic_write(self.state / "peaks.json", json.dumps({"perSecond": PEAKS_PER_SECOND,
                                                                 "peaks": peaks(audio, res.sample_rate)}))

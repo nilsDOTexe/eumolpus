@@ -2,7 +2,19 @@ import { useEffect, useRef } from 'react';
 import type { Job } from './types';
 
 /** Progress of the narration an edit, undo or restore waits for. */
-export type Speaking = { type: 'speaking'; id: string; message: string; progress: number; passages: number; slides: number[]; done: boolean; eta: number | null };
+export type Speaking = {
+  type: 'speaking';
+  id: string;
+  message: string;
+  progress: number;
+  passages: number;
+  spoken?: number;
+  slides: number[];
+  done: boolean;
+  eta: number | null;
+  remaining?: number | null;
+  elapsed?: number | null;
+};
 
 export type ServerEvent = { type: 'job'; job: Job } | { type: 'lesson'; id: string } | Speaking;
 

@@ -52,6 +52,10 @@ class Job:
     def to_json(self) -> dict:
         d = dict(self.__dict__)
         d["result"] = json.loads(d["result"]) if d.get("result") else None
+        now = time.time()
+        running = d.get("status") == "running"
+        d["remaining"] = max(0.0, round(d["eta"] - now, 2)) if running and d.get("eta") is not None else None
+        d["elapsed"] = max(0.0, round(now - d["started"], 2)) if running and d.get("started") else None
         return d
 
 
@@ -66,15 +70,20 @@ class JobContext:
         self.params = params
         self.cancel = threading.Event()
         self._last = 0.0
+        self._last_msg = ""
+        self._had_eta = False
 
     def progress(self, fraction: float, message: str = "", eta: Optional[float] = None) -> None:
         """`eta`: seconds left, when the job can tell. Stored as the time it should be done, so Studio can count down."""
         if self.cancel.is_set():
             return  # keep showing "Cancelling…"
         now = time.time()
-        if now - self._last < 0.25 and fraction < 1.0:
+        important = (message != self._last_msg) or (eta is not None and not self._had_eta) or fraction >= 1.0
+        if not important and now - self._last < 0.25:
             return
         self._last = now
+        self._last_msg = message
+        self._had_eta = eta is not None
         self.manager._update(self.id, progress=round(max(0.0, min(1.0, fraction)), 4), message=message,
                              eta=None if eta is None else round(now + eta, 1))
 

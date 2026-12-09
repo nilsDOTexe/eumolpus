@@ -299,9 +299,54 @@ export function Toasts() {
   );
 }
 
-export function Progress({ value }: { value: number }) {
-  return <div className="progress" role="progressbar" aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
-    <div className="progress-bar" style={{ width: `${Math.round(value * 100)}%` }} /></div>;
+export function Progress({ value, indeterminate = false }: { value: number; indeterminate?: boolean }) {
+  const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
+  return (
+    <div className={`progress${indeterminate ? ' progress-indeterminate' : ''}`} role="progressbar"
+      aria-valuenow={indeterminate ? undefined : pct} aria-valuemin={0} aria-valuemax={100}>
+      <div className="progress-bar" style={indeterminate ? undefined : { width: `${pct}%` }} />
+    </div>
+  );
+}
+
+/** Smoothly interpolates progress between discrete server updates using the remaining-time estimate.
+ *  Never jumps backwards within a run, and shows an indeterminate bar while ETA is unknown at 0%. */
+export function SmoothProgress({ value, remaining, indeterminate = false }: {
+  value: number; remaining?: number | null; indeterminate?: boolean;
+}) {
+  const [shown, setShown] = useState(value);
+  const shownRef = useRef(value);
+  shownRef.current = shown;
+
+  const anchor = useRef<{ base: number; at: number; rem: number | null }>({
+    base: value, at: Date.now(), rem: remaining ?? null,
+  });
+
+  useEffect(() => {
+    const now = Date.now();
+    // Reset only on completion or when a brand-new job starts near 0.
+    const base = value >= 1 ? 1 : (value < shownRef.current - 0.35 ? value : Math.max(shownRef.current, value));
+    anchor.current = { base, at: now, rem: remaining ?? null };
+    setShown(base);
+  }, [value, remaining]);
+
+  useEffect(() => {
+    if (value >= 1 || remaining == null || remaining <= 0) return;
+    const id = setInterval(() => {
+      const a = anchor.current;
+      if (a.rem == null || a.rem <= 0) return;
+      const dt = (Date.now() - a.at) / 1000;
+      // Ease smoothly toward 0.96 over the estimated remaining time, never stalling abruptly.
+      const cap = Math.max(a.base, 0.96);
+      const frac = 1 - Math.exp((-2.2 * dt) / Math.max(a.rem, 0.4));
+      const next = Math.min(cap, a.base + (cap - a.base) * frac);
+      setShown((prev) => (next > prev ? next : prev));
+    }, 80);
+    return () => clearInterval(id);
+  }, [value, remaining]);
+
+  const showIndeterminate = indeterminate && shown <= 0.001 && (remaining == null || remaining <= 0);
+  return <Progress value={shown} indeterminate={showIndeterminate} />;
 }
 
 export function fmtBytes(n: number): string {
@@ -325,28 +370,28 @@ export function Spinner({ size = 16 }: { size?: number }) {
   return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />;
 }
 
-/** Whole seconds since `since` (ms timestamp), updated every 200 ms. */
-/** Time left until `until` (epoch seconds), counting down; "almost done" once it has passed. */
+/** Time left until `until` (client-anchored epoch seconds), counting down smoothly. */
 export function Remaining({ until }: { until: number }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 500);
+    const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
   const left = until - now / 1000;
-  return <span className="remaining">{left < 1 ? 'almost done' : `about ${fmtLeft(left)} left`}</span>;
+  return <span className="remaining">{left < 0.5 ? 'almost done' : `about ${fmtLeft(left)} left`}</span>;
 }
 
 export function fmtLeft(s: number): string {
-  if (s < 60) return `${Math.ceil(s)} s`;
+  if (s < 60) return `${Math.max(1, Math.ceil(s))} s`;
   const m = Math.round(s / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
+/** Whole seconds since `since` (client-anchored ms timestamp), updated every 250 ms. */
 export function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 200);
+    const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
   return <span className="elapsed">{Math.max(0, Math.floor((now - since) / 1000))} s</span>;
