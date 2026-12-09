@@ -97,11 +97,11 @@ def test_acronyms_only_mode_matches_unreviewed():
 def test_g2p_catches_oov_names_and_lowercase_tech_without_known_compound_noise():
     ts = _terms(
         "Euler, Cauchy, Leibniz, Bezier, Vite, Vercel, PaaS, and kubectl with pytest and postgres. "
-        "Meanwhile GitHub, Eumolpus, MathML, FastAPI, Monty, diverter, keyframes, and unreviewed are fine."
+        "Meanwhile GitHub, SlideDeck, MathML, FastAPI, Monty, diverter, keyframes, and unreviewed are fine."
     )
     for expected in ("Euler", "Cauchy", "Leibniz", "Bezier", "Vite", "Vercel", "PaaS", "kubectl", "pytest", "postgres"):
         assert expected in ts, f"missed OOV term {expected!r}"
-    for quiet in ("GitHub", "Eumolpus", "MathML", "FastAPI", "Monty", "diverter", "keyframes", "unreviewed"):
+    for quiet in ("GitHub", "SlideDeck", "MathML", "FastAPI", "Monty", "diverter", "keyframes", "unreviewed"):
         assert quiet not in ts, f"false positive {quiet!r}: {ts[quiet]}"
 
 
