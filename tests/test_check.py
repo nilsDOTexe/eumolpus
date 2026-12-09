@@ -1,4 +1,4 @@
-from slidesync.check import check_file, check_source, timing_issues
+from eumolpus.check import check_file, check_source, timing_issues
 
 from conftest import EXAMPLE, lesson_html
 
@@ -79,7 +79,7 @@ def sl(body, **kw):
 
 
 def test_constants_match_timeline():
-    from slidesync import check, timeline
+    from eumolpus import check, timeline
     assert set(check.EFFECT_NAMES) == set(timeline.EFFECTS)
     assert set(check.TRANSITION_NAMES) == set(timeline.TRANSITIONS)
     assert set(check.MARK_NAMES) == set(timeline.MARKS)
@@ -99,7 +99,7 @@ def test_hidden_and_unrendered_slides():
 
 def test_template_content_is_not_slide_content():
     src = sl('<template><p id="t">x</p></template><p id="k">y</p>')
-    from slidesync.lesson import parse_lesson
+    from eumolpus.lesson import parse_lesson
     assert [e.tag for e in parse_lesson(src).slides[0].elements] == ["template", "p"]
 
 
@@ -144,7 +144,7 @@ def test_greek_in_uppercase_and_latex():
     assert any("Greek" in m for m in w)
     assert any("Greek" in m for m in messages(sl('<p style="text-transform: uppercase">α</p>'), level="warning"))
     assert not any("Greek" in m for m in messages(sl("<p>π</p>"), level="warning"))
-    from slidesync import latex
+    from eumolpus import latex
     w = messages(sl("<p>area is $x^2$</p>"), level="warning")
     assert any("LaTeX" in m for m in w) != latex.available()  # converted to MathML when latex2mathml is there
     assert not any("LaTeX" in m or "formula" in m for m in messages(sl("<p>costs $5 or $10</p>"), level="warning"))
@@ -158,7 +158,7 @@ def test_ease_zoom_values():
 
 
 def test_late_events():
-    from slidesync.check import late_event_issues
+    from eumolpus.check import late_event_issues
     tl = {"slides": [{"number": 1, "start": 0, "duration": 3, "elements": [{"events": [{"start": 50}]}], "focus": [], "marks": []}]}
     assert late_event_issues(tl)
 
@@ -188,11 +188,11 @@ def test_linked_cue_targets():
 
 def test_latex_becomes_mathml_in_the_page():
     import pytest
-    from slidesync import latex
+    from eumolpus import latex
     if not latex.available():
         pytest.skip("latex2mathml not installed")
-    from slidesync.lesson import parse_lesson
-    from slidesync.page import build_page
+    from eumolpus.lesson import parse_lesson
+    from eumolpus.page import build_page
     src = sl(r'<p id="f">Sum $\sum_{n=1}^{\infty} \frac{1}{n^2}$ costs $5 or $10</p><code>$a^b$</code>')
     lesson = parse_lesson(src)
     page = build_page(lesson, {"size": [1920, 1080], "duration": 1, "fps": 30, "slides": []}, "render", "n")

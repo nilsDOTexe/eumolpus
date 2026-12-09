@@ -4,9 +4,9 @@ import time
 
 from fastapi.testclient import TestClient
 
-from slidesync.project import Project
-from slidesync.server.app import create_app
-from slidesync.tts import FakeEngine, SpeechRate
+from eumolpus.project import Project
+from eumolpus.server.app import create_app
+from eumolpus.tts import FakeEngine, SpeechRate
 
 from conftest import lesson_html
 
@@ -94,8 +94,8 @@ def test_batch_synthesis_caches_and_reports_progress(example, tmp_path):
 
 
 def test_reload_during_inline_edit_keeps_stale_timeline_and_avoids_duplicate_job(tmp_path, monkeypatch):
-    monkeypatch.setattr("slidesync.server.app.snapshot", lambda *a, **k: None)
-    monkeypatch.setattr("slidesync.server.app.snapshots", lambda *a, **k: [])
+    monkeypatch.setattr("eumolpus.server.app.snapshot", lambda *a, **k: None)
+    monkeypatch.setattr("eumolpus.server.app.snapshots", lambda *a, **k: [])
 
     started = threading.Event()
     release = threading.Event()

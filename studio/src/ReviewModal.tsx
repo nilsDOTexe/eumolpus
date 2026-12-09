@@ -6,7 +6,7 @@ import { fmtTime, slideAt, wordAt } from './timelineMath';
 import type { ReviewNote, Timeline } from './types';
 import { Button } from './ui';
 
-const NOTES_PREFIX = 'slidesync.notes.';
+const NOTES_PREFIX = 'eumolpus.notes.';
 
 export function loadReviewNotes(lessonId: string): ReviewNote[] {
   try {

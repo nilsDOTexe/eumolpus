@@ -2,12 +2,12 @@
 
 import pytest
 
-from slidesync.check import MARK_NAMES, TRANSITION_NAMES, check_source
-from slidesync.edit import EditError, apply
-from slidesync.lesson import parse_lesson
-from slidesync.narration import NarrationError, Voice, parse_narration
-from slidesync.timeline import MARKS, TRANSITIONS, Settings, build
-from slidesync.tts import FakeEngine
+from eumolpus.check import MARK_NAMES, TRANSITION_NAMES, check_source
+from eumolpus.edit import EditError, apply
+from eumolpus.lesson import parse_lesson
+from eumolpus.narration import NarrationError, Voice, parse_narration
+from eumolpus.timeline import MARKS, TRANSITIONS, Settings, build
+from eumolpus.tts import FakeEngine
 
 from conftest import lesson_html
 

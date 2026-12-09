@@ -10,7 +10,7 @@ from conftest import ROOT, lesson_html
 sys.path.insert(0, str(ROOT / "copilot"))
 import make_skills  # noqa: E402
 
-ZIP = ROOT / "copilot" / "upload" / "slidesync-lesson.zip"
+ZIP = ROOT / "copilot" / "upload" / "eumolpus-lesson.zip"
 
 
 def contents(path: Path) -> dict:
@@ -26,8 +26,8 @@ def test_committed_zip_is_up_to_date(tmp_path):
 def test_skill_contents_and_limits():
     files = contents(ZIP)
     assert {"SKILL.md", "FORMAT.md", "DIRECTION.md", "patterns.html", "LICENSE.txt", "example/lesson.html",
-            "scripts/check_lesson.py", "scripts/slidesync/check.py", "scripts/slidesync/review.py",
-            "scripts/slidesync/preview.py", "scripts/runtime/runtime.js", "assets/runtime.css.txt",
+            "scripts/check_lesson.py", "scripts/eumolpus/check.py", "scripts/eumolpus/review.py",
+            "scripts/eumolpus/preview.py", "scripts/runtime/runtime.js", "assets/runtime.css.txt",
             "scripts/runtime/preview.cjs"} <= set(files)
     # Agent Builder: "File type … is not supported for skill script files" for anything but scripts in scripts/
     assert [n for n in files if n.startswith("scripts/")] == [
@@ -35,7 +35,7 @@ def test_skill_contents_and_limits():
     assert ZIP.stat().st_size < 50e6
     assert make_skills.problems(files) == []
     head = files["SKILL.md"].decode()
-    assert head.startswith("---\nname: slidesync-lesson\ndescription: ")
+    assert head.startswith("---\nname: eumolpus-lesson\ndescription: ")
 
 
 def test_package_limits_are_enforced():
@@ -51,8 +51,8 @@ def test_package_limits_are_enforced():
 
 def test_package_has_no_copied_material():
     """Agent Builder refused the agent ("may be violating copyright") while the skill held a table copied from the
-    ECMA-376 standard: the skill carries only SlideSync's own work, and its wording asks for nothing verbatim."""
-    files = {"SKILL.md": b"---\nname: x\ndescription: y\n---\n", "LICENSE.txt": b"Copyright (c) 2026 SlideSync",
+    ECMA-376 standard: the skill carries only Eumolpus's own work, and its wording asks for nothing verbatim."""
+    files = {"SKILL.md": b"---\nname: x\ndescription: y\n---\n", "LICENSE.txt": b"Copyright (c) 2026 Eumolpus",
              "scripts/table.py": "# © Ecma International, taken from Apache POI".encode(),
              "scripts/ok.py": "SYMBOLS = set('©®') ; f = lambda c: c  # (c) for a char".encode()}
     out = "\n".join(make_skills.problems(files))

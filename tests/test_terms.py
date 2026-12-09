@@ -1,10 +1,10 @@
-"""Tests for pronunciation detection (slidesync/terms.py), lexicon identity handling, and /api/terms."""
+"""Tests for pronunciation detection (eumolpus/terms.py), lexicon identity handling, and /api/terms."""
 
 import pytest
 
-from slidesync.lesson import parse_lesson
-from slidesync.terms import describe, find_terms, g2p, is_acronym, unreviewed
-from slidesync.timeline import apply_lexicon
+from eumolpus.lesson import parse_lesson
+from eumolpus.terms import describe, find_terms, g2p, is_acronym, unreviewed
+from eumolpus.timeline import apply_lexicon
 
 from conftest import lesson_html
 
@@ -97,11 +97,11 @@ def test_acronyms_only_mode_matches_unreviewed():
 def test_g2p_catches_oov_names_and_lowercase_tech_without_known_compound_noise():
     ts = _terms(
         "Euler, Cauchy, Leibniz, Bezier, Vite, Vercel, PaaS, and kubectl with pytest and postgres. "
-        "Meanwhile GitHub, SlideSync, MathML, FastAPI, Monty, diverter, keyframes, and unreviewed are fine."
+        "Meanwhile GitHub, Eumolpus, MathML, FastAPI, Monty, diverter, keyframes, and unreviewed are fine."
     )
     for expected in ("Euler", "Cauchy", "Leibniz", "Bezier", "Vite", "Vercel", "PaaS", "kubectl", "pytest", "postgres"):
         assert expected in ts, f"missed OOV term {expected!r}"
-    for quiet in ("GitHub", "SlideSync", "MathML", "FastAPI", "Monty", "diverter", "keyframes", "unreviewed"):
+    for quiet in ("GitHub", "Eumolpus", "MathML", "FastAPI", "Monty", "diverter", "keyframes", "unreviewed"):
         assert quiet not in ts, f"false positive {quiet!r}: {ts[quiet]}"
 
 

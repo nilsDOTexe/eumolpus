@@ -1,7 +1,7 @@
 # Lesson format
 
-A SlideSync lesson is **one HTML file**: the slides, their styling and the narration. You write it
-yourself or have the Copilot agent write it. SlideSync never changes how a slide looks; it only
+A Eumolpus lesson is **one HTML file**: the slides, their styling and the narration. You write it
+yourself or have the Copilot agent write it. Eumolpus never changes how a slide looks; it only
 decides **when** things appear, and voices the narration with Kokoro.
 
 This page is the complete reference. It is also part of the Copilot skill, so Copilot follows
@@ -60,7 +60,7 @@ easing, mark and cue. How to choose among them for a good video: [DIRECTION.md](
 | `<section data-slide>` | One slide. Slides play in document order. Add `data-skip` to exclude a slide from playback and render while keeping it in the file. |
 | `<aside data-narration>` | What Kokoro says on this slide (one per slide). It never shows in the video. |
 
-- Each slide is shown on a **1920 × 1080** stage (16:9). SlideSync positions the `<section>` at
+- Each slide is shown on a **1920 × 1080** stage (16:9). Eumolpus positions the `<section>` at
   the top left of the stage and gives it exactly that size; style everything inside it.
   `<html data-size="1280x720">` sets another stage size: `WIDTHxHEIGHT`, each side an even number from
   320 to 3840, at most 4 times as wide as high or the other way round (16:9 recommended; the checker warns
@@ -310,9 +310,9 @@ Transitions:
 | `dip` | 1 s | fades through black: good between chapters |
 | `push-left`, `push-right`, `push-up`, `push-down` | 0.8 s | the new slide pushes the old one out in that direction |
 | `zoom` | 0.7 s | the old slide grows slightly while the new one fades in |
+| `wipe` | 0.8 s | the new slide is revealed left to right with a soft edge |
 
 Ambient motion (`data-ambient` on any element, e.g. a hero photo or diagram): `ken-burns` (slow zoom-in + slight drift), `zoom-in`, `zoom-out`, `pan-left`, `pan-right`, or `float` (gentle vertical bob). Runs deterministically while the element is visible.
-| `wipe` | 0.8 s | the new slide is revealed left to right with a soft edge |
 
 A transition starts with its slide, so it adds no time. It plays during the slide's lead-in (0.6 s by
 default) only when it is no longer than that: with the default lengths that is just `fade`. `dip`, `push`, `wipe` and
@@ -347,7 +347,7 @@ in a `<span style="text-transform:none">`.
 
 | | Why |
 |---|---|
-| `<script>`, JavaScript libraries | SlideSync controls time; scripts don't run in preview or video. |
+| `<script>`, JavaScript libraries | Eumolpus controls time; scripts don't run in preview or video. |
 | Files from the internet (fonts, images, CSS by URL) | Rendering is offline. Put files in the lesson zip and use relative paths, e.g. `media/truck.png`. |
 | Animated GIFs, `<video>`, `<iframe>`, `<canvas>`, `<object>`, `<embed>` | They don't follow the timeline. Use SVG and the animations above. |
 | SVG SMIL (`<animate>`, `<animateTransform>`, `<set>`) for cues | It starts with the slide and keeps running on the slide's clock, so it renders the same every time, but `begin` events such as `click` never fire. Use `data-enter` or CSS `@keyframes` for things that must appear at a cue. |
@@ -355,14 +355,14 @@ in a `<span style="text-transform:none">`.
 | KaTeX / MathJax (scripts, or their HTML copied from a web page) | Write LaTeX directly or `<math>` (MathML); see Formulas. The checker warns about copied KaTeX/MathJax markup. |
 | CSS transitions on hover or focus | Nobody hovers in a video. |
 
-Fonts: the video is rendered with the fonts of the SlideSync image: DejaVu Sans / Serif / Mono, Liberation
+Fonts: the video is rendered with the fonts of the Eumolpus image: DejaVu Sans / Serif / Mono, Liberation
 Sans / Serif / Mono (look-alikes of Arial, Times New Roman and Courier New), Noto fonts, Noto Color Emoji and
 Latin Modern (Roman and Math, used for `<math>`).
 Any other name (Segoe UI, Calibri, Inter, ...) falls back to DejaVu Sans, which is 10 to 15 % wider: text
 that fits on your PC can wrap in the video. Use `"Liberation Sans", "DejaVu Sans", sans-serif`, or for a
 company font put the font file in the zip and load it with `@font-face { src: url(fonts/brand.woff2) }`.
 
-Layout: Studio's Check panel, `slidesync check --layout` and every render open the lesson in the browser and
+Layout: Studio's Check panel, `eumolpus check --layout` and every render open the lesson in the browser and
 warn about elements that reach outside the stage, are cut off, have text smaller than 24 px, or have text
 closer than 40 px to the edge (each checked once it is fully in).
 
@@ -370,7 +370,7 @@ closer than 40 px to the edge (each checked once it is fully in).
 
 - **Only the HTML:** upload `lesson.html` (any name ending in `.html`).
 - **With images or fonts:** upload a `.zip` with the HTML and its files in folders next to it.
-  SlideSync uses `lesson.html` (or `index.html`, or the only `.html`) as the lesson.
+  Eumolpus uses `lesson.html` (or `index.html`, or the only `.html`) as the lesson.
 - **After you tweak the timing in Studio** the HTML contains your changes (moved cues, pauses,
   durations). Download it from Studio before you change it elsewhere, and upload the new version
   to the same lesson.

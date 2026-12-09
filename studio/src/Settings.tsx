@@ -99,7 +99,7 @@ export function LexiconEditor({ lesson }: { lesson?: string }) {
         <Button icon="plus" small onClick={() => setRows([...rows, ['', '']])}>Add word</Button>
         <Button small onClick={() => setPaste('')}>Paste a list…</Button>
         <Button icon="download" small disabled={!rows.length} title="Download as lexicon.txt, e.g. to share with colleagues" onClick={() => {
-          const text = '# SlideSync pronunciations: word = /phonemes/ (Kokoro) or word = respelling\n'
+          const text = '# Eumolpus pronunciations: word = /phonemes/ (Kokoro) or word = respelling\n'
             + rows.filter(([k, v]) => k.trim() && v.trim()).map(([k, v]) => `${k} = ${v}`).join('\n') + '\n';
           const a = document.createElement('a');
           a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));

@@ -2,12 +2,12 @@
 .venv
 **/__pycache__
 **/node_modules
-**/.slidesync
+**/.eumolpus
 data/*
 !data/.gitkeep
 *_video
 studio/node_modules
-slidesync/server/static
+eumolpus/server/static
 .pytest_cache
 .idea
 .vscode

@@ -1,10 +1,10 @@
 import pytest
-from slidesync.lesson import parse_lesson
+from eumolpus.lesson import parse_lesson
 import numpy as np
 
-from slidesync.timeline import Settings, apply_lexicon, build, speech, trim_silence
-from slidesync.tts import Synthesis, Word
-from slidesync.tts import FakeEngine
+from eumolpus.timeline import Settings, apply_lexicon, build, speech, trim_silence
+from eumolpus.tts import Synthesis, Word
+from eumolpus.tts import FakeEngine
 
 from conftest import lesson_html
 

@@ -8,8 +8,8 @@ import time
 import httpx
 import pytest
 
-from slidesync.server.app import STATIC, create_app
-from slidesync.tts import FakeEngine
+from eumolpus.server.app import STATIC, create_app
+from eumolpus.tts import FakeEngine
 
 from conftest import EXAMPLE
 

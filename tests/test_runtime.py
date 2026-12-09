@@ -4,14 +4,14 @@ import json
 
 import pytest
 
-from slidesync.lesson import parse_lesson
-from slidesync.page import RUNTIME_DIR, build_page, csp, new_nonce
-from slidesync.timeline import Settings, build
-from slidesync.tts import FakeEngine
+from eumolpus.lesson import parse_lesson
+from eumolpus.page import RUNTIME_DIR, build_page, csp, new_nonce
+from eumolpus.timeline import Settings, build
+from eumolpus.tts import FakeEngine
 
 from conftest import lesson_html
 
-ORIGIN = "http://lesson.slidesync/"
+ORIGIN = "http://lesson.eumolpus/"
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def page(chromium):
 
         pg.route("**/*", route)
         pg.goto(ORIGIN)
-        pg.evaluate("slidesync.ready")
+        pg.evaluate("eumolpus.ready")
         assert not errors, errors
         return pg, tl
 
@@ -51,7 +51,7 @@ def page(chromium):
 
 
 def seek(pg, t):
-    return pg.evaluate("t => slidesync.seek(t)", t)
+    return pg.evaluate("t => eumolpus.seek(t)", t)
 
 
 def cue(tl, slide, k):
@@ -253,9 +253,9 @@ def test_emphasis_pulse(page):
     pg, tl = page(lesson_html('<p id="p" style="display:inline-block">Hi</p>'
                               '<aside data-narration>Look at [pulse p] this word for a moment please.</aside>'))
     t = cue(tl, 0, 0)
-    w0 = pg.evaluate("(seek => { slidesync.seek(seek); return document.getElementById('p').getBoundingClientRect().width; })", t - 0.1)
-    w1 = pg.evaluate("(seek => { slidesync.seek(seek); return document.getElementById('p').getBoundingClientRect().width; })", t + 0.27)
-    w2 = pg.evaluate("(seek => { slidesync.seek(seek); return document.getElementById('p').getBoundingClientRect().width; })", t + 1)
+    w0 = pg.evaluate("(seek => { eumolpus.seek(seek); return document.getElementById('p').getBoundingClientRect().width; })", t - 0.1)
+    w1 = pg.evaluate("(seek => { eumolpus.seek(seek); return document.getElementById('p').getBoundingClientRect().width; })", t + 0.27)
+    w2 = pg.evaluate("(seek => { eumolpus.seek(seek); return document.getElementById('p').getBoundingClientRect().width; })", t + 1)
     assert w1 > w0 * 1.08 and abs(w2 - w0) < 0.5
 
 
@@ -265,7 +265,7 @@ def test_layout_report_ignores_entrances_and_restores_time(page):
                               '<aside data-narration>A sentence long enough for the entrance.</aside>'))
     seek(pg, 0.05)
     key = seek(pg, 0.05)
-    rep = pg.evaluate("slidesync.layoutReport()")
+    rep = pg.evaluate("eumolpus.layoutReport()")
     assert [r["label"] for r in rep if r["kind"] == "outside"] == ["Out"]  # "Edge" is only close to the edge
     assert seek(pg, 0.05) == key
 
@@ -537,13 +537,13 @@ def test_unknown_effect_previews_as_a_fade(page):
     ev = tl["slides"][0]["elements"][0]["events"][0]
     assert ev["effect"] == "fade"
     t = cue(tl, 0, 0)
-    op = "(t => { slidesync.seek(t); return +getComputedStyle(document.getElementById('p')).opacity; })"
+    op = "(t => { eumolpus.seek(t); return +getComputedStyle(document.getElementById('p')).opacity; })"
     assert pg.evaluate(op, t - 0.1) == 0
     assert 0 < pg.evaluate(op, ev["start"] + ev["duration"] / 2) < 1
     assert pg.evaluate(op, ev["start"] + ev["duration"] + 0.05) == 1
 
 
-STYLE = ("(t => { slidesync.seek(t); const s = getComputedStyle(document.getElementById('p'));"
+STYLE = ("(t => { eumolpus.seek(t); const s = getComputedStyle(document.getElementById('p'));"
          " return [s.opacity, s.clipPath, s.filter, s.webkitMaskPosition || s.maskPosition].join(' | '); })")
 
 
@@ -568,7 +568,7 @@ def test_eases_change_the_curve_not_the_end(page):
         pg, tl = page(lesson_html(f'<p id="p" data-step="1" data-enter="fade" data-ease="{ease}" data-duration="1">a</p>'
                                   '<aside data-narration>Look at [click] this word for a moment please.</aside>'))
         ev = tl["slides"][0]["elements"][0]["events"][0]
-        op = "(t => { slidesync.seek(t); return +getComputedStyle(document.getElementById('p')).opacity; })"
+        op = "(t => { eumolpus.seek(t); return +getComputedStyle(document.getElementById('p')).opacity; })"
         return pg.evaluate(op, ev["start"] + 0.25), pg.evaluate(op, ev["start"] + 1.05)
     q = {e: halfway(e) for e in ("linear", "smooth", "snappy")}
     assert q["linear"][0] == pytest.approx(0.25, abs=0.03)
@@ -580,7 +580,7 @@ def test_shake_moves_and_returns(page):
     pg, tl = page(lesson_html('<p id="p" style="display:inline-block">Hi</p>'
                               '<aside data-narration>Look at [shake p] this word for a moment please.</aside>'))
     t = cue(tl, 0, 0)
-    x = "(t => { slidesync.seek(t); return document.getElementById('p').getBoundingClientRect().x; })"
+    x = "(t => { eumolpus.seek(t); return document.getElementById('p').getBoundingClientRect().x; })"
     x0 = pg.evaluate(x, t - 0.1)
     moved = [abs(pg.evaluate(x, t + d) - x0) for d in (0.1, 0.2, 0.3, 0.4)]
     assert max(moved) > 2 and abs(pg.evaluate(x, t + 2) - x0) < 0.5

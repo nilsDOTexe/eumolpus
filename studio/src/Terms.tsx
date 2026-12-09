@@ -118,7 +118,7 @@ export function TermsPanel({ lessonId, voice, version, onGo }: {
         <Button small disabled={!!busy} tip="Keep how Kokoro says every acronym that has no decision yet"
           onClick={() => decide(open.filter((t) => t.kind === 'acronym').map((t) => ({ term: t, value: t.text })))}>Keep the rest as they are</Button>
       )}
-      {noVoice && <p className="note note-info">The voice engine isn't available, so SlideSync can't tell how Kokoro says these words.</p>}
+      {noVoice && <p className="note note-info">The voice engine isn't available, so Eumolpus can't tell how Kokoro says these words.</p>}
       {sorted.map((t) => (
         <TermRow key={`${t.kind}:${t.text}`} term={t} lessonId={lessonId} voice={voice} busy={busy === t.text || busy === '*'}
           onDecide={(value) => decide([{ term: t, value }])} onGo={onGo} />

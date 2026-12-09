@@ -108,7 +108,7 @@ export function Library() {
         if (f) importFile(f);
       }}>
       <header className="topbar">
-        <div className="brand"><span className="brand-mark"><Icon name="film" size={16} /></span>SlideSync <span className="muted" style={{ fontWeight: 400 }}>Studio</span></div>
+        <div className="brand"><span className="brand-mark"><Icon name="film" size={16} /></span>Eumolpus <span className="muted" style={{ fontWeight: 400 }}>Studio</span></div>
         <div className="tb-right">
           {status && (
             <span className={`status-pill ${status.ok ? 'ok' : 'bad'}`} title={status.text}>

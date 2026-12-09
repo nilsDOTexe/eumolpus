@@ -6,12 +6,12 @@ import zipfile
 
 import pytest
 
-from slidesync.check import check_source, timing_issues
-from slidesync.lesson import parse_lesson
-from slidesync.narration import NarrationError, parse_narration
-from slidesync.normalize import find_issues, fix_for, spoken
-from slidesync.timeline import Settings, build
-from slidesync.tts import FakeEngine
+from eumolpus.check import check_source, timing_issues
+from eumolpus.lesson import parse_lesson
+from eumolpus.narration import NarrationError, parse_narration
+from eumolpus.normalize import find_issues, fix_for, spoken
+from eumolpus.timeline import Settings, build
+from eumolpus.tts import FakeEngine
 
 from conftest import lesson_html
 from test_runtime import SVG, cue, page, seek  # noqa: F401  (page is a fixture)
@@ -26,7 +26,7 @@ def tl_of(src):
 
 
 def at(pg, js, t):
-    return pg.evaluate(f"(t => {{ slidesync.seek(t); {js} }})", t)
+    return pg.evaluate(f"(t => {{ eumolpus.seek(t); {js} }})", t)
 
 
 # --- format.md ------------------------------------------------------------------------------------
@@ -39,8 +39,8 @@ def test_slide_inside_noscript_is_an_error_and_not_a_slide():  # F2
 
 def test_missing_slide_elements_are_reported(tmp_path, chromium):  # F2 (c)
     """A slide in the timeline that the browser never built is named, by layout_issues and so by render."""
-    from slidesync.project import Project
-    from slidesync.render import layout_issues
+    from eumolpus.project import Project
+    from eumolpus.render import layout_issues
     f = tmp_path / "m" / "lesson.html"
     f.parent.mkdir()
     f.write_text(lesson_html("<h1>a</h1><aside data-narration>A.</aside>"))
@@ -55,8 +55,8 @@ def test_missing_slide_elements_are_reported(tmp_path, chromium):  # F2 (c)
 def test_stage_aspect_and_video_width_limits(tmp_path, monkeypatch):  # F10
     assert any("at most 4 times" in m for m in msgs(lesson_html("<h1>a</h1>", attrs=' data-size="3840x640"'), "error"))
     assert not [m for m in msgs(lesson_html("<h1>a</h1>", attrs=' data-size="3840x960"'), "error")]
-    from slidesync.project import Project
-    from slidesync.render import RenderError, RenderOptions, render
+    from eumolpus.project import Project
+    from eumolpus.render import RenderError, RenderOptions, render
     f = tmp_path / "wide" / "lesson.html"
     f.parent.mkdir()
     f.write_text(lesson_html("<h1>a</h1><aside data-narration>A.</aside>", attrs=' data-size="3840x960"'))
@@ -69,13 +69,13 @@ def test_layout_report_small_text_and_edges(page):  # F7, F15.8
                               '<p id="e" style="font-size:40px;position:absolute;left:8px;top:500px;margin:0">edge</p>'
                               '<p id="ok" style="font-size:40px;position:absolute;left:300px;top:700px;margin:0">fine</p>'
                               '<aside data-narration>A sentence long enough.</aside>'))
-    kinds = {r["label"]: r["kind"] for r in pg.evaluate("slidesync.layoutReport()")}
+    kinds = {r["label"]: r["kind"] for r in pg.evaluate("eumolpus.layoutReport()")}
     assert kinds.get("tiny") == "small" and kinds.get("edge") == "edge" and "fine" not in kinds
 
 
 def test_layout_check_from_the_cli(tmp_path, capsys, monkeypatch, chromium):  # F7
-    from slidesync import cli
-    monkeypatch.setenv("SLIDESYNC_FAKE_TTS", "1")
+    from eumolpus import cli
+    monkeypatch.setenv("EUMOLPUS_FAKE_TTS", "1")
     f = tmp_path / "l" / "lesson.html"
     f.parent.mkdir()
     f.write_text(lesson_html('<p style="font-size:12px">small print here</p><aside data-narration>Hello there.</aside>'))
@@ -291,7 +291,7 @@ def test_svg_wipe_has_a_soft_edge(page):  # A16e
     ev = tl["slides"][0]["elements"][0]["events"][0]
     t = ev["start"] + ev["duration"] * 0.5
     assert at(pg, "return document.getElementById('r').getAttribute('mask');", t).startswith("url(#ss-wipe-")
-    pg.evaluate("t => slidesync.seek(t)", t)
+    pg.evaluate("t => eumolpus.seek(t)", t)
     shot = pg.screenshot(clip={"x": 0, "y": 50, "width": 800, "height": 1})
     from PIL import Image
     row = list(Image.open(io.BytesIO(shot)).convert("L").tobytes())
@@ -308,7 +308,7 @@ def test_spaced_fraction_and_decimal_comma():  # V1/V4, N1
     assert find_issues("1,5 kg") and not find_issues("1,5 kg", ",")
     tl = tl_of(lesson_html("<h1>x</h1><aside data-narration>It weighs 1,5 kg.</aside>", attrs=' data-decimal=","'))
     assert tl["slides"][0]["decimal"] == ","
-    from slidesync.subtitles import cues
+    from eumolpus.subtitles import cues
     assert "1 point 5" in cues(tl, "spoken")[0][2] and "1,5" in cues(tl, "written")[0][2]
     assert not [m for m in msgs(lesson_html("<h1>x</h1><aside data-narration>It weighs 1,5 kg.</aside>",
                                             attrs=' data-decimal=","'), "warning") if "1,5" in m]
@@ -335,7 +335,7 @@ def test_speech_issues_carry_a_fix():  # C1
 
 
 def test_words_tab_lists_single_letter_variables():  # W1
-    from slidesync.terms import find_terms
+    from eumolpus.terms import find_terms
     found = {(t.text, t.kind) for t in find_terms(parse_lesson(lesson_html(
         "<h1>x</h1><aside data-narration>Let x be the count and B the event. I think a is fine.</aside>")))}
     assert ("x", "symbol") in found and ("B", "symbol") in found
@@ -344,7 +344,7 @@ def test_words_tab_lists_single_letter_variables():  # W1
 
 # --- studio.md ------------------------------------------------------------------------------------
 def test_large_zip_entries_go_to_disk_not_memory():  # S8
-    from slidesync.server.library import Blob, read_upload
+    from eumolpus.server.library import Blob, read_upload
     big = bytes(range(256)) * (40 * 1024)  # 10 MB
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
@@ -362,5 +362,5 @@ def test_layout_report_catches_a_css_loop_swinging_off_stage(page):  # F7 (CSS a
             "#w{animation:swing 2s linear;display:inline-block;margin-left:200px} p{font-size:40px}</style>")
     pg, tl = page(lesson_html('<p id="w">swinging</p><p id="still" style="margin-left:200px">still</p>'
                               '<aside data-narration>A sentence long enough for the whole swing to play out here.</aside>', head=head))
-    rep = pg.evaluate("slidesync.layoutReport()")
+    rep = pg.evaluate("eumolpus.layoutReport()")
     assert [r["label"] for r in rep if r["kind"] == "outside"] == ["swinging"]  # at its end it is back in place

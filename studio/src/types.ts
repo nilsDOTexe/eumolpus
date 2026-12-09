@@ -1,4 +1,4 @@
-// Shapes of the SlideSync API (see slidesync/timeline.py and slidesync/server/app.py).
+// Shapes of the Eumolpus API (see eumolpus/timeline.py and eumolpus/server/app.py).
 
 export interface Word {
   text: string;
@@ -325,7 +325,7 @@ export const EFFECTS = ['fade', 'appear', 'wipe', 'wipe-left', 'wipe-right', 'wi
   'slide-up', 'slide-down', 'zoom', 'pop', 'iris', 'blur', 'grow', 'grow-up', 'grow-down', 'grow-left', 'grow-right', 'draw', 'type',
   'words', 'words-highlight', 'blur-up', 'count', 'move', 'morph', 'follow'];
 
-/** An acronym, name, unknown word, or math/symbol in the narration that Kokoro may say differently than intended (slidesync/terms.py). */
+/** An acronym, name, unknown word, or math/symbol in the narration that Kokoro may say differently than intended (eumolpus/terms.py). */
 export interface Term {
   text: string;
   kind: 'acronym' | 'name' | 'word' | 'symbol';

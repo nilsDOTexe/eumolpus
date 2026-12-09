@@ -1,19 +1,19 @@
-<img src="assets/slidesync.png" width="64" height="64" alt="">
+<img src="assets/eumolpus.png" width="64" height="64" alt="">
 
-# SlideSync: narrated training videos from HTML lessons
+# Eumolpus: narrated training videos from HTML lessons
 
-SlideSync turns one HTML file into a finished training video. It voices the narration with
+Eumolpus turns one HTML file into a finished training video. It voices the narration with
 [Kokoro](https://github.com/hexgrad/kokoro), makes every element appear exactly when the narration
 reaches it, and renders an MP4 with subtitles. A timeline shows every animation and every word, so
 you can drag a cue to another word or add a pause, without touching the HTML.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/studio-dark.png">
-  <img src="docs/studio.png" alt="SlideSync Studio: the slide list, the preview with a selected element, the narration and the timeline">
+  <img src="docs/studio.png" alt="Eumolpus Studio: the slide list, the preview with a selected element, the narration and the timeline">
 </picture>
 
 ```
- Copilot agent ─────────► lesson.html ─────────► SlideSync Studio ─────────► video.mp4
+ Copilot agent ─────────► lesson.html ─────────► Eumolpus Studio ─────────► video.mp4
  (plans the lesson,        slides + design +      (voice, timeline,           + subtitles.srt/.vtt
   writes and checks it)    narration in one file   render)                   + narration.mp3
 ```
@@ -29,32 +29,32 @@ without any AI service: the lesson comes finished from you or from Copilot.
 ## Install
 
 You need **Docker** with **WSL 2** on Windows (Docker Desktop, or Docker Engine inside WSL), or
-Docker on Linux or a Mac. No GPU: SlideSync runs on the CPU.
+Docker on Linux or a Mac. No GPU: Eumolpus runs on the CPU.
 
-1. Get this repository into WSL, e.g. `git clone https://github.com/nilsDOTexe/traings-video-creation.git slidesync`.
+1. Get this repository into WSL, e.g. `git clone https://github.com/nilsDOTexe/traings-video-creation.git eumolpus`.
 2. Start it:
 
    ```bash
-   cd slidesync
+   cd eumolpus
    docker compose up -d
    ```
 
    The first start downloads the image (about 3 GB: voice model, browser, FFmpeg). To build it
    yourself instead, run `docker compose up -d --build`.
-3. Open **<http://localhost:8080>** in your Windows browser. Double-click `SlideSync.url` for a
+3. Open **<http://localhost:8080>** in your Windows browser. Double-click `Eumolpus.url` for a
    shortcut; copy it to your desktop.
 
-SlideSync keeps running in the background and starts again with Docker
+Eumolpus keeps running in the background and starts again with Docker
 (`restart: unless-stopped`). It is reachable only from your computer.
 
 **Where your files are:** lessons, videos and settings are in the `data` folder next to
-`compose.yaml` (in Explorer: `\\wsl$\<distro>\...\slidesync\data`). To keep them in your Windows
-user folder instead, start it with `SLIDESYNC_DATA=/mnt/c/Users/<you>/SlideSync docker compose up -d`.
+`compose.yaml` (in Explorer: `\\wsl$\<distro>\...\eumolpus\data`). To keep them in your Windows
+user folder instead, start it with `EUMOLPUS_DATA=/mnt/c/Users/<you>/Eumolpus docker compose up -d`.
 
 **Your fonts:** lessons can use the fonts in the image (Liberation, DejaVu, Noto, and Carlito and
 Caladea, which have the widths of Calibri and Cambria) and fonts that come with the lesson. For a
 company font in every lesson, put its `.ttf` or `.otf` files in the `fonts` folder next to
-`compose.yaml` (or set `SLIDESYNC_FONTS`) and run `docker compose up -d` again.
+`compose.yaml` (or set `EUMOLPUS_FONTS`) and run `docker compose up -d` again.
 
 **Update:** `git pull && docker compose pull && docker compose up -d`. Your lessons stay.
 
@@ -64,7 +64,7 @@ A Microsoft 365 Copilot agent (built in Agent Builder, no Copilot Studio needed)
 you and writes the HTML: from a topic or a document, in your company's design if you give it one.
 It directs every slide like a video, not a slide deck: it picks a proven pattern per slide, times
 each animation to the words, and reviews its own work (pacing estimate, storyboard, pictures of the
-key frames) with SlideSync's checker before it hands the lesson to you.
+key frames) with Eumolpus's checker before it hands the lesson to you.
 
 Give it a **PowerPoint** and it recreates the deck exactly (every shape, picture, table and chart
 where it is, in its colours and fonts) and adds only the animations and the narration, starting
@@ -157,7 +157,7 @@ together with the default voice and speed: paste a list from your company glossa
 
 ## Lesson format
 
-A lesson is plain HTML with your own CSS. SlideSync needs three things:
+A lesson is plain HTML with your own CSS. Eumolpus needs three things:
 
 ```html
 <section data-slide>
@@ -193,9 +193,9 @@ patterns that use every effect: [examples/patterns/lesson.html](examples/pattern
    start of the word after it (0.2 s early, plus its own shift). Pauses, lead-in and tail are
    silence. Every cue is tied to a word, so when a sentence or a pause changes, everything after it
    moves along.
-2. **One timeline:** from the cues and the `data-` attributes SlideSync computes when every
+2. **One timeline:** from the cues and the `data-` attributes Eumolpus computes when every
    animation starts and how long it takes. The preview in Studio and the renderer use exactly
-   this timeline and the same small runtime (`slidesync/runtime/runtime.js`), which can put the
+   this timeline and the same small runtime (`eumolpus/runtime/runtime.js`), which can put the
    page into the state of any moment: what you see in the preview is what the video shows.
 3. **Render:** headless Chromium shows each frame and takes a screenshot. Frames where nothing
    moves are captured once. Each slide becomes its own video segment (several in parallel),
@@ -215,23 +215,23 @@ cues and timing; the video segments are not rendered again for that.
 
 ## Command line
 
-The image contains the `slidesync` command, which works on any lesson folder:
+The image contains the `eumolpus` command, which works on any lesson folder:
 
 ```bash
-docker compose exec slidesync slidesync check  /data/lessons/<id>/lesson.html
-docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /work/lesson.html --height 1080 -o /work/out
+docker compose exec eumolpus eumolpus check  /data/lessons/<id>/lesson.html
+docker compose run --rm -v "$PWD/my-lesson:/work" eumolpus eumolpus render /work/lesson.html --height 1080 -o /work/out
 ```
 
 | Command | Does |
 |---|---|
-| `slidesync check lesson.html` | Check the lesson (exit code 1 on errors) |
-| `slidesync check --layout lesson.html` | Also open it in the browser: text outside the slide, cut off, smaller than 24 px or at the edge (render prints the same warnings) |
-| `slidesync review lesson.html [--storyboard] [--preview DIR] [--estimate]` | Direction tips (dead air, crowded or late steps, too many kinds of motion, …); `--storyboard` lists what happens at which second with the words spoken; `--preview` saves a picture of each slide's key moments; `--estimate` times it without the voice |
-| `slidesync narrate lesson.html` | Speak it and print the cue times |
-| `slidesync render lesson.html -o out [--height 720\|1080\|2160] [--subtitles written\|spoken]` | Narrate if needed, render MP4, subtitles and audio |
-| `slidesync serve [--port 8080] [--data DIR]` | Run Studio |
-| `slidesync voices` | List the 28 English voices |
-| `slidesync models [--download]` | Check (or download) the voice model |
+| `eumolpus check lesson.html` | Check the lesson (exit code 1 on errors) |
+| `eumolpus check --layout lesson.html` | Also open it in the browser: text outside the slide, cut off, smaller than 24 px or at the edge (render prints the same warnings) |
+| `eumolpus review lesson.html [--storyboard] [--preview DIR] [--estimate]` | Direction tips (dead air, crowded or late steps, too many kinds of motion, …); `--storyboard` lists what happens at which second with the words spoken; `--preview` saves a picture of each slide's key moments; `--estimate` times it without the voice |
+| `eumolpus narrate lesson.html` | Speak it and print the cue times |
+| `eumolpus render lesson.html -o out [--height 720\|1080\|2160] [--subtitles written\|spoken]` | Narrate if needed, render MP4, subtitles and audio |
+| `eumolpus serve [--port 8080] [--data DIR]` | Run Studio |
+| `eumolpus voices` | List the 28 English voices |
+| `eumolpus models [--download]` | Check (or download) the voice model |
 
 ## Troubleshooting
 
@@ -250,8 +250,8 @@ docker compose run --rm -v "$PWD/my-lesson:/work" slidesync slidesync render /wo
 
 | Folder | Contents |
 |---|---|
-| `slidesync/` | Python package: lesson parser and editor (`lesson.py`, `edit.py`), narration syntax (`narration.py`), Kokoro (`tts.py`), timeline (`timeline.py`), checker (`check.py`), direction review and storyboard (`review.py`), key-frame preview (`preview.py`), runtime (`runtime/`), renderer (`render.py`), Studio API (`server/`) |
-| `studio/` | Studio web app (React + TypeScript + Vite); `npm run build` writes into `slidesync/server/static` |
+| `eumolpus/` | Python package: lesson parser and editor (`lesson.py`, `edit.py`), narration syntax (`narration.py`), Kokoro (`tts.py`), timeline (`timeline.py`), checker (`check.py`), direction review and storyboard (`review.py`), key-frame preview (`preview.py`), runtime (`runtime/`), renderer (`render.py`), Studio API (`server/`) |
+| `studio/` | Studio web app (React + TypeScript + Vite); `npm run build` writes into `eumolpus/server/static` |
 | `copilot/` | The Agent Builder prompt, the skill source (`skills/`) and the packaged skill (`upload/`) |
 | `examples/` | Example lesson; slide patterns (`patterns/`) |
 | `docs/` | Lesson format, director's guide, plan, screenshots |
@@ -264,20 +264,20 @@ use `uv venv -p 3.12` or `python3.12 -m venv .venv`).
 python -m venv .venv && . .venv/bin/activate
 pip install --index-url https://download.pytorch.org/whl/cpu torch
 pip install -e ".[dev]" && python -m playwright install chromium
-slidesync models --download                       # Kokoro model and voices (~340 MB)
-(cd studio && npm ci && npm run build)            # or `npm run dev` on :5173 next to `slidesync serve`
-SLIDESYNC_FAKE_TTS=1 slidesync serve --data ./data   # a fast fake voice for UI work
+eumolpus models --download                       # Kokoro model and voices (~340 MB)
+(cd studio && npm ci && npm run build)            # or `npm run dev` on :5173 next to `eumolpus serve`
+EUMOLPUS_FAKE_TTS=1 eumolpus serve --data ./data   # a fast fake voice for UI work
 pytest                                            # and: (cd studio && npm test)
-python copilot/make_skills.py                     # rebuild the Copilot skill after changing it, the docs, the patterns or slidesync/
+python copilot/make_skills.py                     # rebuild the Copilot skill after changing it, the docs, the patterns or eumolpus/
 ```
 
 CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to
-`ghcr.io/<owner>/slidesync` from `main` and `v*` tags, and renders the example inside it. A test
-fails if `copilot/upload/slidesync-lesson.zip` is out of date.
+`ghcr.io/<owner>/eumolpus` from `main` and `v*` tags, and renders the example inside it. A test
+fails if `copilot/upload/eumolpus-lesson.zip` is out of date.
 
 ## License
 
-SlideSync is under the [MIT License](LICENSE). It is provided as is, without warranty: check the
+Eumolpus is under the [MIT License](LICENSE). It is provided as is, without warranty: check the
 videos you make with it before you use them for training.
 
 The Docker image also contains third-party software under its own licenses, among them the
@@ -285,6 +285,6 @@ Kokoro-82M voice model (Apache-2.0), eSpeak NG (GPL-3.0) and FFmpeg (GPL). See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list and how to get their source
 code.
 
-SlideSync is an independent project, not affiliated with or endorsed by Microsoft or Docker.
+Eumolpus is an independent project, not affiliated with or endorsed by Microsoft or Docker.
 Microsoft 365, Copilot, PowerPoint and Windows are trademarks of the Microsoft group of companies;
 Docker is a trademark of Docker, Inc.

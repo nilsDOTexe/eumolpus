@@ -1,1 +1,0 @@
-"""SlideSync Studio server."""

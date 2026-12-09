@@ -1,6 +1,6 @@
 import pytest
 
-from slidesync.narration import NarrationError, Speed, format_cue, format_pause, parse_narration
+from eumolpus.narration import NarrationError, Speed, format_cue, format_pause, parse_narration
 
 
 def test_text_cues_and_pauses_keep_their_source_positions():
@@ -72,7 +72,7 @@ def test_emphasis_cues_need_a_target_and_take_offsets():
 
 
 def test_linked_cues_and_pan():
-    from slidesync.narration import format_cue
+    from eumolpus.narration import format_cue
     cues = parse_narration("a [move x to y] b [travel x along road +0.2] c [morph p to q] [pan x]").cues
     assert [(c.kind, c.target, c.to, c.offset) for c in cues] == [
         ("move", "x", "y", 0.0), ("travel", "x", "road", 0.2), ("morph", "p", "q", 0.0), ("pan", "x", None, 0.0)]
@@ -83,7 +83,7 @@ def test_linked_cues_and_pan():
 
 
 def test_cue_options_round_trip_and_errors():
-    from slidesync.narration import format_cue
+    from eumolpus.narration import format_cue
     for t in ("[focus a 1.6 dim=0]", "[flash a #ffd23f x2 +0.2]", "[move a 400,-120 over 1.2]", "[turn a -90]",
               "[scale a 1.5]", "[travel c along r over 2 rotate]", "[pan a 1.5]", "[read q]", "[mark a #e5484d]"):
         c = parse_narration(t).cues[0]

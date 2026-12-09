@@ -5,7 +5,7 @@ import type { CssAnimation, LayoutIssue } from './types';
 
 /**
  * The lesson runs in a sandboxed iframe without allow-same-origin (an opaque origin), so Studio can't reach
- * into it. A small bridge in the preview page (PREVIEW_BRIDGE in server/app.py) drives `window.slidesync`
+ * into it. A small bridge in the preview page (PREVIEW_BRIDGE in server/app.py) drives `window.eumolpus`
  * for us: we post `init`, `seek` and `highlight`; it answers `ready` and `rect`, and reports `select`
  * (a click) and `key` (a key press).
  */
@@ -13,7 +13,7 @@ class Link {
   constructor(readonly win: Window) {}
   post(msg: Record<string, unknown>) {
     // The frame's origin is opaque ("null"), so it can't be named as the target: the messages hold nothing secret.
-    try { this.win.postMessage({ slidesync: 1, ...msg }, '*'); } catch { /* the frame is being replaced */ }
+    try { this.win.postMessage({ eumolpus: 1, ...msg }, '*'); } catch { /* the frame is being replaced */ }
   }
 }
 
@@ -86,8 +86,8 @@ export function Preview({ lessonId, version, size, clock, selectedKey, onSelect,
   // Messages from the preview frames: only from one of our iframes, which are sandboxed (origin "null").
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      const m = e.data as FromFrame & { slidesync?: number };
-      if (!m || m.slidesync !== 1 || e.origin !== 'null') return;
+      const m = e.data as FromFrame & { eumolpus?: number };
+      if (!m || m.eumolpus !== 1 || e.origin !== 'null') return;
       const v = [...links.current].find(([, l]) => l.win === e.source)?.[0];
       if (v === undefined) return;
       if (m.type === 'ready') {

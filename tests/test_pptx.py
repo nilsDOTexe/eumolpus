@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from conftest import ROOT
 
-SCRIPTS = ROOT / "copilot" / "skills" / "slidesync-lesson" / "scripts"
+SCRIPTS = ROOT / "copilot" / "skills" / "eumolpus-lesson" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import design  # noqa: E402
@@ -25,10 +25,10 @@ from pptximport.convert import convert  # noqa: E402
 from pptximport.ooxml import A, PptxError  # noqa: E402
 from pptximport.styles import Colors, Theme, color_of, css_color  # noqa: E402
 
-from slidesync.check import check_file  # noqa: E402
+from eumolpus.check import check_file  # noqa: E402
 
 DECK = ROOT / "tests" / "fixtures" / "features.pptx"
-ZIP = ROOT / "copilot" / "upload" / "slidesync-lesson.zip"
+ZIP = ROOT / "copilot" / "upload" / "eumolpus-lesson.zip"
 
 
 @pytest.fixture(scope="module")
@@ -317,9 +317,9 @@ def test_compare_puts_each_slide_next_to_its_reference(converted, tmp_path, chro
     pytest.importorskip("PIL")
     from PIL import Image
 
-    from slidesync.lesson import read_lesson
-    from slidesync.preview import compare, preview
-    from slidesync.review import estimate
+    from eumolpus.lesson import read_lesson
+    from eumolpus.preview import compare, preview
+    from eumolpus.review import estimate
 
     _, html, _ = converted
     lesson = read_lesson(html)

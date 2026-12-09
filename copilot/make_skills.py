@@ -1,18 +1,18 @@
-"""Package the Copilot skill as the .zip file Agent Builder takes (copilot/upload/slidesync-lesson.zip).
+"""Package the Copilot skill as the .zip file Agent Builder takes (copilot/upload/eumolpus-lesson.zip).
 
-The skill gets a copy of SlideSync's own code: the checker (standard library), the review and the preview (they
+The skill gets a copy of Eumolpus's own code: the checker (standard library), the review and the preview (they
 need numpy, and Playwright for the preview), the browser runtime, the format reference (docs/FORMAT.md), the
 director's guide (docs/DIRECTION.md), the pattern library (examples/patterns) and the example lesson. So Copilot
-writes, checks, reviews and previews lessons exactly like SlideSync reads them. The skill's own scripts come along
+writes, checks, reviews and previews lessons exactly like Eumolpus reads them. The skill's own scripts come along
 too, among them the PowerPoint converter (scripts/pptximport, standard library only), which exists only here:
-SlideSync itself takes finished HTML.
+Eumolpus itself takes finished HTML.
 
 Agent Builder accepts only some file types (.md, .html, .txt, .json, .py, .js, .cjs, … but not .css or files without
 an extension), folders at most three deep, and in scripts/ nothing but scripts (.py, .js, .cjs, …; it refuses
 e.g. a .json or .txt there as "not supported for skill script files"). So runtime.css goes in as
 assets/runtime.css.txt (check_lesson.py puts the runtime back together) and LICENSE as LICENSE.txt.
 
-Everything in the skill is SlideSync's own work: Agent Builder's responsible-AI check refuses an agent whose skill
+Everything in the skill is Eumolpus's own work: Agent Builder's responsible-AI check refuses an agent whose skill
 contains material copied from elsewhere ("may be violating copyright"), even under a free license.
 
     python copilot/make_skills.py
@@ -88,16 +88,16 @@ def skill_files(skill: Path) -> dict[str, bytes]:
         if p.is_file() and "__pycache__" not in p.parts
     }
     for name in SHARED:
-        files[f"scripts/slidesync/{name}"] = (ROOT / "slidesync" / name).read_bytes()
+        files[f"scripts/eumolpus/{name}"] = (ROOT / "eumolpus" / name).read_bytes()
     for name, target in RUNTIME.items():
-        files[target] = (ROOT / "slidesync" / "runtime" / name).read_bytes()
+        files[target] = (ROOT / "eumolpus" / "runtime" / name).read_bytes()
     files["FORMAT.md"] = (ROOT / "docs" / "FORMAT.md").read_bytes()
     files["DIRECTION.md"] = (ROOT / "docs" / "DIRECTION.md").read_bytes()
     files["patterns.html"] = PATTERNS.read_bytes()
-    files["LICENSE.txt"] = (ROOT / "LICENSE").read_bytes()  # the scripts are a copy of SlideSync's MIT code
+    files["LICENSE.txt"] = (ROOT / "LICENSE").read_bytes()  # the scripts are a copy of Eumolpus's MIT code
     for p in sorted(EXAMPLE.rglob("*")):
         rel = p.relative_to(EXAMPLE)
-        if p.is_file() and ".slidesync" not in rel.parts:
+        if p.is_file() and ".eumolpus" not in rel.parts:
             files[f"example/{rel.as_posix()}"] = p.read_bytes()
     return files
 

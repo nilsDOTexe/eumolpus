@@ -1,4 +1,4 @@
-from slidesync.lesson import is_external, is_local_ref, parse_lesson, read_lesson, set_attr
+from eumolpus.lesson import is_external, is_local_ref, parse_lesson, read_lesson, set_attr
 
 from conftest import EXAMPLE, lesson_html
 
@@ -56,7 +56,7 @@ def test_resources_and_urls():
 
 
 def test_labels_separate_blocks_and_cut_at_words():
-    from slidesync.lesson import parse_lesson
+    from eumolpus.lesson import parse_lesson
 
     les = parse_lesson(lesson_html(
         '<div data-step="1"><h3>Brakes</h3><p>Press the <b>pedal</b> firmly.</p></div>'

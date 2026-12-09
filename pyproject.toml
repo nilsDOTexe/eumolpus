@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "slidesync"
+name = "eumolpus"
 version = "2.2.0"
 description = "Narrated training videos from HTML lessons: Kokoro voice, timeline editor, MP4 render"
 readme = "README.md"
@@ -18,7 +18,7 @@ dependencies = [
     "uvicorn>=0.29",
     "python-multipart",
     "playwright>=1.49",
-    "latex2mathml>=3.77",  # LaTeX in slide text -> MathML (slidesync/latex.py)
+    "latex2mathml>=3.77",  # LaTeX in slide text -> MathML (eumolpus/latex.py)
 ]
 
 [project.optional-dependencies]
@@ -26,14 +26,14 @@ dependencies = [
 dev = ["pytest", "httpx", "imageio-ffmpeg", "pillow"]  # pillow: contact sheets of the preview
 
 [project.scripts]
-slidesync = "slidesync.cli:main"
+eumolpus = "eumolpus.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["slidesync*"]  # also finds the data folders runtime/ and server/static/
+include = ["eumolpus*"]  # also finds the data folders runtime/ and server/static/
 
 [tool.setuptools.package-data]
-"slidesync.runtime" = ["*.js", "*.cjs", "*.css"]
-"slidesync.server.static" = ["*", "**/*"]
+"eumolpus.runtime" = ["*.js", "*.cjs", "*.css"]
+"eumolpus.server.static" = ["*", "**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

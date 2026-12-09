@@ -1,8 +1,8 @@
 import subprocess
 
-from slidesync.project import Project
-from slidesync.render import RenderOptions, ffmpeg_exe, render, segment_hashes
-from slidesync.tts import FakeEngine
+from eumolpus.project import Project
+from eumolpus.render import RenderOptions, ffmpeg_exe, render, segment_hashes
+from eumolpus.tts import FakeEngine
 
 
 def probe(path):
@@ -41,7 +41,7 @@ def test_segment_hashes_depend_on_the_slide_and_its_transition(example):
 def test_runtime_seeks_deterministically(example, chromium):
     from playwright.sync_api import sync_playwright
 
-    from slidesync.page import RUNTIME_DIR, build_page, csp, new_nonce
+    from eumolpus.page import RUNTIME_DIR, build_page, csp, new_nonce
 
     p = Project(example)
     tl = p.narrate(FakeEngine())
@@ -63,39 +63,39 @@ def test_runtime_seeks_deterministically(example, chromium):
 
         pg.route("http://lesson.test/**", route)
         pg.goto("http://lesson.test/")
-        pg.evaluate("slidesync.ready")
+        pg.evaluate("eumolpus.ready")
         s2 = tl["slides"][1]
         c1 = s2["cues"][0]["time"]
-        before = pg.evaluate("t => slidesync.seek(t)", c1 - 0.1)
-        moving = pg.evaluate("t => slidesync.seek(t)", c1 + 0.2)
-        settled = pg.evaluate("t => slidesync.seek(t)", c1 + 1.5)
-        later = pg.evaluate("t => slidesync.seek(t)", c1 + 1.6)
+        before = pg.evaluate("t => eumolpus.seek(t)", c1 - 0.1)
+        moving = pg.evaluate("t => eumolpus.seek(t)", c1 + 0.2)
+        settled = pg.evaluate("t => eumolpus.seek(t)", c1 + 1.5)
+        later = pg.evaluate("t => eumolpus.seek(t)", c1 + 1.6)
         assert "|t" not in before and "|t" in moving and settled == later
         # The first card is hidden before its click and fully shown after it.
-        op = "t => { slidesync.seek(t); return getComputedStyle(document.querySelector('[data-step=\"1\"]')).opacity }"
+        op = "t => { eumolpus.seek(t); return getComputedStyle(document.querySelector('[data-step=\"1\"]')).opacity }"
         assert float(pg.evaluate(op, c1 - 0.1)) == 0
         assert float(pg.evaluate(op, c1 + 2)) == 1
         assert float(pg.evaluate(op, c1 - 0.1)) == 0  # seeking backwards restores the state
-        css = pg.evaluate("slidesync.cssAnimations()")
+        css = pg.evaluate("eumolpus.cssAnimations()")
         assert css and css[0]["name"] == "pulse" and css[0]["duration"] is None
-        assert pg.evaluate("slidesync.layoutReport()") == []
+        assert pg.evaluate("eumolpus.layoutReport()") == []
 
         # Transitions: both slides show while slide 4 pushes slide 3 out, then only slide 4.
         s4 = tl["slides"][3]
         visible = "() => [...document.querySelectorAll('[data-ss-slide]')].filter(e => !e.classList.contains('ss-off')).length"
-        pg.evaluate("t => slidesync.seek(t)", s4["start"] + s4["transition"]["duration"] / 2)
+        pg.evaluate("t => eumolpus.seek(t)", s4["start"] + s4["transition"]["duration"] / 2)
         assert pg.evaluate(visible) == 2
         assert "translate(" in pg.evaluate("() => document.querySelector('[data-ss-slide=\"3\"]').style.transform")
-        pg.evaluate("t => slidesync.seek(t)", s4["start"] + s4["transition"]["duration"] + 0.1)
+        pg.evaluate("t => eumolpus.seek(t)", s4["start"] + s4["transition"]["duration"] + 0.1)
         assert pg.evaluate(visible) == 1
         assert pg.evaluate("() => document.querySelector('[data-ss-slide=\"3\"]').style.transform") == ""
 
         # Marks: drawn after their cue, not before.
         m = tl["slides"][2]["marks"][0]
         dash = "() => getComputedStyle(document.querySelector('.ss-marks path')).strokeDashoffset"
-        pg.evaluate("t => slidesync.seek(t)", m["start"] - 0.05)
+        pg.evaluate("t => eumolpus.seek(t)", m["start"] - 0.05)
         assert pg.evaluate("() => document.querySelector('.ss-marks g').getAttribute('opacity')") == "0"
-        pg.evaluate("t => slidesync.seek(t)", m["start"] + m["in"] + 0.1)
+        pg.evaluate("t => eumolpus.seek(t)", m["start"] + m["in"] + 0.1)
         assert pg.evaluate(dash) in ("0", "0px")
         assert errors == []
         assert pg.evaluate("window.__evil === undefined")
@@ -122,7 +122,7 @@ def test_cancel_stops_during_narration(example, tmp_path):
 
     import pytest
 
-    from slidesync.render import Cancelled
+    from eumolpus.render import Cancelled
 
     cancel = threading.Event()
     engine = _SlowEngine(cancel)
@@ -137,7 +137,7 @@ def test_cancel_stops_a_running_ffmpeg(tmp_path):
 
     import pytest
 
-    from slidesync.render import Cancelled, _run
+    from eumolpus.render import Cancelled, _run
 
     cancel = threading.Event()
     threading.Timer(0.3, cancel.set).start()
@@ -153,9 +153,9 @@ def test_every_output_path_refuses_unknown_effects_and_marks(tmp_path, capsys, m
     video or a narration accepts the unknown name silently (Studio's render API: test_api_audit)."""
     import pytest
     from conftest import lesson_html
-    from slidesync import cli
-    from slidesync.render import RenderError
-    monkeypatch.setenv("SLIDESYNC_FAKE_TTS", "1")
+    from eumolpus import cli
+    from eumolpus.render import RenderError
+    monkeypatch.setenv("EUMOLPUS_FAKE_TTS", "1")
     for attr, word in (('data-enter="spin"', "unknown effect"), ('data-mark="zigzag"', "unknown mark")):
         f = tmp_path / attr[5:9] / "lesson.html"
         f.parent.mkdir()

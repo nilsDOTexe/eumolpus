@@ -12,8 +12,8 @@ import zipfile
 
 import pytest
 
-from slidesync.server.app import STATIC, create_app
-from slidesync.tts import FakeEngine
+from eumolpus.server.app import STATIC, create_app
+from eumolpus.tts import FakeEngine
 
 from conftest import EXAMPLE
 
@@ -48,7 +48,7 @@ def example_zip(path) -> str:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         for f in EXAMPLE.rglob("*"):
-            if f.is_file() and ".slidesync" not in f.parts:
+            if f.is_file() and ".eumolpus" not in f.parts:
                 z.write(f, "Forklift/" + f.relative_to(EXAMPLE).as_posix())
     target.write_bytes(buf.getvalue())
     return str(target)

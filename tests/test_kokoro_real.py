@@ -7,9 +7,9 @@ import pytest
 
 pytest.importorskip("kokoro")
 
-from slidesync.lesson import parse_lesson
-from slidesync.timeline import Settings, build
-from slidesync.tts import KokoroEngine
+from eumolpus.lesson import parse_lesson
+from eumolpus.timeline import Settings, build
+from eumolpus.tts import KokoroEngine
 
 from conftest import lesson_html
 

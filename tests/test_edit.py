@@ -1,9 +1,9 @@
 import pytest
 
-from slidesync.edit import EditError, apply
-from slidesync.lesson import parse_lesson
-from slidesync.timeline import build
-from slidesync.tts import FakeEngine
+from eumolpus.edit import EditError, apply
+from eumolpus.lesson import parse_lesson
+from eumolpus.timeline import build
+from eumolpus.tts import FakeEngine
 
 from conftest import lesson_html
 

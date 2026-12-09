@@ -1,4 +1,4 @@
-# SlideSync 2: feature plan
+# Eumolpus 2: feature plan
 
 **Status:** implemented, 2026-11-25 (milestones M1–M3). Differences from the draft below:
 
@@ -24,7 +24,7 @@ tab, a compact timeline (shared animation rows, an overview strip, Snap/Free), a
 search, filters and "continue where you left off". Keys work again after clicking the preview.
 
 **In one sentence:** you drop a finished HTML lesson (slides + narration in one file) into a
-local web app. SlideSync voices it with Kokoro, shows every animation on a timeline where
+local web app. Eumolpus voices it with Kokoro, shows every animation on a timeline where
 you can drag it and add pauses, and renders an MP4.
 
 ## Scope
@@ -34,7 +34,7 @@ you can drag it and add pauses, and renders an MP4.
 | Docker container in WSL, local web app at `http://localhost:8080` | PowerPoint (rendering and import) |
 | **Kokoro** as the only voice engine, **CPU only** | Other TTS engines, voice cloning, GPU features |
 | **One HTML file per lesson: the slides and the narration inside it**, styled by the user (from Copilot) | Themes, layouts, components, templates: the look is entirely the HTML's |
-| A few `data-` attributes and narration cues that SlideSync understands | Any LLM access inside SlideSync |
+| A few `data-` attributes and narration cues that Eumolpus understands | Any LLM access inside Eumolpus |
 | Animation runtime, timeline editor, renderer | Screen recording, avatars, LMS packages |
 | MP4 + subtitles | |
 
@@ -43,7 +43,7 @@ you can drag it and add pauses, and renders an MP4.
   are written back into it as plain markup.
 - **The user can always** download the current file, tweak it (by hand or with Copilot) and
   re-upload it.
-- **SlideSync never changes how slides look,** only *when* things appear.
+- **Eumolpus never changes how slides look,** only *when* things appear.
 - Preview = render.
 - Everything stays local.
 
@@ -52,7 +52,7 @@ you can drag it and add pauses, and renders an MP4.
 ## 1. Workflow
 
 ```
-Copilot / any editor                                 SlideSync (Docker, localhost:8080)
+Copilot / any editor                                 Eumolpus (Docker, localhost:8080)
   writes lesson.html            ── upload ──►   ┌──────────────────────────────────────┐
   (slides, styling, narration)                  │ 1 Import   html or zip (html + media)│
         ▲                                       │ 2 Check    structure, cues, media    │
@@ -70,7 +70,7 @@ added or removed, narration diff, cues moved) before the new version is applied.
 
 ## 2. Lesson format
 
-Plain HTML with your own CSS. SlideSync only needs to know three things: where slides are,
+Plain HTML with your own CSS. Eumolpus only needs to know three things: where slides are,
 what is spoken, and what appears when.
 
 ```html
@@ -148,7 +148,7 @@ what is spoken, and what appears when.
 ---
 
 ## 3. Platform
-- **One image** `slidesync` (CPU) and one `compose.yaml`. `docker compose up -d` once with
+- **One image** `eumolpus` (CPU) and one `compose.yaml`. `docker compose up -d` once with
   `restart: unless-stopped`. The port binds to `127.0.0.1` only. A Windows `.url` shortcut
   opens Studio.
 - **Inside the image:**
@@ -156,10 +156,10 @@ what is spoken, and what appears when.
   - Kokoro, CPU PyTorch, and all English voices.
   - Chromium via Playwright, and FFmpeg.
   - The Studio front end (React + TypeScript), served as static files.
-- **One volume** `~/SlideSync` holds the lessons and caches. It's reachable from Windows via
+- **One volume** `~/Eumolpus` holds the lessons and caches. It's reachable from Windows via
   `\\wsl$\…`, or as a folder under `/mnt/c`.
 - **The CLI in the same image:**
-  `docker compose exec slidesync slidesync check|narrate|render lesson.html`.
+  `docker compose exec eumolpus eumolpus check|narrate|render lesson.html`.
 - CI builds and tests the image and publishes it to GHCR.
 
 ---
@@ -258,13 +258,13 @@ after it automatically; nothing is re-timed by hand.
 - Edits are small commands (`moveCue`, `insertPause`, `setDuration`, …). The server applies
   them to the HTML with a **format-preserving rewrite**: only the touched attribute or
   narration text changes; the rest of the file stays byte-for-byte as uploaded.
-- Each save keeps a snapshot (`.slidesync/history/`), restorable in the editor. Re-uploads
+- Each save keeps a snapshot (`.eumolpus/history/`), restorable in the editor. Re-uploads
   appear there as versions too.
 
 ---
 
 ## 6. Runtime and rendering
-- **`slidesync-runtime.js`:** injected by SlideSync (the user's HTML doesn't need to include
+- **`eumolpus-runtime.js`:** injected by Eumolpus (the user's HTML doesn't need to include
   it).
   - It lays the slides out on the stage and hides elements until their cues.
   - It drives all enter and exit animations (Web Animations API) plus the lesson's own CSS
@@ -294,9 +294,9 @@ after it automatically; nothing is re-timed by hand.
 ---
 
 ## 9. What gets removed from the current code
-- **PowerPoint and its timing model:** `slidesync/powerpoint.py`, `deck.py`,
+- **PowerPoint and its timing model:** `eumolpus/powerpoint.py`, `deck.py`,
   `timing.schedule`, `pywin32`, `python-pptx`.
-- **The Windows app and installer:** tkinter `gui.py`, `install.py`, `SlideSync.pyw`,
+- **The Windows app and installer:** tkinter `gui.py`, `install.py`, `Eumolpus.pyw`,
   `portable.py`, `tools/bundle.py`, `.github/workflows/bundle.yml`,
   `tests/test_install.py`. The installer parts were uncommitted work from yesterday.
 - **The old Copilot and example files:**

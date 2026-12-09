@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from slidesync.project import Project
-from slidesync.render import RenderOptions, RenderResult, render
-from slidesync.server.app import PREVIEW_BRIDGE, create_app, with_bridge
-from slidesync.tts import FakeEngine
+from eumolpus.project import Project
+from eumolpus.render import RenderOptions, RenderResult, render
+from eumolpus.server.app import PREVIEW_BRIDGE, create_app, with_bridge
+from eumolpus.tts import FakeEngine
 
 from conftest import ROOT, lesson_html
 from test_api import PNG, wait_narrated
@@ -29,7 +29,7 @@ HTML = lesson_html(
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr("slidesync.server.app.snapshot", lambda *a, **k: None)
+    monkeypatch.setattr("eumolpus.server.app.snapshot", lambda *a, **k: None)
 
     def fake_snapshots(project, timeline, shots, width=640):
         for _, target in shots:
@@ -37,7 +37,7 @@ def client(tmp_path, monkeypatch):
             target.write_bytes(PNG)
         return [t for _, t in shots]
 
-    monkeypatch.setattr("slidesync.server.app.snapshots", fake_snapshots)
+    monkeypatch.setattr("eumolpus.server.app.snapshots", fake_snapshots)
     with TestClient(create_app(tmp_path / "home", FakeEngine())) as c:
         yield c
 
@@ -68,7 +68,7 @@ def test_render_api_takes_the_subtitle_form(client, monkeypatch):
             res.files[kind].write_bytes(PNG)
         return res
 
-    monkeypatch.setattr("slidesync.server.app.render", fake_render)
+    monkeypatch.setattr("eumolpus.server.app.render", fake_render)
     lid = new_lesson(client)
     assert client.post(f"/api/lessons/{lid}/render", json={"subtitles": "loud"}).status_code == 400
     assert client.post(f"/api/lessons/{lid}/render", json={"subtitles": ["spoken"]}).status_code == 400
@@ -101,7 +101,7 @@ def test_spoken_subtitles_do_not_render_the_video_again(tmp_path, chromium):
 
 
 def test_cli_render_has_a_subtitles_option(tmp_path, monkeypatch):
-    from slidesync import cli
+    from eumolpus import cli
 
     seen = {}
 
@@ -109,8 +109,8 @@ def test_cli_render_has_a_subtitles_option(tmp_path, monkeypatch):
         seen["subtitles"] = opts.subtitles
         return RenderResult()
 
-    monkeypatch.setattr("slidesync.render.render", fake_render)
-    monkeypatch.setenv("SLIDESYNC_FAKE_TTS", "1")
+    monkeypatch.setattr("eumolpus.render.render", fake_render)
+    monkeypatch.setenv("EUMOLPUS_FAKE_TTS", "1")
     (tmp_path / "lesson.html").write_text(HTML, encoding="utf-8")
     assert cli.main(["render", str(tmp_path / "lesson.html"), "--subtitles", "spoken", "-o", str(tmp_path / "o")]) == 0
     assert seen == {"subtitles": "spoken"}
@@ -151,9 +151,9 @@ const f = document.createElement('iframe');
 f.sandbox = 'allow-scripts';
 f.style = 'width:1920px;height:1080px;border:0;transform:scale(.5);transform-origin:0 0';
 f.src = '%s';
-f.onload = () => f.contentWindow.postMessage({ slidesync: 1, type: 'init', t: %s, key: null }, '*');
+f.onload = () => f.contentWindow.postMessage({ eumolpus: 1, type: 'init', t: %s, key: null }, '*');
 document.body.append(f);
-window.post = (m) => f.contentWindow.postMessage({ slidesync: 1, ...m }, '*');
+window.post = (m) => f.contentWindow.postMessage({ eumolpus: 1, ...m }, '*');
 </script></body>"""
 
 
@@ -163,8 +163,8 @@ def test_preview_bridge_in_a_real_browser(tmp_path, monkeypatch, chromium):
     import uvicorn
     from playwright.sync_api import sync_playwright
 
-    monkeypatch.setattr("slidesync.server.app.snapshots", lambda project, timeline, shots, width=640: [])
-    monkeypatch.setattr("slidesync.server.app.snapshot", lambda *a, **k: None)
+    monkeypatch.setattr("eumolpus.server.app.snapshots", lambda project, timeline, shots, width=640: [])
+    monkeypatch.setattr("eumolpus.server.app.snapshot", lambda *a, **k: None)
     port = _free_port()
     server = uvicorn.Server(uvicorn.Config(create_app(tmp_path / "home", FakeEngine()), host="127.0.0.1", port=port,
                                            log_level="warning"))
@@ -228,7 +228,7 @@ def test_preview_bridge_in_a_real_browser(tmp_path, monkeypatch, chromium):
 
             # A message from anywhere but the parent at the Studio origin is ignored.
             n = page.evaluate("window.got.length")
-            frame.evaluate("window.postMessage({ slidesync: 1, type: 'highlight', key: 0 }, '*')")
+            frame.evaluate("window.postMessage({ eumolpus: 1, type: 'highlight', key: 0 }, '*')")
             page.wait_for_timeout(300)
             assert page.evaluate("window.got.length") == n
             browser.close()

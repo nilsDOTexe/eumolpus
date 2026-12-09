@@ -1,4 +1,4 @@
-/* SlideSync Studio, "Paper": warm light surfaces, floating cards, black ink buttons, one emerald accent.
+/* Eumolpus Studio, "Paper": warm light surfaces, floating cards, black ink buttons, one emerald accent.
    Dark mode follows the system unless the user picks one (html[data-theme]). Lesson slides keep their own look. */
 
 @font-face { font-family: "Geist"; src: url("./fonts/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }

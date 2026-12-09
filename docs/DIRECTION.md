@@ -177,6 +177,7 @@ effect backwards and takes 65 % of the entrance length; `data-ease-out` changes 
 | Transition | Use for |
 |---|---|
 | `fade` | The whole lesson: `<html data-transition="fade">` |
+| `morph` | Magic Move: elements sharing `data-morph-id="name"` across consecutive slides glide and resize smoothly from old to new position (good for carrying a hero card, diagram or title into the next slide) |
 | `dip` | The first slide of a chapter (with `data-lead-in="1"` so the voice starts after the black) |
 | `push-left` | A slide that continues the previous one (same subject, next part); `push-right` to go back |
 | `push-up`, `push-down` | Rarely: a vertical sequence (levels of a hierarchy) |
@@ -185,6 +186,10 @@ effect backwards and takes 65 % of the entrance length; `data-ease-out` changes 
 | `none` | A deliberate hard cut |
 
 Never more than three kinds in one lesson.
+
+### Ambient motion (`data-ambient`)
+
+Use `data-ambient` sparingly (at most one element per slide) to keep a hero photo, background art or standalone diagram gently alive while the voice speaks: `ken-burns` (slow zoom-in with slight drift), `zoom-in`, `zoom-out`, `pan-left`, `pan-right`, or `float` (gentle vertical bob). Avoid putting ambient motion on body text or busy multi-step layouts.
 
 ### Voice
 
@@ -231,7 +236,7 @@ treatment and visual design don't.
   paragraphs (`-p1`, `-p2` …), table rows (`-r1` …) and chart series (`-s1` …) have their own ids, so a point,
   a row or a data series can come in on its own `[click]`. Elements of the slide layout (logo, footer, page
   number, background shapes) are there from the start; leave them alone.
-- **Start from the deck's animations.** The conversion report lists them per slide with the nearest SlideSync
+- **Start from the deck's animations.** The conversion report lists them per slide with the nearest Eumolpus
   effect ("fly in from bottom ≈ slide-up"). Keep their order unless it fights the narration, and settle them on
   one kind of motion per slide.
 - **Motion that keeps the design:** `fade`, `slide-up` (and the other directions), `wipe`, `blur-up`, `zoom` and

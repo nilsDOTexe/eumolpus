@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from conftest import ROOT, lesson_html
 
-from slidesync.check import EASE_NAMES, EFFECT_NAMES, EMPHASIS_NAMES, MARK_NAMES, TRANSITION_NAMES, check_file
-from slidesync.lesson import parse_lesson, read_lesson
-from slidesync.narration import CUE_KINDS, Cue, parse_narration
-from slidesync.review import estimate, family, review, storyboard
-from slidesync.tts import EstimateEngine
+from eumolpus.check import EASE_NAMES, EFFECT_NAMES, EMPHASIS_NAMES, MARK_NAMES, TRANSITION_NAMES, check_file
+from eumolpus.lesson import parse_lesson, read_lesson
+from eumolpus.narration import CUE_KINDS, Cue, parse_narration
+from eumolpus.review import estimate, family, review, storyboard
+from eumolpus.tts import EstimateEngine
 
 PATTERNS = ROOT / "examples" / "patterns" / "lesson.html"
 DIRECTION = ROOT / "docs" / "DIRECTION.md"
@@ -68,7 +68,8 @@ def test_direction_explains_every_name_and_attribute():
     for kind in CUE_KINDS:
         assert re.search(r"\[/?" + re.escape(kind) + r"[\] ]", text), kind
     fmt = (ROOT / "docs" / "FORMAT.md").read_text(encoding="utf-8")
-    settings = {"data-slide", "data-narration", "data-size", "data-decimal", "data-transition-duration"}
+    settings = {"data-slide", "data-narration", "data-size", "data-decimal", "data-transition-duration",
+                "data-fps", "data-skip"}
     missing = set(re.findall(r"data-[a-z-]+", fmt)) - set(re.findall(r"data-[a-z-]+", text)) - settings
     assert missing == set()
 
@@ -183,7 +184,7 @@ def test_title_slide_without_motion_gets_a_tip():
 
 
 def test_cli_review(tmp_path, capsys):
-    from slidesync.cli import main
+    from eumolpus.cli import main
 
     assert main(["review", str(PATTERNS), "--estimate", "--storyboard"]) == 0
     out = capsys.readouterr().out
@@ -193,7 +194,7 @@ def test_cli_review(tmp_path, capsys):
 # --- preview --------------------------------------------------------------------------------------
 
 def test_preview_plan_takes_a_frame_after_each_step_settles(patterns):
-    from slidesync.preview import plan
+    from eumolpus.preview import plan
 
     _, tl = patterns
     shots = plan(tl, ROOT / "unused")
@@ -205,9 +206,9 @@ def test_preview_plan_takes_a_frame_after_each_step_settles(patterns):
 
 
 def _preview(tmp_path, driver, monkeypatch):
-    from slidesync.preview import preview
+    from eumolpus.preview import preview
 
-    monkeypatch.setenv("SLIDESYNC_PREVIEW_DRIVER", driver)
+    monkeypatch.setenv("EUMOLPUS_PREVIEW_DRIVER", driver)
     lesson = read_lesson(PATTERNS)
     tl = estimate(lesson)
     return preview(lesson, tl, PATTERNS.parent, tmp_path / "preview", width=480, per_slide=2)
@@ -246,9 +247,9 @@ def test_preview_node_driver_gives_the_same_frames(tmp_path, chromium, monkeypat
 
 def test_preview_reports_layout_problems(tmp_path, chromium, monkeypatch):
     pytest.importorskip("PIL")
-    from slidesync.preview import preview
+    from eumolpus.preview import preview
 
-    monkeypatch.setenv("SLIDESYNC_PREVIEW_DRIVER", "python")
+    monkeypatch.setenv("EUMOLPUS_PREVIEW_DRIVER", "python")
     html = lesson_html('<h1 style="position:absolute; left:1700px; top:40px; white-space:nowrap">'
                        'A title that runs off the slide</h1><aside data-narration>Hi.</aside>')
     (tmp_path / "l.html").write_text(html)
@@ -258,14 +259,14 @@ def test_preview_reports_layout_problems(tmp_path, chromium, monkeypatch):
 
 
 def test_preview_unavailable_without_a_browser(tmp_path, monkeypatch):
-    from slidesync import preview as pv
+    from eumolpus import preview as pv
 
     def nope(job, runtime_dir):
         raise pv.PreviewUnavailable("no browser")
 
     monkeypatch.setattr(pv, "_python", nope)
     monkeypatch.setattr(pv, "_node", nope)
-    monkeypatch.delenv("SLIDESYNC_PREVIEW_DRIVER", raising=False)
+    monkeypatch.delenv("EUMOLPUS_PREVIEW_DRIVER", raising=False)
     lesson = read_lesson(PATTERNS)
     with pytest.raises(pv.PreviewUnavailable, match="python: no browser; node: no browser"):
         pv.preview(lesson, estimate(lesson), PATTERNS.parent, tmp_path / "p")

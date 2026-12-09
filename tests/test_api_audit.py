@@ -9,11 +9,11 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from slidesync.project import read_lexicon, write_lexicon
-from slidesync.server import library
-from slidesync.server.app import create_app
-from slidesync.server.library import LibraryError, read_upload, slugify
-from slidesync.tts import FakeEngine
+from eumolpus.project import read_lexicon, write_lexicon
+from eumolpus.server import library
+from eumolpus.server.app import create_app
+from eumolpus.server.library import LibraryError, read_upload, slugify
+from eumolpus.tts import FakeEngine
 
 from conftest import lesson_html
 from test_api import PNG, wait_narrated
@@ -33,7 +33,7 @@ class Flaky(FakeEngine):
 
 @pytest.fixture
 def make_client(tmp_path, monkeypatch):
-    monkeypatch.setattr("slidesync.server.app.snapshot", lambda *a, **k: None)
+    monkeypatch.setattr("eumolpus.server.app.snapshot", lambda *a, **k: None)
 
     def fake_snapshots(project, timeline, shots, width=640):
         for _, target in shots:
@@ -41,7 +41,7 @@ def make_client(tmp_path, monkeypatch):
             target.write_bytes(PNG)
         return [t for _, t in shots]
 
-    monkeypatch.setattr("slidesync.server.app.snapshots", fake_snapshots)
+    monkeypatch.setattr("eumolpus.server.app.snapshots", fake_snapshots)
     clients = []
 
     def make(engine=None, home=None):
@@ -257,7 +257,7 @@ def test_stale_staged_uploads_are_cleaned(make_client, tmp_path):
     c = make_client(home=home)
     lid, _ = new_lesson(c)
     U = f"/api/lessons/{lid}"
-    inc = home / "lessons" / lid / ".slidesync" / "incoming"
+    inc = home / "lessons" / lid / ".eumolpus" / "incoming"
     toks = [c.post(U + "/upload", files={"file": ("l.html", HTML.encode())}).json()["token"] for _ in range(2)]
     assert len(list(inc.iterdir())) == 2
     old = time.time() - 7200
@@ -364,7 +364,7 @@ def test_lexicon_api_accepts_equals_and_speaks_it(make_client):
     r = c.put(f"/api/lexicon?lesson={lid}", json={"entries": {"E=mc²": "energy formula", "a = b": "x"}})
     assert r.status_code == 200, r.text
     assert c.get(f"/api/lexicon?lesson={lid}").json()["entries"] == {"E=mc²": "energy formula", "a = b": "x"}
-    from slidesync.timeline import apply_lexicon
+    from eumolpus.timeline import apply_lexicon
 
     assert apply_lexicon("So E=mc² holds.", {"E=mc²": "energy formula"})[0] == "So energy formula holds."
 

@@ -139,8 +139,8 @@ export function Editor({ id }: { id: string }) {
   useEffect(() => { clock.setAudio(audio.current); }, [clock, tl?.inputs]);
 
   useEffect(() => {
-    if (state) document.title = `${state.meta.title} · SlideSync Studio`;
-    return () => { document.title = 'SlideSync Studio'; };
+    if (state) document.title = `${state.meta.title} · Eumolpus Studio`;
+    return () => { document.title = 'Eumolpus Studio'; };
   }, [state?.meta.title]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useServerEvents((e) => {

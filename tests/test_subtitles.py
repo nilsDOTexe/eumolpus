@@ -1,4 +1,4 @@
-from slidesync.subtitles import cues, to_srt, to_vtt
+from eumolpus.subtitles import cues, to_srt, to_vtt
 
 
 def w(text, start, p=False):
@@ -75,7 +75,7 @@ def test_long_cues_are_split_and_wrapped_outside_quotes():
     words = ws("one two three four five six seven eight nine ten eleven twelve", 0, 0.8)
     c = cues({"slides": [{"words": words}]})
     assert all(b - a <= 7.5 for a, b, _ in c) and len(c) == 2
-    from slidesync.subtitles import _wrap
+    from eumolpus.subtitles import _wrap
     text = 'Because "the host knows" where the car is, and that changes all the odds.'
     assert '\n"' not in _wrap(text) and '"\n' not in _wrap(text.replace('"the', '" the'))
 
@@ -101,8 +101,8 @@ def test_spoken_subtitles_keep_the_cues_and_their_times():
 
 def test_spoken_subtitles_from_a_real_timeline(tmp_path):
     from conftest import lesson_html
-    from slidesync.project import Project
-    from slidesync.tts import FakeEngine
+    from eumolpus.project import Project
+    from eumolpus.tts import FakeEngine
 
     (tmp_path / "lesson.html").write_text(lesson_html(
         "<aside data-narration>Switching wins 1/3 of the time, and x² grows for [Kokoro](/kˈOkəɹO/).</aside>"),

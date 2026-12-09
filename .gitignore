@@ -3,11 +3,12 @@ __pycache__/
 *.egg-info/
 *_video/
 .pytest_cache/
-.slidesync/
+.eumolpus/
 /data/*
 !/data/.gitkeep
 /fonts/*
 !/fonts/.gitkeep
+build/
 dist/
 node_modules/
-slidesync/server/static/
+eumolpus/server/static/

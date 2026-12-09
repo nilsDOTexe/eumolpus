@@ -95,7 +95,7 @@ export function Seg<T extends string | number>({ value, options, onChange, class
 
 // --- theme: light / dark, following the system until the user picks one ---------------------------
 type Theme = 'light' | 'dark';
-const THEME_KEY = 'slidesync.theme';
+const THEME_KEY = 'eumolpus.theme';
 const themeListeners = new Set<() => void>();
 const dark = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 

@@ -5,8 +5,8 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from slidesync.server.app import create_app
-from slidesync.tts import FakeEngine
+from eumolpus.server.app import create_app
+from eumolpus.tts import FakeEngine
 
 from conftest import EXAMPLE, lesson_html
 
@@ -16,7 +16,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     # Thumbnails need a browser; the API tests don't. Slide pictures are written as tiny fake PNGs.
-    monkeypatch.setattr("slidesync.server.app.snapshot", lambda *a, **k: None)
+    monkeypatch.setattr("eumolpus.server.app.snapshot", lambda *a, **k: None)
 
     def fake_snapshots(project, timeline, shots, width=640):
         for _, target in shots:
@@ -24,7 +24,7 @@ def client(tmp_path, monkeypatch):
             target.write_bytes(PNG)
         return [t for _, t in shots]
 
-    monkeypatch.setattr("slidesync.server.app.snapshots", fake_snapshots)
+    monkeypatch.setattr("eumolpus.server.app.snapshots", fake_snapshots)
     app = create_app(tmp_path / "home", FakeEngine())
     with TestClient(app) as c:
         yield c
@@ -43,7 +43,7 @@ def example_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         for f in EXAMPLE.rglob("*"):
-            if f.is_file() and ".slidesync" not in f.parts:
+            if f.is_file() and ".eumolpus" not in f.parts:
                 z.write(f, "Forklift/" + f.relative_to(EXAMPLE).as_posix())
         z.writestr("__MACOSX/._lesson.html", b"junk")
     return buf.getvalue()
@@ -92,7 +92,7 @@ def test_import_edit_undo_and_reupload(client):
     assert "Hello and welcome" in c.get(f"/api/lessons/{lid}/download").text
 
     z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/lessons/{lid}/download?zip=1").content))
-    assert "lesson.html" in z.namelist() and not any(n.startswith(".slidesync") for n in z.namelist())
+    assert "lesson.html" in z.namelist() and not any(n.startswith(".eumolpus") for n in z.namelist())
 
 
 def test_preview_page_is_sandboxed(client):
@@ -105,7 +105,7 @@ def test_preview_page_is_sandboxed(client):
     assert "script-src 'nonce-" in csp
     assert 'data-ss-slide="0"' in r.text and 'data-ss-el="0"' in r.text
     assert c.get("/_ss/runtime.js").status_code == 200
-    assert c.get(f"/lessons/{lid}/view/.slidesync/timeline.json").status_code == 404
+    assert c.get(f"/lessons/{lid}/view/.eumolpus/timeline.json").status_code == 404
     assert c.get(f"/lessons/{lid}/view/%2e%2e/%2e%2e/settings.json").status_code == 404
 
 
@@ -192,7 +192,7 @@ def test_slide_pictures_follow_visual_changes_only(client):
 
 
 def test_visual_key_ignores_narration_and_timing():
-    from slidesync.server.app import visual_key
+    from eumolpus.server.app import visual_key
 
     a = '<section data-slide data-lead-in="1"><h1 data-enter="fade">Hi</h1><aside data-narration>Hello [click] there.</aside></section>'
     b = '<section data-slide data-lead-in="2.5"><h1 data-enter="zoom" data-duration="0.4">Hi</h1><aside data-narration>Hi [pause 1] you.</aside></section>'
@@ -231,7 +231,7 @@ def test_narration_does_not_wait_behind_a_render(client, monkeypatch):
         gate.wait(10)
         raise RuntimeError("stopped by the test")
 
-    monkeypatch.setattr("slidesync.server.app.render", slow_render)
+    monkeypatch.setattr("eumolpus.server.app.render", slow_render)
     c = client
     src = lesson_html("<h1>One</h1><aside data-narration>First slide.</aside>")
     lid = c.post("/api/lessons", files={"file": ("p.html", src.encode(), "text/html")}).json()["id"]

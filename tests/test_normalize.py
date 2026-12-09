@@ -3,10 +3,10 @@ warnings, the speaking rate in spoken words, and the Words tab's symbol terms.""
 
 import pytest
 
-from slidesync.check import check_source, speech_issues, timing_issues
-from slidesync.lesson import parse_lesson
-from slidesync.normalize import cardinal, find_issues, ordinal, spoken, spoken_words
-from slidesync.terms import find_terms, looks_english
+from eumolpus.check import check_source, speech_issues, timing_issues
+from eumolpus.lesson import parse_lesson
+from eumolpus.normalize import cardinal, find_issues, ordinal, spoken, spoken_words
+from eumolpus.terms import find_terms, looks_english
 
 from conftest import lesson_html
 

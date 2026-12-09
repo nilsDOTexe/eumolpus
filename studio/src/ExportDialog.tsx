@@ -6,7 +6,7 @@ import { Button, Icon, Modal, toast } from './ui';
 
 /**
  * Take the current version back to Copilot: the HTML (with every Studio edit) and a message that
- * tells Copilot to continue from this file and fix what SlideSync found.
+ * tells Copilot to continue from this file and fix what Eumolpus found.
  */
 export function ExportDialog({ id, state, layout, notes = [], onClose }: {
   id: string; state: LessonState; layout: LayoutIssue[]; notes?: ReviewNote[]; onClose: () => void;
@@ -21,7 +21,7 @@ export function ExportDialog({ id, state, layout, notes = [], onClose }: {
     const where = (i: { slide: number | null; line?: number | null }) =>
       [i.slide ? `Slide ${i.slide}` : null, i.line ? `line ${i.line}` : null].filter(Boolean).join(', ');
     for (const i of state.issues as Issue[]) {
-      if (i.kind === 'terms') continue; // pronunciation is decided in SlideSync, not in the HTML
+      if (i.kind === 'terms') continue; // pronunciation is decided in Eumolpus, not in the HTML
       list.push(`- ${i.level === 'error' ? 'ERROR' : 'Warning'}${where(i) ? ` (${where(i)})` : ''}: ${i.message}`);
     }
     for (const l of layout) {
@@ -35,8 +35,8 @@ export function ExportDialog({ id, state, layout, notes = [], onClose }: {
     : '';
 
   const message = [
-    `Here is the current version of my SlideSync lesson (${file}). I changed it in SlideSync Studio, so use this file as the starting point, not an earlier version from this chat. Keep everything SlideSync added in the parts you don't change: cue offsets like [click +0.3], [pause], [voice], [mark], data-duration, data-delay, data-lead-in, data-tail, data-transition, data-mark, data-ambient, data-morph-id and data-fps.`,
-    problems.length ? `\nSlideSync found these problems. Please fix them:\n${problems.join('\n')}` : '',
+    `Here is the current version of my Eumolpus lesson (${file}). I changed it in Eumolpus Studio, so use this file as the starting point, not an earlier version from this chat. Keep everything Eumolpus added in the parts you don't change: cue offsets like [click +0.3], [pause], [voice], [mark], data-duration, data-delay, data-lead-in, data-tail, data-transition, data-mark, data-ambient, data-morph-id and data-fps.`,
+    problems.length ? `\nEumolpus found these problems. Please fix them:\n${problems.join('\n')}` : '',
     notesBlock,
     request.trim() ? `\nPlease change this:\n${request.trim()}` : '',
     '\nCheck the lesson with the checker and give me the new file.',

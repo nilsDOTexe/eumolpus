@@ -1,6 +1,6 @@
 # Copilot agent: "Lesson Writer"
 
-A Microsoft 365 Copilot agent, built in **Agent Builder**, that writes SlideSync lessons: one HTML
+A Microsoft 365 Copilot agent, built in **Agent Builder**, that writes Eumolpus lessons: one HTML
 file with the slides, their design and the narration. It works from a topic or a document, in
 your company's design if you give it one, or from your PowerPoint, which it recreates exactly and
 only brings to life. Everything here works in Agent Builder; you don't need Copilot Studio.
@@ -12,7 +12,7 @@ only brings to life. Everything here works in Agent Builder; you don't need Copi
   library of 17 directed slide patterns ([patterns](../examples/patterns/lesson.html): title,
   agenda, big number, chart, process, things moving into place, comparison, problem and fix, key
   message, diagram with a camera, change of shape, formula, warning, journey, timeline, quote,
-  summary). Together they use every effect, easing, mark, camera move and cue SlideSync has.
+  summary). Together they use every effect, easing, mark, camera move and cue Eumolpus has.
 - **Storyboard first.** You approve a table with a pattern, what the viewer sees and how it moves,
   and the narration for every slide before it writes the HTML.
 - **Reviews its own work.** The skill's script estimates the length without a voice (about ±10 %
@@ -41,8 +41,8 @@ For the best result, attach:
   slide next to PowerPoint's own picture of it and tells you where they differ.
 - **Your company fonts** as .ttf or .otf files, if the deck uses fonts that aren't on every computer.
   Without them, the agent tells you which fonts it had to replace. Arial, Calibri, Cambria, Times New
-  Roman and Courier New need nothing: SlideSync has fonts with the same widths, so lines break as in
-  PowerPoint. For a font in every lesson, put its files in SlideSync's `fonts` folder instead (see the
+  Roman and Courier New need nothing: Eumolpus has fonts with the same widths, so lines break as in
+  PowerPoint. For a font in every lesson, put its files in Eumolpus's `fonts` folder instead (see the
   main README).
 
 What doesn't come across exactly, and the agent says so when a deck has it: charts are redrawn
@@ -54,10 +54,10 @@ treemap, …). Video and audio on slides aren't played.
 
 - **One skill** ([about skills](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/agent-builder-add-skills)):
   a zip with instructions, the guide, the format reference, the patterns, a complete example
-  lesson and SlideSync's own checker, review and preview, which run in Copilot's code interpreter.
+  lesson and Eumolpus's own checker, review and preview, which run in Copilot's code interpreter.
 - **Checked before delivery.** Copilot runs the checker until it prints `CHECK OK`, so the lesson
-  that reaches SlideSync is valid: one `[click]` per step, existing ids, no external files.
-- **Timing tweaks survive.** When you upload a lesson that you adjusted in SlideSync Studio,
+  that reaches Eumolpus is valid: one `[click]` per step, existing ids, no external files.
+- **Timing tweaks survive.** When you upload a lesson that you adjusted in Eumolpus Studio,
   Copilot edits that file and keeps your moved cues, pauses and durations.
 
 ## What's in this folder
@@ -65,9 +65,9 @@ treemap, …). Video and audio on slides aren't played.
 | File | What it is for |
 |---|---|
 | [agent-builder-prompt.md](agent-builder-prompt.md) | Prompt for Agent Builder that creates the agent |
-| `upload/slidesync-lesson.zip` | The skill to upload |
+| `upload/eumolpus-lesson.zip` | The skill to upload |
 | [agent-instructions.txt](agent-instructions.txt) | The agent's instructions (also inside the prompt) |
-| `skills/`, `make_skills.py` | Sources of the skill; `make_skills.py` builds the zip (it adds the checker, review and preview from `slidesync/`, `docs/FORMAT.md`, `docs/DIRECTION.md`, the patterns and the example) and refuses files Agent Builder wouldn't take |
+| `skills/`, `make_skills.py` | Sources of the skill; `make_skills.py` builds the zip (it adds the checker, review and preview from `eumolpus/`, `docs/FORMAT.md`, `docs/DIRECTION.md`, the patterns and the example) and refuses files Agent Builder wouldn't take |
 
 ## Setup (once, about 5 minutes)
 
@@ -76,11 +76,11 @@ treemap, …). Video and audio on slides aren't played.
    (everything between the two lines) into the **Message Agent Builder** box and send it.
 2. On the **Configure** tab, check that the instructions match
    [agent-instructions.txt](agent-instructions.txt) and that **Code interpreter** is on.
-3. Under **Skills** → **Add**, upload `upload/slidesync-lesson.zip`.
+3. Under **Skills** → **Add**, upload `upload/eumolpus-lesson.zip`.
 4. In the **Try it** pane, ask: *"Create a 2-minute lesson on washing your hands."* Approve the
    storyboard; you should get a `lesson.zip` or `lesson.html` after a `CHECK OK`. Then select **Create**.
 
-**Updating an existing agent:** upload the new `upload/slidesync-lesson.zip` under **Skills**
+**Updating an existing agent:** upload the new `upload/eumolpus-lesson.zip` under **Skills**
 (replace the old one) and paste the new [agent-instructions.txt](agent-instructions.txt) into the
 instructions on the **Configure** tab.
 
@@ -92,7 +92,7 @@ instructions on the **Configure** tab.
 2. Approve or change the storyboard: one row per slide with its pattern, what appears and how,
    and the narration in one line.
 3. Download the lesson right away (Copilot keeps generated files only for the chat session).
-4. In SlideSync Studio, drop it into the library. To replace a lesson, drop the new file on the
+4. In Eumolpus Studio, drop it into the library. To replace a lesson, drop the new file on the
    lesson's **Upload** button; Studio shows what changed before it applies it.
 
 To change a lesson after timing it in Studio: download the HTML from Studio (**HTML** button),
@@ -103,7 +103,7 @@ lesson and improves its pacing, motion and slide designs.
 
 | Problem | Fix |
 |---|---|
-| The agent doesn't use the skill | Check the skill is listed under **Skills** on the Configure tab and that the code interpreter is on. Ask: "Use the slidesync-lesson skill." |
+| The agent doesn't use the skill | Check the skill is listed under **Skills** on the Configure tab and that the code interpreter is on. Ask: "Use the eumolpus-lesson skill." |
 | "CHECK FAILED" again and again | Ask the agent to show the checker output and fix the first error only, then check again. |
 | Studio shows red errors | Download the HTML, attach it in the chat and say "Check this lesson and fix the errors." |
 | External image or font warnings | Ask the agent to draw the picture as inline SVG, or put the file in the zip. |

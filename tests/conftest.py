@@ -18,7 +18,7 @@ def lesson_html(*slides: str, head: str = "", attrs: str = "") -> str:
 def example(tmp_path) -> Path:
     """A copy of the example lesson folder."""
     d = tmp_path / "lesson"
-    shutil.copytree(EXAMPLE, d, ignore=shutil.ignore_patterns(".slidesync"))
+    shutil.copytree(EXAMPLE, d, ignore=shutil.ignore_patterns(".eumolpus"))
     return d
 
 
