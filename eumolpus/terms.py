@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Optional
 
 from . import normalize
@@ -162,22 +162,41 @@ def is_acronym(w: str, lex=None) -> bool:
 _lexicons: dict[bool, object] = {}
 _g2ps: dict[bool, object] = {}
 _lock = threading.Lock()
+G2P_LOCK = threading.RLock()
+_phoneme_cache: dict[tuple[int, str], Optional[str]] = {}
+_terms_cache: dict[tuple, list[Term]] = {}
+_desc_cache: dict[tuple, tuple[Optional[str], Optional[str], Optional[str], Optional[str]]] = {}
 
 
 def _is_british(voice: Optional[str]) -> bool:
     return bool(voice and voice.strip().lower().startswith("b"))
 
 
+def register_g2p(british: bool, instance) -> None:
+    """Share an already-initialized misaki English G2P instance (e.g. from KokoroEngine)."""
+    if instance is None:
+        return
+    with _lock:
+        if british not in _g2ps or not _g2ps[british]:
+            _g2ps[british] = instance
+        if british not in _lexicons and getattr(instance, "lexicon", None) is not None:
+            _lexicons[british] = instance.lexicon
+
+
 def dictionary(british: bool = False):
     """misaki's English dictionary (gold and silver words), or None without misaki."""
     with _lock:
         if british not in _lexicons:
-            try:
-                from misaki import en
+            existing = _g2ps.get(british)
+            if existing and getattr(existing, "lexicon", None) is not None:
+                _lexicons[british] = existing.lexicon
+            else:
+                try:
+                    from misaki import en
 
-                _lexicons[british] = en.Lexicon(british=british)
-            except Exception:  # noqa: BLE001 - no misaki (tests, Copilot skill): no name detection
-                _lexicons[british] = False
+                    _lexicons[british] = en.Lexicon(british=british)
+                except Exception:  # noqa: BLE001 - no misaki (tests, Copilot skill): no name detection
+                    _lexicons[british] = False
         return _lexicons[british] or None
 
 
@@ -195,7 +214,10 @@ def g2p(british: bool = False):
                     fallback = espeak.EspeakFallback(british=british)
                 except Exception:  # noqa: BLE001
                     fallback = None
-                _g2ps[british] = en.G2P(trf=False, british=british, fallback=fallback, unk="")
+                inst = en.G2P(trf=False, british=british, fallback=fallback, unk="")
+                _g2ps[british] = inst
+                if british not in _lexicons and getattr(inst, "lexicon", None) is not None:
+                    _lexicons[british] = inst.lexicon
             except Exception:  # noqa: BLE001
                 _g2ps[british] = False
         return _g2ps[british] or None
@@ -356,6 +378,16 @@ def find_terms(lesson: Lesson, *, voice: Optional[str] = None, acronyms_only: bo
     g = None if acronyms_only else g2p(british=british)
     if g is not None and lex is None:
         lex = g.lexicon
+    slide_sig = tuple(
+        (s.number, lesson.narration_raw(s), "," if lesson.setting(s, "decimal", ".") == "," else ".")
+        for s in lesson.slides
+    )
+    cache_key = (id(lex), id(g), acronyms_only, slide_sig)
+    with _lock:
+        cached = _terms_cache.get(cache_key)
+    if cached is not None:
+        return [replace(t, slides=list(t.slides)) for t in cached]
+
     found: dict[str, Term] = {}
     ctx_phonemes: dict[str, str] = {}
 
@@ -477,7 +509,12 @@ def find_terms(lesson: Lesson, *, voice: Optional[str] = None, acronyms_only: bo
             t.phonemes = ctx_phonemes[key]
 
     order = {"acronym": 0, "symbol": 1, "name": 2, "word": 3}
-    return sorted(found.values(), key=lambda t: (order.get(t.kind, 9), t.text.lower()))
+    result = sorted(found.values(), key=lambda t: (order.get(t.kind, 9), t.text.lower()))
+    with _lock:
+        if len(_terms_cache) >= 64:
+            _terms_cache.pop(next(iter(_terms_cache)))
+        _terms_cache[cache_key] = [replace(t, slides=list(t.slides)) for t in result]
+    return result
 
 
 def _scan_g2p(g, lex, text: str, decimal: str, covered: list[tuple[int, int]], abbrev_spans: list[tuple[int, int]],
@@ -489,7 +526,8 @@ def _scan_g2p(g, lex, text: str, decimal: str, covered: list[tuple[int, int]], a
     if not flat:
         return
     try:
-        _, toks = g(flat)
+        with G2P_LOCK:
+            _, toks = g(flat)
     except Exception:  # noqa: BLE001
         return
 
@@ -585,7 +623,8 @@ def _context_phonemes(g, term_text: str, example: str) -> Optional[str]:
     if example:
         flat = re.sub(r"[\s\xa0]+", " ", example).strip()
         try:
-            _, toks = g(flat)
+            with G2P_LOCK:
+                _, toks = g(flat)
             low = term_text.lower()
             for tk in toks:
                 raw = tk.text.strip(".,;:!?\"'“”‘’()[]{}—–")
@@ -608,46 +647,68 @@ def describe(
 ) -> list[Term]:
     """Add how Kokoro says each term in context, the alternatives, and the current pronunciation entry."""
     g = g2p(british=_is_british(voice))
+    lesson_low = {k.lower(): v for k, v in lesson_lex.items()}
+    global_low = {k.lower(): v for k, v in global_lex.items()}
+    gid = id(g) if g is not None else 0
     for t in terms:
-        v = lookup(t.text, lesson_lex)
+        low = t.text.lower()
+        v = lesson_low.get(low)
         if v is not None:
             t.entry = {"scope": "lesson", "value": v}
         else:
-            v = lookup(t.text, global_lex)
+            v = global_low.get(low)
             if v is not None:
                 t.entry = {"scope": "all", "value": v}
         if g is None:
+            continue
+        dkey = (gid, t.kind, t.text, t.example, t.spoken, t.issue, t.phonemes, decimal)
+        with _lock:
+            dc = _desc_cache.get(dkey)
+        if dc is not None:
+            t.phonemes, t.spelled, t.as_word, t.said = dc
             continue
         if t.kind == "symbol":  # how Kokoro says it now: after the math rules
             if t.phonemes is None:
                 norm = normalize.spoken(t.text, decimal=decimal)
                 spoken_text = norm if norm != t.text or t.issue else (t.spoken or norm)
                 t.phonemes = _phonemes(g, spoken_text)
-            continue
-        if t.phonemes is None:
-            t.phonemes = _context_phonemes(g, t.text, t.example)
-        if t.kind == "acronym":
-            t.spelled = _spelled(g, t.text)
-            # Only offer "as a word" when reading it as a word actually sounds different from spelling it out.
-            aw = _phonemes(g, t.text.lower())
-            if aw and t.spelled and _plain(aw) == _plain(t.spelled):
-                aw = None
-            t.as_word = aw
-            if t.spelled and _plain(t.phonemes) == _plain(t.spelled):
-                t.said = "spelled"
-            else:
-                t.said = "word"
         else:
-            t.said = "guess"
+            if t.phonemes is None:
+                t.phonemes = _context_phonemes(g, t.text, t.example)
+            if t.kind == "acronym":
+                t.spelled = _spelled(g, t.text)
+                # Only offer "as a word" when reading it as a word actually sounds different from spelling it out.
+                aw = _phonemes(g, low)
+                if aw and t.spelled and _plain(aw) == _plain(t.spelled):
+                    aw = None
+                t.as_word = aw
+                if t.spelled and _plain(t.phonemes) == _plain(t.spelled):
+                    t.said = "spelled"
+                else:
+                    t.said = "word"
+            else:
+                t.said = "guess"
+        with _lock:
+            if len(_desc_cache) >= 1024:
+                _desc_cache.pop(next(iter(_desc_cache)))
+            _desc_cache[dkey] = (t.phonemes, t.spelled, t.as_word, t.said)
     return terms
 
 
 def _phonemes(g, text: str) -> Optional[str]:
-    try:
-        ps, _ = g(text)
-    except Exception:  # noqa: BLE001
-        return None
-    return ps.strip() or None
+    key = (id(g), text)
+    with G2P_LOCK:
+        if key in _phoneme_cache:
+            return _phoneme_cache[key]
+        try:
+            ps, _ = g(text)
+            res = ps.strip() or None
+        except Exception:  # noqa: BLE001
+            res = None
+        if len(_phoneme_cache) >= 4096:
+            _phoneme_cache.pop(next(iter(_phoneme_cache)))
+        _phoneme_cache[key] = res
+        return res
 
 
 def _plain(ps: Optional[str]) -> str:

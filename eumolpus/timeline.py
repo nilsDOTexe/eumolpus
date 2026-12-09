@@ -7,6 +7,7 @@ the cues and the elements' data attributes. All times in the result are absolute
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from dataclasses import dataclass, field
@@ -97,25 +98,31 @@ def _num(v, default: float, lo: float = 0.0, hi: float = 600.0) -> float:
 
 # --- lexicon --------------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=128)
+def _compiled_lexicon_pattern(words: tuple[str, ...]):
+    alt = "|".join(f"(?-i:{re.escape(w)})" if len(w) == 1 else re.escape(w) for w in words)
+    return re.compile(r"(?<![\w\[])(" + alt + r")(?![\w\]])", re.IGNORECASE)
+
+
 def lexicon_pattern(lexicon: dict[str, str]):
     """Whole-word matches of the lexicon's entries. Entries match any case ("kokoro" fits "Kokoro"),
     except one-letter entries: "A = ay" must not change every article "a"."""
     if not lexicon:
         return None
-    words = sorted(lexicon, key=len, reverse=True)
-    alt = "|".join(f"(?-i:{re.escape(w)})" if len(w) == 1 else re.escape(w) for w in words)
-    return re.compile(r"(?<![\w\[])(" + alt + r")(?![\w\]])", re.IGNORECASE)
+    words = tuple(sorted(lexicon, key=len, reverse=True))
+    return _compiled_lexicon_pattern(words)
 
 
-def speech(text: str, lexicon: dict[str, str], normalize: bool = True, decimal: str = "."):
+def speech(text: str, lexicon: dict[str, str], normalize: bool = True, decimal: str = ".",
+           _rx=None, _lower=None):
     """What Kokoro is given for `text`: lexicon entries first, then the math/symbol rules (normalize.py)
     on the rest. Returns the spoken text, per spoken character the index of the written character it
     stands for, and the replaced spans `(new_start, new_end, old_start, old_end)`: every Kokoro token
     inside a span belongs to the whole written token ("one third" -> "1/3")."""
     reps: list[tuple[int, int, str]] = []
-    rx = lexicon_pattern(lexicon)
+    rx = lexicon_pattern(lexicon) if _rx is None else _rx
     if rx is not None:
-        lower = {k.lower(): v for k, v in lexicon.items()}
+        lower = {k.lower(): v for k, v in lexicon.items()} if _lower is None else _lower
         for m in rx.finditer(text):
             orig = m.group(0)
             rep = (lexicon.get(orig) or lower[orig.lower()]).strip()
@@ -179,7 +186,8 @@ def trim_silence(audio: np.ndarray, words, sr: int) -> tuple[np.ndarray, float]:
 # --- narration -----------------------------------------------------------------------------
 
 def narrate(narr: Narration, engine: Engine, voice: str, speed: float, lexicon: dict[str, str],
-            settings: Settings, lead_in: float, tail: float, decimal: str = ".") -> SlideAudio:
+            settings: Settings, lead_in: float, tail: float, decimal: str = ".",
+            _lex_rx=None, _lex_lower=None) -> SlideAudio:
     """Speak one slide. Times are seconds from the slide's start. decimal: "," if the lesson writes 1,5."""
     sr = engine.sample_rate
     parts: list[np.ndarray] = [np.zeros(int(round(lead_in * sr)), np.float32)]
@@ -193,12 +201,14 @@ def narrate(narr: Narration, engine: Engine, voice: str, speed: float, lexicon: 
     passages: list[dict] = []
     cur_speed = 1.0
     cur_voice = voice
+    lex_rx = lexicon_pattern(lexicon) if (_lex_rx is None and lexicon) else _lex_rx
+    lex_lower = ({k.lower(): v for k, v in lexicon.items()} if (_lex_lower is None and lexicon) else _lex_lower)
 
     def flush() -> None:
         nonlocal t
         text = "".join(block)
         if text.strip():
-            spoken, cmap, spans = speech(text, lexicon, decimal=decimal)
+            spoken, cmap, spans = speech(text, lexicon, decimal=decimal, _rx=lex_rx, _lower=lex_lower)
             owner = [-1] * len(spoken)  # spoken character -> replaced span it belongs to
             for i, (na, nb, _oa, _ob) in enumerate(spans):
                 owner[na:nb] = [i] * (nb - na)
@@ -698,6 +708,8 @@ def build(lesson: Lesson, engine: Engine, lexicon: dict[str, str] | None = None,
           progress=lambda done, total: None) -> Narrated:
     settings = settings or Settings()
     lexicon = lexicon or {}
+    lex_rx = lexicon_pattern(lexicon)
+    lex_lower = {k.lower(): v for k, v in lexicon.items()} if lexicon else None
     slides, audio = [], []
     t = 0.0
     W, H = lesson.size
@@ -727,7 +739,8 @@ def build(lesson: Lesson, engine: Engine, lexicon: dict[str, str] | None = None,
             narr = parse_narration(raw)
         except NarrationError as e:  # the check report shows it; the slide stays silent meanwhile
             narr, error = Narration(raw, []), str(e)
-        sa = narrate(narr, engine, voice, speed, lexicon, settings, lead_in, tail, decimal)
+        sa = narrate(narr, engine, voice, speed, lexicon, settings, lead_in, tail, decimal,
+                     _lex_rx=lex_rx, _lex_lower=lex_lower)
         transition = transition_of(lesson, slide, sa.duration) if seen_active else None
         seen_active = True
         elements, focus, marks, emphasis, actions = schedule(slide, sa.cues, sa.duration, transition, lesson.source,

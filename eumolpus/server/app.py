@@ -31,7 +31,18 @@ from ..edit import EditError, apply
 from ..lesson import LessonError
 from ..page import build_page, csp, new_nonce, runtime_file
 from ..project import read_lexicon, write_lexicon
-from ..render import RenderError, RenderOptions, lesson_file, referenced_files, render, snapshot, snapshots
+from ..render import (
+    RenderError,
+    RenderOptions,
+    lesson_file,
+    referenced_files,
+    render,
+    snapshot,
+    snapshots,
+    snapshots_multi,
+)
+_ORIG_SNAPSHOT = snapshot
+_ORIG_SNAPSHOTS = snapshots
 from ..terms import describe, find_terms, unreviewed
 from ..timeline import apply_lexicon
 from ..tts import Engine, FakeEngine
@@ -172,16 +183,18 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
 
     def lesson_state(lesson_id: str) -> dict:
         p = project(lesson_id)
+        source = p.source()
         try:
-            lesson = p.lesson()
+            lesson = p.lesson(source)
         except LessonError as e:
             return {"error": str(e)}
+        lexicon = p.lexicon()
         issues = check(lesson, p.folder).to_json()
-        tl = p.cached_timeline(engine)
+        tl = p.cached_timeline(engine, source=source, lexicon=lexicon)
         if tl:
             issues += [i.__dict__ for i in timing_issues(tl)]
         voice = lesson.setting(None, "voice") or lib.settings().voice
-        open_terms = unreviewed(find_terms(lesson, voice=voice, acronyms_only=True), p.lexicon())
+        open_terms = unreviewed(find_terms(lesson, voice=voice, acronyms_only=True), lexicon)
         if open_terms:
             names = ", ".join(t.text for t in open_terms[:6]) + (", …" if len(open_terms) > 6 else "")
             issues.append({"level": "warning", "slide": None, "line": None, "key": None, "kind": "terms",
@@ -193,10 +206,10 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             "staleTimeline": p.last_timeline() if tl is None and live_narrate is not None else None,
             "history": lib.history(lesson_id).can(),
             "narrating": live_narrate,
-            "narrateError": None if tl else narrate_error(lesson_id, p),
+            "narrateError": None if tl else narrate_error(lesson_id, p, source=source, lexicon=lexicon),
             "size": list(lesson.size), "fps": lesson.fps, "voice": lesson.setting(None, "voice"), "speed": lesson.setting(None, "speed"),
             "transition": lesson.setting(None, "transition"),
-            "slideThumbs": slide_thumbs(lesson_id, p, tl),
+            "slideThumbs": slide_thumbs(lesson_id, p, tl, source=source),
             "hasFiles": bool(referenced_files(p.folder, lesson)),
             "transitionDuration": lesson.setting(None, "transition-duration"),
         }
@@ -207,10 +220,10 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         except (OSError, ValueError):
             return {}
 
-    def slide_thumbs(lesson_id: str, p, tl: Optional[dict]) -> Optional[int]:
+    def slide_thumbs(lesson_id: str, p, tl: Optional[dict], source: Optional[str] = None) -> Optional[int]:
         """Version of the slide thumbnails (for cache-busting URLs); starts a job when they are missing or out of date."""
         m = thumbs_manifest(p)
-        if tl and (m.get("key") != visual_key(p.source()) or m.get("count") != len(tl["slides"])):
+        if tl and (m.get("key") != visual_key(p.source() if source is None else source) or m.get("count") != len(tl["slides"])):
             if not (jobs.active(lesson_id, "thumbs") or jobs.active(lesson_id, "narrate")):
                 jobs.submit("thumbs", lesson_id)
         return m.get("version") if m.get("ok") else None
@@ -221,17 +234,28 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         folder = p.state / "slides"
         shots = [(s["start"] + max(s["duration"] - 0.05, 0), folder / f"{i + 1}.png") for i, s in enumerate(tl["slides"])]
         ok = False
-        try:
-            snapshots(p, tl, shots, SLIDE_THUMB_WIDTH)
-            ok = True
-        except Exception as e:  # noqa: BLE001 - missing thumbnails must not fail the job
-            print(f"slide thumbnails failed: {e}")
-        if lesson_thumb:
-            try:
+        if snapshots is _ORIG_SNAPSHOTS and snapshot is _ORIG_SNAPSHOT:
+            groups = [(SLIDE_THUMB_WIDTH, shots)]
+            if lesson_thumb and tl["slides"]:
                 first = tl["slides"][0]
-                snapshot(p, tl, first["start"] + first["duration"] - 0.05, p.state / "thumbnail.png", 640)
-            except Exception as e:  # noqa: BLE001
-                print(f"thumbnail failed: {e}")
+                groups.append((640, [(first["start"] + max(first["duration"] - 0.05, 0), p.state / "thumbnail.png")]))
+            try:
+                snapshots_multi(p, tl, groups)
+                ok = True
+            except Exception as e:  # noqa: BLE001 - missing thumbnails must not fail the job
+                print(f"slide thumbnails failed: {e}")
+        else:
+            try:
+                snapshots(p, tl, shots, SLIDE_THUMB_WIDTH)
+                ok = True
+            except Exception as e:  # noqa: BLE001 - missing thumbnails must not fail the job
+                print(f"slide thumbnails failed: {e}")
+            if lesson_thumb:
+                try:
+                    first = tl["slides"][0]
+                    snapshot(p, tl, first["start"] + first["duration"] - 0.05, p.state / "thumbnail.png", 640)
+                except Exception as e:  # noqa: BLE001
+                    print(f"thumbnail failed: {e}")
         folder.mkdir(parents=True, exist_ok=True)
         atomic_json(folder / "index.json", {"key": key, "count": len(tl["slides"]), "ok": ok, "version": int(time.time() * 1000)})
 
@@ -239,13 +263,15 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     # While it is for the current inputs, GET must not start another job (that would loop forever).
     narrate_errors: dict[str, tuple[str, str]] = {}
 
-    def narrate_error(lesson_id: str, p=None) -> Optional[str]:
+    def narrate_error(lesson_id: str, p=None, source: Optional[str] = None,
+                      lexicon: Optional[dict[str, str]] = None) -> Optional[str]:
         e = narrate_errors.get(lesson_id)
         if not e:
             return None
         p = p or project(lesson_id)
         try:
-            return e[1] if e[0] == p.inputs_hash(p.source(), engine) else None
+            src = p.source() if source is None else source
+            return e[1] if e[0] == p.inputs_hash(src, engine, lexicon=lexicon) else None
         except OSError:
             return None
 
@@ -891,6 +917,8 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
                 shutil.rmtree(st / "tts", ignore_errors=True)
             if "segments" in what:
                 shutil.rmtree(st / "segments", ignore_errors=True)
+                shutil.rmtree(st / "audio", ignore_errors=True)
+                (st / "layout-issues.json").unlink(missing_ok=True)
         return await run_in_threadpool(_usage)
 
     # --- preview -------------------------------------------------------------------------------

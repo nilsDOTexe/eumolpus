@@ -128,7 +128,10 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
   // --- view tracking, fitting, zoom ------------------------------------------------------------
   const onScroll = () => {
     const el = scroller.current;
-    if (el) setView({ left: el.scrollLeft, width: el.clientWidth - LABEL_W });
+    if (!el) return;
+    const left = el.scrollLeft;
+    const w = el.clientWidth - LABEL_W;
+    setView((prev) => (prev.left === left && prev.width === w ? prev : { left, width: w }));
   };
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -213,33 +216,74 @@ export function Timeline({ tl, peaks, clock, selection, onSelect, onEdit, css, s
   }, [t, playing, X]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // --- waveform ----------------------------------------------------------------------------------
+  // Precompute normalized bar peaks per visible pixel only when peaks, scroll viewport or zoom changes.
+  const waveBars = useMemo(() => {
+    const w = Math.max(0, Math.ceil(view.width));
+    if (!peaks || w === 0) return null;
+    const bars = new Float32Array(w);
+    const data = peaks.peaks;
+    const len = data.length;
+    const rate = peaks.perSecond;
+    const invPps = 1 / pps;
+    for (let px = 0; px < w; px++) {
+      const i0 = Math.floor((view.left + px) * invPps * rate);
+      const i1 = Math.max(i0 + 1, Math.floor((view.left + px + 1) * invPps * rate));
+      let m = 0;
+      const hi = i1 < len ? i1 : len;
+      for (let i = i0; i < hi; i++) if (data[i] > m) m = data[i];
+      bars[px] = m;
+    }
+    return bars;
+  }, [peaks, view.left, view.width, pps]);
+
+  const waveColors = useRef<{ theme: string; played: string; rest: string }>({ theme: '', played: '#6b8afd', rest: '#6b8afd' });
+
   useEffect(() => {
     const c = canvas.current;
     if (!c) return;
     const dpr = window.devicePixelRatio || 1;
-    c.width = Math.max(1, view.width * dpr);
-    c.height = (H.voice - 8) * dpr;
+    const cw = Math.max(1, Math.round(view.width * dpr));
+    const ch = Math.round((H.voice - 8) * dpr);
+    if (c.width !== cw) c.width = cw;
+    if (c.height !== ch) c.height = ch;
     const g = c.getContext('2d')!;
-    g.clearRect(0, 0, c.width, c.height);
-    if (!peaks) return;
-    const color = getComputedStyle(c).getPropertyValue('--wave').trim() || '#6b8afd';
-    g.fillStyle = color;
-    const mid = c.height / 2;
-    const cs = getComputedStyle(c);
-    const rest = cs.getPropertyValue('--wave-rest').trim() || color;
-    const playedTo = t * pps - view.left;
-    for (let px = 0; px < view.width; px++) {
-      g.fillStyle = px < playedTo ? color : rest;
-      const s0 = (view.left + px) / pps;
-      const s1 = (view.left + px + 1) / pps;
-      const i0 = Math.floor(s0 * peaks.perSecond);
-      const i1 = Math.max(i0 + 1, Math.floor(s1 * peaks.perSecond));
-      let m = 0;
-      for (let i = i0; i < i1 && i < peaks.peaks.length; i++) m = Math.max(m, peaks.peaks[i]);
-      const h = Math.max(m > 0 ? 1 : 0, (m / 100) * mid * 0.95);
-      g.fillRect(px * dpr, mid - h, Math.max(1, dpr), h * 2);
+    g.clearRect(0, 0, cw, ch);
+    if (!waveBars) return;
+    if (waveColors.current.theme !== theme) {
+      const cs = getComputedStyle(c);
+      const played = cs.getPropertyValue('--wave').trim() || '#6b8afd';
+      const rest = cs.getPropertyValue('--wave-rest').trim() || played;
+      waveColors.current = { theme, played, rest };
     }
-  }, [peaks, view, pps, t, theme]);
+    const { played, rest } = waveColors.current;
+    const mid = ch / 2;
+    const scale = mid * 0.0095;
+    const barW = Math.max(1, dpr);
+    const split = Math.max(0, Math.min(waveBars.length, Math.ceil(t * pps - view.left)));
+
+    if (split > 0) {
+      g.fillStyle = played;
+      g.beginPath();
+      for (let px = 0; px < split; px++) {
+        const m = waveBars[px];
+        if (m <= 0) continue;
+        const h = Math.max(1, m * scale);
+        g.rect(px * dpr, mid - h, barW, h * 2);
+      }
+      g.fill();
+    }
+    if (split < waveBars.length) {
+      g.fillStyle = rest;
+      g.beginPath();
+      for (let px = split; px < waveBars.length; px++) {
+        const m = waveBars[px];
+        if (m <= 0) continue;
+        const h = Math.max(1, m * scale);
+        g.rect(px * dpr, mid - h, barW, h * 2);
+      }
+      g.fill();
+    }
+  }, [waveBars, view.left, view.width, pps, t, theme]);
 
   // --- dragging ----------------------------------------------------------------------------------
   const timeFromEvent = (e: { clientX: number }) => {

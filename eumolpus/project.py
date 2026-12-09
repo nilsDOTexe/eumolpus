@@ -261,10 +261,11 @@ class Project:
         return lex
 
     # --- narration ----------------------------------------------------------------------------
-    def inputs_hash(self, source: str, engine: Engine) -> str:
+    def inputs_hash(self, source: str, engine: Engine, lexicon: Optional[dict[str, str]] = None) -> str:
+        lex = self.lexicon() if lexicon is None else lexicon
         h = hashlib.sha256()
         for part in (str(VERSION), engine.cache_id, json.dumps(asdict(self.settings), sort_keys=True),
-                     json.dumps(self.lexicon(), sort_keys=True), source):
+                     json.dumps(lex, sort_keys=True), source):
             h.update(part.encode("utf-8"))
             h.update(b"\0")
         return h.hexdigest()[:32]
@@ -279,9 +280,13 @@ class Project:
         except (OSError, ValueError):
             return None
 
-    def cached_timeline(self, engine: Engine) -> Optional[dict]:
+    def cached_timeline(self, engine: Engine, source: Optional[str] = None,
+                        lexicon: Optional[dict[str, str]] = None) -> Optional[dict]:
         tl = self.last_timeline()
-        return tl if tl and tl.get("inputs") == self.inputs_hash(self.source(), engine) else None
+        if not tl:
+            return None
+        src = self.source() if source is None else source
+        return tl if tl.get("inputs") == self.inputs_hash(src, engine, lexicon=lexicon) else None
 
     def narrate(self, engine: Engine, progress: Progress = lambda status: None,
                 cancel: Optional[threading.Event] = None) -> dict:
@@ -292,11 +297,12 @@ class Project:
         """
         with self.lock:
             source = self.source()
-            cached = self.cached_timeline(engine)
-            if cached:
-                return cached
-            lesson = self.lesson(source)
             lexicon = self.lexicon()
+            inputs_sig = self.inputs_hash(source, engine, lexicon=lexicon)
+            tl_disk = self.last_timeline()
+            if tl_disk and tl_disk.get("inputs") == inputs_sig:
+                return tl_disk
+            lesson = self.lesson(source)
             ce = CachedEngine(engine, self.state / "tts")
             probe = _Probe(ce)
             build(lesson, probe, lexicon, self.settings, lambda d, n: setattr(probe, "slide", d + 1))
@@ -357,7 +363,7 @@ class Project:
             if cancel and cancel.is_set():
                 raise Cancelled()
             audio = np.concatenate(res.audio) if res.audio else np.zeros(0, np.float32)
-            res.timeline["inputs"] = self.inputs_hash(source, engine)
+            res.timeline["inputs"] = inputs_sig
             res.timeline["sampleRate"] = res.sample_rate
             res.timeline["synthesized"] = misses
             write_wav(self.state / "narration.wav", audio, res.sample_rate)

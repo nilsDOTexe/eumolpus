@@ -560,7 +560,7 @@
    * else animates it. Each action starts from where the one before left the element. */
   function moverFor(s, el, acts) {
     let anim = null;
-    const others = acts.map((a) => (a.toKey != null ? s.el.querySelector(`[data-ss-el="${a.toKey}"]`) : null));
+    const others = acts.map((a) => (a.toKey != null ? (s.elsByKey.get(a.toKey) || s.el.querySelector(`[data-ss-el="${a.toKey}"]`)) : null));
     const REST = { dx: 0, dy: 0, angle: 0, factor: 1 };
     function stateAt(i, t, c0) {
       const a = acts[i];
@@ -672,7 +672,7 @@
     const origData = shapeData(el) || '';
     const targets = acts.map((a) => {
       if (a.original) return origData;
-      if (a.toKey != null) return shapeData(s.el.querySelector(`[data-ss-el="${a.toKey}"]`)) || origData;
+      if (a.toKey != null) return shapeData(s.elsByKey.get(a.toKey) || s.el.querySelector(`[data-ss-el="${a.toKey}"]`)) || origData;
       if (a.points) return `M ${a.points.trim()}${el.tagName === 'polygon' ? ' Z' : ''}`;
       return a.d || origData;
     });
@@ -741,10 +741,11 @@
     ...s, marks: s.marks || [], emphasis: s.emphasis || [], actions: s.actions || [], ambient: s.ambient || [],
     transition: s.transition || null, skipped: !!s.skipped,
     el: null, layer: null, dim: null, svg: null, items: [], focusItems: [], markItems: [], emphItems: [], actItems: [],
-    ambientItems: [], morphEls: new Map(), css: [], smil: [],
-    orig: {}, backdrop: null,
+    ambientItems: [], morphEls: new Map(), elsByKey: new Map(), css: [], smil: [],
+    orig: {}, backdrop: null, placeKey: null, hasTransform: false, dimKey: '0',
   }));
   let veil = null;
+  let veilOp = '';
   let outline = null;
   // Inline style properties the runtime sets on a slide; the lesson's own values are put back after.
   const OWN_PROPS = ['transform', 'transform-origin', 'opacity', 'z-index', 'mask-image', '-webkit-mask-image',
@@ -804,11 +805,13 @@
     let r = el.getBoundingClientRect();
     let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom;
     if (r.width < 1 && r.height < 1) { x0 = y0 = Infinity; x1 = y1 = -Infinity; }
-    const kids = el.querySelectorAll('*');
-    for (let i = 0; i < kids.length && i < 400; i++) {
-      const q = kids[i].getBoundingClientRect();
-      if (q.width < 1 && q.height < 1) continue;
-      x0 = Math.min(x0, q.left); y0 = Math.min(y0, q.top); x1 = Math.max(x1, q.right); y1 = Math.max(y1, q.bottom);
+    if (el.childElementCount > 0) {
+      const kids = el.querySelectorAll('*');
+      for (let i = 0; i < kids.length && i < 400; i++) {
+        const q = kids[i].getBoundingClientRect();
+        if (q.width < 1 && q.height < 1) continue;
+        x0 = Math.min(x0, q.left); y0 = Math.min(y0, q.top); x1 = Math.max(x1, q.right); y1 = Math.max(y1, q.bottom);
+      }
     }
     if (!(x1 > x0)) return null;
     return { x: (x0 - sr.left) / k, y: (y0 - sr.top) / k, w: (x1 - x0) / k, h: (y1 - y0) / k };
@@ -855,11 +858,12 @@
 
   /** A mark; its shape is (re)built from the element's current geometry while it shows. */
   function makeMark(s, m) {
-    const target = s.el.querySelector(`[data-ss-el="${m.key}"]`);
+    const target = s.elsByKey.get(m.key) || s.el.querySelector(`[data-ss-el="${m.key}"]`);
     if (!target) return null;
     const g = svgEl('g', { opacity: '0' });
     s.svg.appendChild(g);
     let strokes = [], sweeps = [], total = 1, geomKey = null;
+    let hidden = true, lastP = -1, lastFade = -1, lastGeom = null;
     const color = () => m.color || getComputedStyle(target).getPropertyValue('--ss-mark-color').trim() || (m.style === 'highlight' ? '#ffd23f' : '#f2542d');
 
     function build() {
@@ -867,7 +871,11 @@
       const box = boxOf(s, target);
       if (!box || box.w < 2 || box.h < 2) return false;
       const lines = textLines(s, target);
-      const key = JSON.stringify([box, lines].map((v) => JSON.stringify(v, (k2, v2) => (typeof v2 === 'number' ? Math.round(v2) : v2))));
+      let key = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.w)},${Math.round(box.h)}`;
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
+        key += `;${Math.round(l.x)},${Math.round(l.y)},${Math.round(l.w)},${Math.round(l.h)}`;
+      }
       if (key === geomKey) return true;
       geomKey = key;
       while (g.firstChild) g.removeChild(g.firstChild);
@@ -919,21 +927,30 @@
     return {
       m,
       apply(t) {
-        if (t < m.start - 1e-6 || (m.out && t >= m.end + m.outDuration) || !build()) { g.setAttribute('opacity', '0'); return [0, 0]; }
+        if (t < m.start - 1e-6 || (m.out && t >= m.end + m.outDuration) || !build()) {
+          if (!hidden) { g.setAttribute('opacity', '0'); hidden = true; lastP = -1; lastFade = -1; }
+          return [0, 0];
+        }
         const p = m.in <= 0 ? 1 : clamp01((t - m.start) / m.in);
         const fade = m.out && t > m.end ? 1 - clamp01((t - m.end) / m.outDuration) : 1;
-        let left = easeInOut(p) * total;
-        for (const st of strokes) {
-          const d = Math.max(0, Math.min(st.len, left));
-          st.node.style.strokeDashoffset = String(st.len - d);
-          st.node.style.visibility = d > 0 ? '' : 'hidden';
-          left -= st.len;
+        if (hidden || p !== lastP || fade !== lastFade || geomKey !== lastGeom) {
+          let left = easeInOut(p) * total;
+          for (const st of strokes) {
+            const d = Math.max(0, Math.min(st.len, left));
+            st.node.style.strokeDashoffset = String(st.len - d);
+            st.node.style.visibility = d > 0 ? '' : 'hidden';
+            left -= st.len;
+          }
+          for (const sw of sweeps) {
+            sw.node.setAttribute('width', String(Math.max(0, Math.min(sw.w, left))));
+            left -= sw.w;
+          }
+          g.setAttribute('opacity', String(fade));
+          hidden = false;
+          lastP = p;
+          lastFade = fade;
+          lastGeom = geomKey;
         }
-        for (const sw of sweeps) {
-          sw.node.setAttribute('width', String(Math.max(0, Math.min(sw.w, left))));
-          left -= sw.w;
-        }
-        g.setAttribute('opacity', String(fade));
         return [p, fade, geomKey];
       },
     };
@@ -961,24 +978,28 @@
       s.dim.className = 'ss-dim';
       s.layer.appendChild(s.dim);
       document.body.appendChild(s.layer);
+      for (const node of s.el.querySelectorAll('[data-ss-el]')) {
+        const k = Number(node.getAttribute('data-ss-el'));
+        if (!s.elsByKey.has(k)) s.elsByKey.set(k, node);
+      }
       for (const f of s.focus) {
-        const target = s.el.querySelector(`[data-ss-el="${f.key}"]`);
+        const target = s.elsByKey.get(f.key);
         if (target) s.focusItems.push({ ...f, target, zoom: f.zoom || 2 });
       }
     }
     for (const s of slides) {
       if (!s.el) continue;
       for (const e of s.elements) {
-        const el = s.el.querySelector(`[data-ss-el="${e.key}"]`);
+        const el = s.elsByKey.get(e.key);
         if (!el) continue;
         const handlers = e.events.map((ev) => handlerFor(el, ev));
-        const item = { ...e, el, handlers, spans: handlers.map((h, i) => h.span || e.events[i].duration), active: -1 };
+        const item = { ...e, el, handlers, spans: handlers.map((h, i) => h.span || e.events[i].duration), active: -1, lastP: -1 };
         s.items.push(item);
         itemsByKey.set(e.key, item);
       }
       for (const m of s.marks) { const mk = makeMark(s, m); if (mk) s.markItems.push(mk); }
       for (const e of s.emphasis) {
-        const el = s.el.querySelector(`[data-ss-el="${e.key}"]`);
+        const el = s.elsByKey.get(e.key);
         if (el) s.emphItems.push(emphasisHandler(el, e));
       }
       // Actions, one handler per element and kind (moves and travels share the element's position).
@@ -989,7 +1010,7 @@
         groups.get(g).push(a);
       }
       for (const [g, acts] of groups) {
-        const el = s.el.querySelector(`[data-ss-el="${acts[0].key}"]`);
+        const el = s.elsByKey.get(acts[0].key);
         if (!el) continue;
         acts.sort((x, y) => x.start - y.start);
         if (g.endsWith('|morph')) s.actItems.push(shapeData(el) != null ? morpherFor(s, el, acts) : null);
@@ -998,7 +1019,7 @@
       }
       s.actItems = s.actItems.filter(Boolean);
       for (const a of s.ambient) {
-        const el = s.el.querySelector(`[data-ss-el="${a.key}"]`);
+        const el = s.elsByKey.get(a.key);
         if (el) s.ambientItems.push(ambientHandler(s, el, a));
       }
       for (const mel of s.el.querySelectorAll('[data-morph-id]')) {
@@ -1184,7 +1205,7 @@
   /** The camera transform (in slide coordinates), and the dimming around the focused element. */
   function focusTransform(s, cam) {
     if (cam.sc === 1 && cam.d <= 0) {
-      s.dim.style.opacity = '0';
+      if (s.dimKey !== '0') { s.dim.style.opacity = '0'; s.dimKey = '0'; }
       return { css: '', key: '' };
     }
     const sc = cam.sc;
@@ -1196,11 +1217,18 @@
       // Room for a box mark's ring (14 px out, 5 px stroke) inside the bright area. The dim layer is scaled
       // with the slide, so this is in slide pixels and must not shrink with the zoom.
       const r = cam.rect, pad = 22;
-      Object.assign(s.dim.style, {
-        left: `${r.x - pad}px`, top: `${r.y - pad}px`, width: `${r.w + 2 * pad}px`, height: `${r.h + 2 * pad}px`,
-        borderRadius: '18px', opacity: String(cam.d),
-      });
-    } else s.dim.style.opacity = '0';
+      const dk = `${r.x.toFixed(2)},${r.y.toFixed(2)},${r.w.toFixed(2)},${r.h.toFixed(2)},${cam.d.toFixed(4)}`;
+      if (s.dimKey !== dk) {
+        Object.assign(s.dim.style, {
+          left: `${r.x - pad}px`, top: `${r.y - pad}px`, width: `${r.w + 2 * pad}px`, height: `${r.h + 2 * pad}px`,
+          borderRadius: '18px', opacity: String(cam.d),
+        });
+        s.dimKey = dk;
+      }
+    } else if (s.dimKey !== '0') {
+      s.dim.style.opacity = '0';
+      s.dimKey = '0';
+    }
     const key = `f${sc.toFixed(4)}:${tx.toFixed(2)}:${ty.toFixed(2)}:${cam.d.toFixed(4)}` +
       (cam.rect ? `:${cam.rect.x.toFixed(1)},${cam.rect.y.toFixed(1)},${cam.rect.w.toFixed(1)},${cam.rect.h.toFixed(1)}` : '');
     return { css: `translate(${tx}px, ${ty}px) scale(${sc})`, key };
@@ -1215,8 +1243,12 @@
       if (idx !== it.active) {
         if (it.active >= 0) it.handlers[it.active].clear();
         it.active = idx;
+        it.lastP = -1;
       }
-      if (idx >= 0) it.handlers[idx].apply(p);
+      if (idx >= 0 && p !== it.lastP) {
+        it.handlers[idx].apply(p);
+        it.lastP = p;
+      }
       key += `|${idx}:${p > 0 && p < 1 ? p.toFixed(4) : p}`;
       if (p > 0 && p < 1) moving = true;
     }
@@ -1287,12 +1319,19 @@
   }
 
   function place(s, focusCss, extra, z) {
-    const tf = [extra.transform || '', focusCss].filter(Boolean).join(' ');
+    const tf = extra.transform ? (focusCss ? `${extra.transform} ${focusCss}` : extra.transform) : focusCss;
+    const op = extra.opacity != null ? String(extra.opacity) : '';
+    const mk = extra.mask || '';
+    const bd = extra.backdrop ? '1' : '0';
+    const pk = `${tf}|${op}|${mk}|${bd}|${z}`;
+    if (s.placeKey === pk) return;
+    s.placeKey = pk;
+    s.hasTransform = !!tf;
     setStyle(s, 'transform-origin', tf ? '0 0' : null);
     setStyle(s, 'transform', tf || null);
-    setStyle(s, 'opacity', extra.opacity != null ? String(extra.opacity) : null);
-    setStyle(s, 'mask-image', extra.mask || null);
-    setStyle(s, '-webkit-mask-image', extra.mask || null);
+    setStyle(s, 'opacity', op || null);
+    setStyle(s, 'mask-image', mk || null);
+    setStyle(s, '-webkit-mask-image', mk || null);
     for (const p of ['background-color', 'background-image', 'background-size', 'background-position', 'background-repeat']) {
       setStyle(s, p, extra.backdrop && s.backdrop && s.backdrop[p] ? s.backdrop[p] : null);
     }
@@ -1300,8 +1339,17 @@
     s.layer.style.zIndex = String(z + 1);
   }
 
+  function clearTransformForMeasure(s) {
+    if (s.hasTransform && (s.focusItems.length || s.markItems.length || s.actItems.length)) {
+      setStyle(s, 'transform-origin', null);
+      setStyle(s, 'transform', null);
+      s.hasTransform = false;
+      s.placeKey = null;
+    }
+  }
+
   function seek(t) {
-    clearMorphs();
+    if (activeMorphs.length) clearMorphs();
     t = Math.max(0, Math.min(t, Math.max(0, TL.duration - 1e-4)));
     lastT = t;
     const si = slideAt(t);
@@ -1309,10 +1357,15 @@
     const pi = prevActive(si);
     const prev = pi >= 0 && s && s.transition && t < s.start + s.transition.duration ? slides[pi] : null;
     const now = prev ? [pi, si] : [si];
-    if (now.join() !== shown.join()) {
+    if (shown.length !== now.length || shown[0] !== now[0] || (now.length > 1 && shown[1] !== now[1])) {
       for (const i of shown) {
         const o = slides[i];
-        if (!now.includes(i) && o && o.el) { place(o, '', {}, 1); setStyle(o, 'z-index', null); o.dim.style.opacity = '0'; }
+        if (!now.includes(i) && o && o.el) {
+          place(o, '', {}, 1);
+          setStyle(o, 'z-index', null);
+          o.placeKey = null;
+          if (o.dimKey !== '0') { o.dim.style.opacity = '0'; o.dimKey = '0'; }
+        }
       }
       slides.forEach((o, i) => {
         if (o.el) o.el.classList.toggle('ss-off', !now.includes(i));
@@ -1326,6 +1379,7 @@
     let moving = false;
     let tr = null;
     if (prev && prev.el) {
+      clearTransformForMeasure(prev);
       const q = clamp01((t - s.start) / s.transition.duration);
       tr = transitionStyles(s.transition.effect, q);
       // The outgoing slide stays as it ended, but its own looping animations keep running.
@@ -1336,6 +1390,7 @@
       key += `|P${ps.key}|${pf.key}|T${q.toFixed(4)}`;
       moving = true;
     }
+    clearTransformForMeasure(s);
     const cs = slideState(s, t);
     const cf = focusTransform(s, cs.cam);
     place(s, cf.css, tr ? tr.inc : {}, 3);
@@ -1343,10 +1398,37 @@
       const q = clamp01((t - s.start) / s.transition.duration);
       key += applyMorphs(prev, s, q);
     }
-    veil.style.opacity = tr ? String(tr.veil) : '0';
+    const nextVeil = tr ? String(tr.veil) : '0';
+    if (veilOp !== nextVeil) { veil.style.opacity = nextVeil; veilOp = nextVeil; }
     key += cs.key + '|' + cf.key;
     moving = moving || cs.moving;
     return moving ? `${key}|t${t.toFixed(4)}` : key;
+  }
+
+  /** Run-length encoded unique frames for a slide: [[frameIndex, repeatCount], ...].
+   * Runs inside JS without Playwright IPC roundtrips, returning exact seek() deduplication runs. */
+  function planSlide(si, fps, totalFrames) {
+    const s = slides[si];
+    if (!s) return [];
+    const n = totalFrames || Math.max(1, Math.round(s.duration * fps));
+    const runs = [];
+    let lastKey = null;
+    for (let f = 0; f < n; f++) {
+      const key = seek(s.start + f / fps);
+      if (key !== lastKey || !runs.length) {
+        runs.push([f, 1]);
+        lastKey = key;
+      } else {
+        runs[runs.length - 1][1]++;
+      }
+    }
+    return runs;
+  }
+
+  function planSlides(specs, fps) {
+    const out = {};
+    for (const [si, n] of specs) out[si] = planSlide(si, fps, n);
+    return out;
   }
 
   // --- reports for Studio --------------------------------------------------------------------
@@ -1454,7 +1536,7 @@
 
   function highlight(key) {
     if (key == null || current < 0) { outline.style.display = 'none'; return; }
-    const el = slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`);
+    const el = slides[current].elsByKey.get(key) || (slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`));
     if (!el) { outline.style.display = 'none'; return; }
     const r = el.getBoundingClientRect();
     Object.assign(outline.style, { display: 'block', left: `${r.left - 6}px`, top: `${r.top - 6}px`,
@@ -1463,7 +1545,7 @@
 
   function rectOf(key) {
     if (key == null || current < 0) return null;
-    const el = slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`);
+    const el = slides[current].elsByKey.get(key) || (slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`));
     if (!el) return null;
     const r = el.getBoundingClientRect();
     if (r.width < 1 && r.height < 1) return null;
@@ -1472,7 +1554,7 @@
 
   function editableInfo(key) {
     if (key == null || current < 0) return null;
-    const el = slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`);
+    const el = slides[current].elsByKey.get(key) || (slides[current].el && slides[current].el.querySelector(`[data-ss-el="${key}"]`));
     if (!el || el.children.length > 0 || el.closest('svg, math')) return null;
     const r = el.getBoundingClientRect();
     if (r.width < 1 && r.height < 1) return null;
@@ -1494,7 +1576,7 @@
   })();
 
   window.eumolpus = {
-    ready, seek, duration: TL.duration, timeline: TL, slideAt, cssAnimations, layoutReport, elementAt, highlight, rectOf, editableInfo,
+    ready, seek, planSlide, planSlides, duration: TL.duration, timeline: TL, slideAt, cssAnimations, layoutReport, elementAt, highlight, rectOf, editableInfo,
     missingSlides: () => slides.filter((s) => !s.el).map((s) => s.index + 1),
   };
 })();

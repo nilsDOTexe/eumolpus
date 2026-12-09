@@ -403,6 +403,20 @@ export function Editor({ id }: { id: string }) {
     select({ kind: 'slide', slide: i });
   };
 
+  const editorGridStyle = useMemo((): React.CSSProperties | undefined => {
+    if (!layout.stripCollapsed && layout.sideW === null && layout.tlH === null) return undefined;
+    const style: React.CSSProperties = {};
+    if (layout.stripCollapsed || layout.sideW !== null) {
+      const left = layout.stripCollapsed ? '48px' : '216px';
+      const right = layout.sideW !== null ? `${layout.sideW}px` : '384px';
+      style.gridTemplateColumns = `${left} minmax(0, 1fr) ${right}`;
+    }
+    if (layout.tlH !== null) {
+      style.gridTemplateRows = `minmax(0, 1fr) ${layout.tlH}px`;
+    }
+    return style;
+  }, [layout]);
+
   if (notFound) {
     return <div className="center-page"><h2>Lesson not found</h2><Button onClick={() => navigate('/')}>Back to the lessons</Button></div>;
   }
@@ -418,20 +432,6 @@ export function Editor({ id }: { id: string }) {
   const flags = tl ? slideFlags(tl, state.issues, report.layout) : {};
   const selEl = selection?.kind === 'element' && tl ? tl.slides[selection.slide]?.elements.find((e) => e.key === selection.key) ?? null : null;
   const selSlide = selection?.kind === 'element' && tl ? tl.slides[selection.slide] : null;
-
-  const editorGridStyle = useMemo((): React.CSSProperties | undefined => {
-    if (!layout.stripCollapsed && layout.sideW === null && layout.tlH === null) return undefined;
-    const style: React.CSSProperties = {};
-    if (layout.stripCollapsed || layout.sideW !== null) {
-      const left = layout.stripCollapsed ? '48px' : '216px';
-      const right = layout.sideW !== null ? `${layout.sideW}px` : '384px';
-      style.gridTemplateColumns = `${left} minmax(0, 1fr) ${right}`;
-    }
-    if (layout.tlH !== null) {
-      style.gridTemplateRows = `minmax(0, 1fr) ${layout.tlH}px`;
-    }
-    return style;
-  }, [layout]);
 
   return (
     <div className="editor"
