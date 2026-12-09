@@ -11,7 +11,6 @@ packages in `slidesync/server/static/THIRD_PARTY_LICENSES.md`.
 | Component | License | Where |
 |---|---|---|
 | [Geist and Geist Mono](https://github.com/vercel/geist-font) fonts, © 2024 The Geist Project Authors | SIL Open Font License 1.1 | `studio/src/fonts/`, text in [studio/src/fonts/OFL.txt](studio/src/fonts/OFL.txt) (in the image: `/app/licenses/OFL-1.1-Geist.txt`) |
-| Preset shape definitions (`presetShapeDefinitions.xml`) of the ECMA-376 Office Open XML standard, © Ecma International, taken from the copy in [Apache POI](https://poi.apache.org) and converted to a Python module | Ecma International's copyright terms for ECMA-376; Apache POI: Apache-2.0 ([text](licenses/Apache-2.0.txt)) | `copilot/skills/slidesync-lesson/scripts/pptximport/preset_shapes.py` (only in the Copilot skill) |
 
 Everything else in this repository is SlideSync's own work under the MIT License, including the
 icon, the screenshots and the example lesson.

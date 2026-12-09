@@ -324,12 +324,12 @@ def _geometry(chain: List[object]):
         if pg is not None:
             name = pg.get("prst") or "rect"
             adj = {gd.get("name"): gd.get("fmla") for gd in pg.findall(A + "avLst/" + A + "gd")}
-            definition = geometry.presets().get(name)
+            definition = geometry.preset(name)
             return definition, adj, name
         cg = sppr.find(A + "custGeom")
         if cg is not None:
             return geometry.custom_definition(cg), {}, "custom"
-    return geometry.presets()["rect"], {}, "rect"
+    return geometry.RECT, {}, "rect"
 
 
 def _paint(chain: List[object], el, env: Env, group_paint: Optional[Paint]) -> Optional[Paint]:
@@ -494,8 +494,10 @@ def render_shape(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
         return ""
     definition, adj, gname = _geometry(chain)
     if definition is None:
-        env.warn(f'shape type "{gname}" is unknown; drawn as a rectangle')
-        definition = geometry.presets()["rect"]
+        env.warn(f'shape "{gname}" is drawn as a rectangle (the converter doesn\'t know its outline)')
+        definition = geometry.RECT
+    elif isinstance(definition, geometry.Preset) and definition.approximate:
+        env.warn(f'connector "{gname}" is drawn with fewer bends (same ends)')
     kind = "line" if local(el.tag) == "cxnSp" or gname in ("line", "straightConnector1") else \
         ("text" if has_text and (paint is None or paint.kind == "none") and stroke is None else "shape")
     if is_ph:
@@ -554,7 +556,7 @@ def render_picture(el, sheet: Sheet, env: Env, place: Placement) -> str:
     if nv is not None and el.find(".//" + A + "videoFile") is not None:
         env.warn(f'video "{name}" is shown as its still picture (videos don\'t play in SlideSync)')
     definition, adj, gname = _geometry(chain)
-    outline = geometry.outline(definition or geometry.presets()["rect"], rect[2], rect[3], env.scale, adj)
+    outline = geometry.outline(definition or geometry.RECT, rect[2], rect[3], env.scale, adj)
     stroke = _stroke(chain, el, env)
     eff = _effects(chain, el, env)
     sh = shadow_of(eff, env.colors, env.scale)

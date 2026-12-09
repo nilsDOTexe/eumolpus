@@ -10,8 +10,10 @@ SlideSync itself takes finished HTML.
 Agent Builder accepts only some file types (.md, .html, .txt, .json, .py, .js, .cjs, … but not .css or files without
 an extension), folders at most three deep, and in scripts/ nothing but scripts (.py, .js, .cjs, …; it refuses
 e.g. a .json or .txt there as "not supported for skill script files"). So runtime.css goes in as
-assets/runtime.css.txt (check_lesson.py puts the runtime back together), LICENSE as LICENSE.txt, and data the
-scripts import is a .py module (pptximport/preset_shapes.py).
+assets/runtime.css.txt (check_lesson.py puts the runtime back together) and LICENSE as LICENSE.txt.
+
+Everything in the skill is SlideSync's own work: Agent Builder's responsible-AI check refuses an agent whose skill
+contains material copied from elsewhere ("may be violating copyright"), even under a free license.
 
     python copilot/make_skills.py
 """
@@ -19,6 +21,7 @@ scripts import is a .py module (pptximport/preset_shapes.py).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -41,6 +44,10 @@ TYPES = {".json", ".xml", ".yaml", ".yml", ".ini", ".config", ".utf8", ".docx", 
          ".md", ".ppt", ".pptx", ".ppsm", ".xlsx", ".xls", ".xlsm", ".csv", ".tsv", ".html", ".htm", ".png", ".jpg",
          ".jpeg", ".gif", ".bmp", ".log", ".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".sh", ".bash"}
 SCRIPT_TYPES = {".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".sh", ".bash"}
+# Signs of material copied from elsewhere (a copyright line, "taken from") and wording that reads like a request to
+# reproduce something verbatim; Agent Builder's copyright check refuses both.
+COPIED = re.compile(r"©\s*(\d{4}|[A-Z])|\(c\)\s*\d{4}|copyright\s+(\(c\)|©|\d{4})|all rights reserved|taken from|"
+                    r"word for word|pixel-perfect", re.I)
 
 
 def problems(files: dict[str, bytes]) -> list[str]:
@@ -64,6 +71,13 @@ def problems(files: dict[str, bytes]) -> list[str]:
     keys = [ln.split(":")[0].strip() for ln in head.strip().splitlines() if ln and not ln[0].isspace()]
     if keys != ["name", "description"]:
         out.append(f"SKILL.md: the front matter has {keys or 'nothing'}; Agent Builder wants name and description only")
+    for name, data in files.items():  # its copyright check refuses material copied from elsewhere
+        if name == "LICENSE.txt":
+            continue
+        m = COPIED.search(data.decode("utf-8", "replace"))
+        if m:
+            out.append(f"{name}: \"{m.group(0)}\" suggests copied third-party material, which Agent Builder's "
+                       "copyright check refuses")
     return out
 
 

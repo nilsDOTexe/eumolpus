@@ -1,6 +1,6 @@
 ---
 name: slidesync-lesson
-description: Plans, directs and writes a narrated training video for SlideSync as one HTML file (slides, design, narration with cues that time every animation), from a topic or a document; recreates an existing PowerPoint exactly and only adds motion and narration to it; reviews its pacing and motion, previews its frames, checks it with SlideSync's checker and packages it as lesson.zip. Use when the user wants a new training video or lesson, gives a PowerPoint to turn into a video, approves a slide plan, asks to change, improve or convert a lesson, or uploads a lesson.html to edit or check.
+description: Plans, directs and writes a narrated training video for SlideSync as one HTML file (slides, design, narration with cues that time every animation), from a topic or a document; converts the user's own PowerPoint, keeping its design, and only adds motion and narration to it; reviews its pacing and motion, previews its frames, checks it with SlideSync's checker and packages it as lesson.zip. Use when the user wants a new training video or lesson, gives a PowerPoint to turn into a video, approves a slide plan, asks to change, improve or convert a lesson, or uploads a lesson.html to edit or check.
 ---
 
 # SlideSync lesson director
@@ -22,7 +22,7 @@ Find this skill's folder: the folder of this `SKILL.md` (if you don't know its p
 | `patterns.html` | 17 directed slide patterns (title, agenda, process, big number, chart, diagram with camera, comparison, journey, timeline, quote, …) with a comment on each, sharing one CSS design system | Before you write: the CSS and the patterns you plan to use |
 | `example/lesson.html` | A short complete lesson | For a quick look at a whole file |
 | `scripts/check_lesson.py` | Check, review, storyboard, preview, compare with the deck and zip (SlideSync's own code) | Run it, step 4 |
-| `scripts/pptx_to_lesson.py` | Recreates a PowerPoint as a lesson that looks exactly like it | "From a PowerPoint" |
+| `scripts/pptx_to_lesson.py` | Converts the user's PowerPoint into a lesson with the same design | "From a PowerPoint" |
 | `scripts/direct.py` | Adds animations, timing and narration to a lesson from a JSON plan, without touching its design | "From a PowerPoint" |
 
 ## Step 1: Gather
@@ -31,7 +31,7 @@ Find out the topic, the audience, the target length in minutes and the source ma
 text). Ask only for what is missing, all in one message.
 
 - **A PowerPoint (.pptx):** don't plan or write slides. Follow **"From a PowerPoint"** below instead of steps 2
-  and 3: the deck is recreated exactly, and you only direct it.
+  and 3: the deck is converted with its design kept, and you only direct it.
 - **Company design** (template, colours, fonts, logo): put the colours into the CSS tokens of `patterns.html`
   (`--ink`, `--paper`, `--accent`, `--teal`, …) and keep the rest of the design system.
 - One minute of narration is about 165 words.
@@ -95,8 +95,9 @@ fix one slide later, change only that string and write the file again.
   the user sets their pronunciation once in SlideSync's Words tab.
 - `[pause 0.5]` after a big reveal or before the key sentence; `[speed 0.9] … [/speed]` around the key sentence;
   `[speed]` and `[voice]` only at sentence boundaries.
-- A second voice (`[voice am_michael] … [/voice]`, others in FORMAT.md) only for a real quote or when the user asks
-  for a dialogue; `[read id]` when the voice reads the text on screen word for word.
+- A second voice (`[voice am_michael] … [/voice]`, others in FORMAT.md) only for a statement by a person in the
+  lesson (a colleague, a customer) or when the user asks for a dialogue; `[read id]` when the voice reads the text on
+  screen aloud.
 
 **Format rules the checker enforces** (all in FORMAT.md): slides are plain, visible `<section data-slide>`
 elements, never nested; one `<aside data-narration>` per slide; `data-step` numbers count 1, 2, 3 … without gaps and

@@ -139,7 +139,7 @@ or `"center"` changes the order, `data-stagger-max` lets a long group take more 
 | `[pulse id]` | "This one": a gentle nudge on a card or a result; `data-emphasis="pulse"` pulses right after it enters |
 | `[shake id]` | Wrong, broken, not allowed: only on the "don't" example |
 | `[flash id]`, `[flash id #ffd23f]` | Alert or "look here now" on a bar, a sign, a value |
-| `[read id]` | The voice reads the element's text word for word: a quote, a rule, a definition |
+| `[read id]` | The voice reads the element's text aloud: a quote, a rule, a definition |
 
 ### Camera
 

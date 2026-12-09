@@ -49,6 +49,21 @@ def test_package_limits_are_enforced():
     assert "SKILL.md: 20029 characters" in out and "front matter has ['name', 'license']" in out
 
 
+def test_package_has_no_copied_material():
+    """Agent Builder refused the agent ("may be violating copyright") while the skill held a table copied from the
+    ECMA-376 standard: the skill carries only SlideSync's own work, and its wording asks for nothing verbatim."""
+    files = {"SKILL.md": b"---\nname: x\ndescription: y\n---\n", "LICENSE.txt": b"Copyright (c) 2026 SlideSync",
+             "scripts/table.py": "# © Ecma International, taken from Apache POI".encode(),
+             "scripts/ok.py": "SYMBOLS = set('©®') ; f = lambda c: c  # (c) for a char".encode()}
+    out = "\n".join(make_skills.problems(files))
+    assert "scripts/table.py" in out and "LICENSE.txt" not in out and "ok.py" not in out
+    with zipfile.ZipFile(ZIP) as z:
+        assert "scripts/pptximport/preset_shapes.py" not in z.namelist()
+    for name in ("agent-instructions.txt", "agent-builder-prompt.md"):
+        text = (ROOT / "copilot" / name).read_text(encoding="utf-8")
+        assert not make_skills.COPIED.search(text), name
+
+
 def test_agent_instructions_fit_and_match_the_builder_prompt():
     """Agent Builder takes at most 8,000 characters of instructions; the builder prompt carries the same text."""
     text = (ROOT / "copilot" / "agent-instructions.txt").read_text(encoding="utf-8")

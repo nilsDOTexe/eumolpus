@@ -1,7 +1,5 @@
-"""Shape outlines: PowerPoint's preset shapes and custom geometry as SVG paths.
-
-The preset shapes come from ECMA-376's presetShapeDefinitions.xml (preset_shapes.py is a compact copy of it). Each
-shape is a list of guide formulas evaluated for the shape's size, then paths drawn with those guides.
+"""Shape outlines as SVG paths: PowerPoint's preset shapes (drawn in presets.py) and the custom geometry a deck
+stores itself (<a:custGeom>: guide formulas evaluated for the shape's size, then paths drawn with those guides).
 """
 
 from __future__ import annotations
@@ -9,19 +7,29 @@ from __future__ import annotations
 import math
 from typing import Dict, List, Optional, Tuple
 
+from . import presets
 from .ooxml import A, local
 
-_PRESETS: Optional[dict] = None
 DEG = 60000  # DrawingML angles are in 1/60000 degree
 
 
-def presets() -> dict:
-    global _PRESETS
-    if _PRESETS is None:
-        from .preset_shapes import SHAPES
+class Preset:
+    """A preset shape by name; presets.py draws it."""
 
-        _PRESETS = SHAPES
-    return _PRESETS
+    def __init__(self, name: str):
+        self.name = name
+
+    @property
+    def approximate(self) -> bool:
+        return self.name in presets.APPROXIMATE
+
+
+def preset(name: str) -> Optional[Preset]:
+    """The preset shape `name`, or None if the converter can't draw it."""
+    return Preset(name) if name in presets.SHAPES or name in presets.APPROXIMATE else None
+
+
+RECT = Preset("rect")
 
 
 def _builtins(w: float, h: float) -> Dict[str, float]:
@@ -92,7 +100,7 @@ def _value(token: str, g: Dict[str, float]) -> float:
 
 
 def custom_definition(cust) -> dict:
-    """A <a:custGeom> element in the same form as a preset from preset_shapes.py."""
+    """A <a:custGeom> element as av/gd guide formulas, paths and a text rectangle."""
     def gds(el):
         return [[gd.get("name"), gd.get("fmla")] for gd in (el.findall(A + "gd") if el is not None else [])]
 
@@ -139,9 +147,13 @@ class Outline:
         self.text_rect = text_rect  # left, top, right, bottom in px
 
 
-def outline(definition: dict, w_emu: float, h_emu: float, scale: float, adjust: Optional[Dict[str, str]] = None) \
+def outline(definition, w_emu: float, h_emu: float, scale: float, adjust: Optional[Dict[str, str]] = None) \
         -> Outline:
-    """Evaluate a shape definition for a size in EMU; coordinates of the result are in px."""
+    """A preset or a custom definition at a size in EMU; coordinates of the result are in px."""
+    if isinstance(definition, Preset):
+        drawn = presets.draw(definition.name, w_emu * scale, h_emu * scale, adjust) or \
+            presets.draw("rect", w_emu * scale, h_emu * scale)
+        return Outline(*drawn)  # type: ignore[misc]
     g = _builtins(w_emu, h_emu)
     for name, fmla in definition.get("av", []):
         g[name] = evaluate((adjust or {}).get(name, fmla), g)

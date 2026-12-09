@@ -48,15 +48,22 @@ def fresh(converted, tmp_path) -> Path:
 # --- the pieces -----------------------------------------------------------------------------------------------
 
 def test_preset_shapes_and_formulas():
-    shapes = geometry.presets()
-    assert len(shapes) > 180 and {"rect", "roundRect", "rightArrow", "chevron", "star5", "cloud"} <= set(shapes)
+    from pptximport import presets
+    assert {"rect", "roundRect", "rightArrow", "chevron", "star5", "cloud", "wedgeRectCallout", "bentConnector3",
+            "flowChartDecision", "can"} <= set(presets.SHAPES)
+    for name in presets.SHAPES:
+        paths, (l, t, r, b) = presets.draw(name, 300, 100, {})
+        assert paths and all(d for d, _, _ in paths) and 0 <= l <= r <= 300 and 0 <= t <= b <= 100, name
+    assert geometry.preset("noSuchShape") is None and geometry.preset("bentConnector5").approximate
+    rr = geometry.outline(geometry.preset("roundRect"), 6350 * 200, 6350 * 100, 1 / 6350, {"adj": "val 50000"})
+    assert rr.paths[0][0].startswith("M50 0") and rr.text_rect[0] == pytest.approx(50 * (1 - 0.5 ** 0.5))
     g = {"w": 1000.0, "h": 500.0, "adj": 25000.0}
     assert geometry.evaluate("*/ w adj 100000", g) == 250
     assert geometry.evaluate("+- w h 100", g) == 1400
     assert geometry.evaluate("?: adj w h", g) == 1000
     assert geometry.evaluate("min w h", g) == 500
     assert geometry.evaluate("sin 100 5400000", g) == pytest.approx(100)  # 90° in 60000ths of a degree
-    out = geometry.outline(shapes["rect"], 6350 * 200, 6350 * 100, 1 / 6350)
+    out = geometry.outline(geometry.RECT, 6350 * 200, 6350 * 100, 1 / 6350)
     assert out.paths and out.paths[0][0].startswith("M0 0")
     assert out.text_rect == (0, 0, 200, 100)
 
@@ -284,13 +291,13 @@ def test_skill_ships_the_converter():
         names = set(z.namelist())
         skill = z.read("SKILL.md").decode("utf-8")
     for n in ("scripts/pptx_to_lesson.py", "scripts/design.py", "scripts/direct.py", "scripts/pptximport/convert.py",
-              "scripts/pptximport/preset_shapes.py", "scripts/pptximport/__init__.py"):
+              "scripts/pptximport/presets.py", "scripts/pptximport/__init__.py"):
         assert n in names, n
     assert not [n for n in names if n.startswith("scripts/") and not n.endswith((".py", ".js", ".cjs"))], \
         "Agent Builder takes only scripts in scripts/"
     assert "## From a PowerPoint" in skill and "DESIGN KEPT" in skill and "rebuild each slide" not in skill
     instructions = (ROOT / "copilot" / "agent-instructions.txt").read_text(encoding="utf-8")
-    assert "pixel-perfect" in instructions and "direct.py" in instructions
+    assert "keeps its design" in instructions and "direct.py" in instructions
 
 
 def test_skill_converts_without_third_party_packages(tmp_path):
