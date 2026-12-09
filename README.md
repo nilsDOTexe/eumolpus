@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/eumolpus.png" width="84" height="84" alt="Eumolpus logo">
+  <img src="assets/eumolpus.svg" width="84" height="84" alt="Eumolpus logo">
   <h1>Eumolpus</h1>
   <p><strong>Turn a single HTML lesson into a narrated, timed training video — 100% locally.</strong></p>
   <p>
