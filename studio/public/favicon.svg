@@ -1,1 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1b2230"/><rect x="12" y="16" width="40" height="26" rx="4" fill="none" stroke="#f5a524" stroke-width="4"/><path d="M12 50h40" stroke="#5b8cff" stroke-width="4" stroke-linecap="round"/><circle cx="26" cy="50" r="4" fill="#5b8cff"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="3" y1="2" x2="61" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#232826"/>
+      <stop offset="100%" stop-color="#0C0F0E"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="26%" cy="20%" r="74%">
+      <stop offset="0%" stop-color="#3CC29C" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#0E7A63" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="b1" x1="18" y1="13" x2="18" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCF3EB"/>
+    </linearGradient>
+    <linearGradient id="b2" x1="28.25" y1="18.75" x2="28.25" y2="45.25" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B0F0DA"/>
+      <stop offset="100%" stop-color="#3CC29C"/>
+    </linearGradient>
+    <linearGradient id="b3" x1="38.5" y1="24" x2="38.5" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4AD6AE"/>
+      <stop offset="100%" stop-color="#0E7A63"/>
+    </linearGradient>
+    <linearGradient id="dot" x1="45" y1="28" x2="52" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF8678"/>
+      <stop offset="100%" stop-color="#CF4137"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14.5" fill="url(#bg)"/>
+  <rect x="1" y="1" width="62" height="62" rx="14.5" fill="url(#glow)"/>
+  <rect x="14.5" y="13.5" width="7" height="37" rx="3.5" fill="url(#b1)"/>
+  <rect x="24.75" y="18.75" width="7" height="26.5" rx="3.5" fill="url(#b2)"/>
+  <rect x="35" y="24" width="7" height="16" rx="3.5" fill="url(#b3)"/>
+  <circle cx="48.75" cy="32" r="3.75" fill="url(#dot)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="14" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1"/>
+</svg>

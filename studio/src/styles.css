@@ -139,6 +139,7 @@ input[type="radio"], input[type="checkbox"] { box-shadow: none; accent-color: va
 .vsep { width: 1px; height: 20px; background: var(--line-2); margin: 0 4px; flex: none; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
 .brand-mark { width: 30px; height: 30px; border-radius: 9px; background: var(--ink); color: var(--ink-fg); display: grid; place-items: center; flex: none; }
+.brand-logo { width: 30px; height: 30px; display: block; flex: none; }
 .title-block { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .title-block h1 { flex: 0 1 auto; min-width: 4ch; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 2px; }
 .saved { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; white-space: nowrap; min-width: 0; flex: 1 1 0; }

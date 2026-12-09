@@ -1,163 +1,196 @@
-<img src="assets/eumolpus.png" width="64" height="64" alt="">
+<div align="center">
+  <img src="assets/eumolpus.png" width="84" height="84" alt="Eumolpus logo">
+  <h1>Eumolpus</h1>
+  <p><strong>Turn a single HTML lesson into a narrated, timed training video — 100% locally.</strong></p>
+  <p>
+    <a href="#workflow-overview">Workflow</a> ·
+    <a href="#setup">Setup</a> ·
+    <a href="#copilot-agent">Copilot Agent</a> ·
+    <a href="#using-eumolpus-studio">Studio Guide</a> ·
+    <a href="#the-timeline">Timeline</a> ·
+    <a href="#lesson-format">Lesson Format</a> ·
+    <a href="#command-line">CLI</a> ·
+    <a href="#troubleshooting">Troubleshooting</a> ·
+    <a href="#development">Development</a> ·
+    <a href="#license">License</a>
+  </p>
+</div>
 
-# Eumolpus: narrated training videos from HTML lessons
+Eumolpus converts a self-contained HTML file into a finished training video. It voices your script with [Kokoro](https://github.com/hexgrad/kokoro), synchronizes every animation to the exact word spoken, and renders a loudness-normalized MP4 with subtitles. In **Eumolpus Studio**, a visual timeline shows every word, cue, and animation—so you can drag a cue to another word, add a pause, or fix a pronunciation without touching the HTML.
 
-Eumolpus turns one HTML file into a finished training video. It voices the narration with
-[Kokoro](https://github.com/hexgrad/kokoro), makes every element appear exactly when the narration
-reaches it, and renders an MP4 with subtitles. A timeline shows every animation and every word, so
-you can drag a cue to another word or add a pause, without touching the HTML.
+Everything runs **on your own machine** in a single Docker container—on CPU (no GPU needed), completely offline after setup, and without sending lesson data to any external AI service.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/studio-dark.png">
   <img src="docs/studio.png" alt="Eumolpus Studio: the slide list, the preview with a selected element, the narration and the timeline">
 </picture>
 
+---
+
+## Workflow Overview
+
+Eumolpus separates **content creation** from **voicing, timing, and rendering**, using a single HTML file as the source of truth throughout:
+
+```text
+  1. Author                      2. Refine in Studio                 3. Deliver
+ ┌────────────────────────┐     ┌──────────────────────────────┐    ┌──────────────────────────┐
+ │ Copilot agent          │     │ Eumolpus Studio              │    │ <lesson>.mp4             │
+ │ (from a topic, doc, or │────►│ • Auto-voice with Kokoro     │───►│ <lesson>.srt / .vtt      │
+ │  PowerPoint deck)      │     │ • Check layout & timing      │    │ <lesson>-narration.mp3   │
+ │                        │     │ • Fix acronyms & glossary    │    │ <lesson>-narration.wav   │
+ │ …or write HTML by hand │     │ • Drag cues & pauses         │    │ <lesson>.png (thumbnail) │
+ └────────────────────────┘     └──────────────────────────────┘    └──────────────────────────┘
+           ▲                                   │
+           └───── Export HTML + feedback ──────┘
+                  (round-trip without losing timeline edits)
 ```
- Copilot agent ─────────► lesson.html ─────────► Eumolpus Studio ─────────► video.mp4
- (plans the lesson,        slides + design +      (voice, timeline,           + subtitles.srt/.vtt
-  writes and checks it)    narration in one file   render)                   + narration.mp3
-```
 
-Everything runs on your computer, in one Docker container, without internet after setup and
-without any AI service: the lesson comes finished from you or from Copilot.
+1. **Create the lesson (`lesson.html` or `.zip`)** — Generate it with the included [Microsoft 365 Copilot agent](#copilot-agent) (from a topic, a document, or an existing PowerPoint deck), or author the HTML directly.
+2. **Import into Eumolpus Studio** — Drop the file into the library. Kokoro immediately voices the narration and maps every word to the timeline.
+3. **Check, tune, and polish** — Fix layout or timing warnings in **Check**, set acronym pronunciations in **Words**, and fine-tune cues, transitions, and pauses visually on the timeline.
+4. **Iterate when needed** — For larger structural or design edits, click **Export** to hand the updated HTML (including all your timeline changes) back to Copilot, then **Upload** the revision with a side-by-side diff.
+5. **Render** — Export a 720p, 1080p, or 4K MP4 with chapter markers, word-timed subtitles, and standalone narration audio.
 
-**Contents:** [Install](#install) · [Copilot agent](#the-copilot-agent) ·
-[Make a video](#make-a-video) · [The timeline](#the-timeline) · [Lesson format](#lesson-format) ·
-[How it works](#how-it-works) · [Command line](#command-line) ·
-[Troubleshooting](#troubleshooting) · [Development](#development) · [License](#license)
+---
 
-## Install
+## Setup
 
-You need **Docker** with **WSL 2** on Windows (Docker Desktop, or Docker Engine inside WSL), or
-Docker on Linux or a Mac. No GPU: Eumolpus runs on the CPU.
+### Prerequisites
 
-1. Get this repository into WSL, e.g. `git clone https://github.com/nilsDOTexe/traings-video-creation.git eumolpus`.
-2. Start it:
+- **Windows:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine) with **WSL 2**
+- **Linux / macOS:** Docker with Docker Compose
+- **Hardware:** CPU only — no GPU required
+
+### Quick Start
+
+1. **Clone the repository** (on Windows, clone inside WSL):
 
    ```bash
+   git clone https://github.com/nilsDOTexe/traings-video-creation.git eumolpus
    cd eumolpus
+   ```
+
+2. **Start Eumolpus Studio:**
+
+   ```bash
    docker compose up -d
    ```
 
-   The first start downloads the image (about 3 GB: voice model, browser, FFmpeg). To build it
-   yourself instead, run `docker compose up -d --build`.
-3. Open **<http://localhost:8080>** in your Windows browser. Double-click `Eumolpus.url` for a
-   shortcut; copy it to your desktop.
+   The first start downloads the prebuilt image (~3 GB, containing the Kokoro voice model, Chromium, and FFmpeg). To build the image locally instead, run:
 
-Eumolpus keeps running in the background and starts again with Docker
-(`restart: unless-stopped`). It is reachable only from your computer.
+   ```bash
+   docker compose up -d --build
+   ```
 
-**Where your files are:** lessons, videos and settings are in the `data` folder next to
-`compose.yaml` (in Explorer: `\\wsl$\<distro>\...\eumolpus\data`). To keep them in your Windows
-user folder instead, start it with `EUMOLPUS_DATA=/mnt/c/Users/<you>/Eumolpus docker compose up -d`.
+3. **Open Studio** in your browser at **<http://localhost:8080>**.
+   On Windows, you can double-click `Eumolpus.url` (or copy it to your desktop) as a shortcut.
 
-**Your fonts:** lessons can use the fonts in the image (Liberation, DejaVu, Noto, and Carlito and
-Caladea, which have the widths of Calibri and Cambria) and fonts that come with the lesson. For a
-company font in every lesson, put its `.ttf` or `.otf` files in the `fonts` folder next to
-`compose.yaml` (or set `EUMOLPUS_FONTS`) and run `docker compose up -d` again.
+Eumolpus runs in the background (`restart: unless-stopped`) and binds to `127.0.0.1:8080`, so it is reachable only from your computer.
 
-**Update:** `git pull && docker compose pull && docker compose up -d`. Your lessons stay.
+### Storage, Fonts & Updates
 
-## The Copilot agent
+| Setting | Default & How to Customize |
+|---|---|
+| **Lessons & videos (`EUMOLPUS_DATA`)** | Stored in `./data` next to `compose.yaml` (in Windows Explorer: `\\wsl$\<distro>\...\eumolpus\data`). To store files directly in your Windows user folder instead:<br>`EUMOLPUS_DATA=/mnt/c/Users/<you>/Eumolpus docker compose up -d` |
+| **Company fonts (`EUMOLPUS_FONTS`)** | Lessons can use fonts bundled in the image (Liberation, DejaVu, Noto, plus Carlito and Caladea, which match the metrics of Calibri and Cambria) or fonts inside the lesson zip. For company-wide fonts, drop `.ttf`/`.otf` files into `./fonts` (or set `EUMOLPUS_FONTS`) and run `docker compose up -d`. |
+| **Updating Eumolpus** | Run `git pull && docker compose pull && docker compose up -d`. Your lessons, renders, and settings in `data/` remain untouched. |
 
-A Microsoft 365 Copilot agent (built in Agent Builder, no Copilot Studio needed) plans a lesson with
-you and writes the HTML: from a topic or a document, in your company's design if you give it one.
-It directs every slide like a video, not a slide deck: it picks a proven pattern per slide, times
-each animation to the words, and reviews its own work (pacing estimate, storyboard, pictures of the
-key frames) with Eumolpus's checker before it hands the lesson to you.
+---
 
-Give it a **PowerPoint** and it recreates the deck exactly (every shape, picture, table and chart
-where it is, in its colours and fonts) and adds only the animations and the narration, starting
-from your speaker notes and your deck's own animations. Its checker makes sure the design stays
-untouched, and with a PDF export of the deck it compares every slide with PowerPoint's own picture.
-Setup takes about five minutes: [copilot/README.md](copilot/README.md).
+## Copilot Agent
 
-## Make a video
+Eumolpus includes a ready-to-use **Microsoft 365 Copilot agent** (built in Agent Builder—no Copilot Studio required) that collaborates with you to plan, write, and self-check lessons. Setup takes about five minutes: see **[copilot/README.md](copilot/README.md)**.
 
-Studio shows the slides on the left (with the transition between each pair), the preview in the
-middle, and the panels on the right: **Edit**, **Words**, **Check**, **Videos** and **History**. The
-timeline runs along the bottom. It follows your system's light or dark mode; the moon/sun button
-switches it.
+- **From a topic or document:** Plans the lesson structure, applies your company design if provided, picks proven visual patterns per slide, times animations to the narration, and runs Eumolpus's checker (pacing estimate, storyboard, and key-frame previews) before handing you the HTML.
+- **From an existing PowerPoint:** Recreates the deck faithfully—preserving every shape, image, table, chart, color, and font—and adds only the narration and animations (starting from your speaker notes and existing animations). Its checker verifies the design stays untouched and can compare every slide against a PDF export of your PowerPoint.
 
-1. **Import:** drop the lesson (`.html`, or a `.zip` with the HTML and its images) into the
-   library. Kokoro starts speaking it right away (about a third of real time on a laptop CPU;
-   everything it has spoken is cached).
+---
 
-   <picture>
-     <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
-     <img src="docs/library.png" alt="The library: continue where you left off, search, status filters and the import tile">
-   </picture>
+## Using Eumolpus Studio
 
-2. **Check:** the **Check** tab lists anything that would go wrong: a step without its
-   `[click]`, a missing image, a file from the internet, text that doesn't fit the slide, narration
-   that's too fast. Click an entry to jump there.
-3. **Acronyms:** the **Words** tab lists every acronym and unknown name in the narration (SAP, KPI,
-   LOTO, product names), says how Kokoro pronounces it now, and plays it in its sentence. One click
-   decides: spell it out (S-A-P), say it as a word, "sounds like …", or keep it. Decide for
-   **All lessons** and it goes into your company's pronunciation list, so the next lesson already
-   gets it right.
-4. **Watch and tune:** press <kbd>Space</kbd> to play, or click a slide on the left to jump to it.
-   Fix the timing on the timeline (below) and the narration text in the **Edit** tab. Click an
-   element in the preview to select it: a small toolbar under it changes how it enters, and the
-   narration panel offers `[show]`, `[mark]` and `[focus]` for it. After **Apply**, Kokoro speaks every passage whose text
-   changed again, in full (a passage runs up to the next `[pause]`), so the voice flows naturally.
-   That takes a few seconds; the title bar, the preview and the narration panel show it with a
-   running timer, and everything updates when it's done. Moving cues or changing pauses needs no
-   new speech and is instant.
-5. **Render:** **Render** → choose 720p, 1080p or 4K → **Render video**. You get:
+Studio is organized into four areas: the **slide list** (left, with transitions between slides), the **live preview** (center), the **inspector panels** (**Edit**, **Words**, **Check**, **Videos**, **History** on the right), and the **timeline** (bottom). Studio follows your system's light or dark theme; use the moon/sun button in the top bar to switch manually.
 
-   | File | What it is |
-   |---|---|
-   | `<lesson>.mp4` | The video (H.264, AAC, loudness-normalized narration, a chapter per slide) |
-   | `<lesson>.srt`, `<lesson>.vtt` | Subtitles, timed to the word |
-   | `<lesson>-narration.mp3`, `.wav` | The narration alone |
-   | `<lesson>.png` | A thumbnail |
+### 1. Import a lesson
 
-   After a change, only the slides that changed are rendered again.
+Drop a `.html` file (or a `.zip` containing the HTML plus its local images/fonts) into the library. Kokoro immediately starts voicing it (roughly 3× faster than real time on a laptop CPU), and every voiced passage is cached.
 
-**Bigger changes with Copilot:** Copilot still has the version you uploaded, and Studio stores every
-change in the HTML. So click **Export**: download the current version (with all your timeline
-changes), write what Copilot should change, and copy the ready-made message. It tells Copilot to
-continue from this file and keep your changes, and lists the open problems from the Check tab.
-Attach the file in the Copilot chat, paste the message, and **Upload** the file Copilot gives
-back. Studio shows what changed (slides, narration, files) before it applies the new version.
-Every version is kept in **History**, where you can restore or download it.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
+  <img src="docs/library.png" alt="The library: continue where you left off, search, status filters and the import tile">
+</picture>
 
-## The timeline
+### 2. Run through the Check tab
+
+Open **Check** to catch problems before rendering: steps missing a `[click]`, missing local images, blocked external URLs, text overflowing a slide, or narration that runs too fast. Click any warning to jump straight to the affected slide or element.
+
+### 3. Fix acronyms and pronunciations
+
+Open **Words** to review every acronym and unfamiliar term (e.g., `SAP`, `KPI`, `LOTO`, product names). Studio shows how Kokoro currently pronounces each term and lets you audition it in context. With one click, choose to spell it out (`S-A-P`), read it as a word, provide a "sounds like …" spelling, or keep it as is.
+
+Choose **All lessons** to save the entry to your shared company glossary in **Settings** (where you can also bulk-paste entries like `SAP = S A P` or export the list for colleagues). For any other word in the script, click it directly on the **Words** track in the timeline → **Pronunciation…** and enter a phonetic spelling (`sequel` for SQL) or Kokoro phonemes (`/kˈOkəɹO/`).
+
+### 4. Watch, tune timing, and edit narration
+
+- Press <kbd>Space</kbd> to play/pause, or click any slide on the left to jump to it.
+- Click any element in the preview to select it: use the floating toolbar below it to change its entrance effect, or insert `[show]`, `[mark]`, and `[focus]` cues from the narration panel.
+- Edit the spoken text in the **Edit** tab and click **Apply** (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>). Kokoro re-voices only the passages whose text changed (a passage runs up to the next `[pause]`), keeping vocal flow natural. Moving cues or adjusting pauses requires no re-voicing and updates instantaneously.
+
+### 5. Render the video
+
+Click **Render**, pick **720p**, **1080p**, or **4K**, and choose **Render video**. Studio produces:
+
+| Output File | Description |
+|---|---|
+| `<lesson>.mp4` | H.264 video, AAC audio, loudness-normalized narration, with a chapter marker per slide |
+| `<lesson>.srt`, `<lesson>.vtt` | Subtitles timed to the word (choose *As written* or *As spoken* in the Render panel) |
+| `<lesson>-narration.mp3`, `.wav` | Standalone narration audio |
+| `<lesson>.png` | Video thumbnail |
+
+When you re-render after making changes, only the slides that actually changed are rendered again.
+
+### Round-tripping bigger changes with Copilot
+
+Because Studio writes every timeline and text edit directly back into the lesson's HTML, you never lose work when going back to Copilot:
+
+1. Click **Export** in Studio, download the current lesson file, describe what you want changed, and copy the generated prompt (which includes any open items from the **Check** tab and instructs Copilot to preserve your edits).
+2. Attach the downloaded file in your Copilot chat and paste the prompt.
+3. Click **Upload** in Studio with Copilot's updated file. Studio previews the exact diff (slides, narration, assets) before applying it.
+4. Every previous version is preserved in **History**, where you can inspect, restore, or download it at any time.
+
+---
+
+## The Timeline
+
+The overview strip above the tracks shows the entire lesson; click or drag it to scrub or scroll. Every edit saves immediately to the HTML and supports full undo/redo.
 
 | Track | What you can do |
 |---|---|
-| **Slides** | Click a slide for its settings (or its picture in the slide list). The blue strip at a slide's start is its transition: click it to choose another one (fade, dip to black, push, zoom, soft wipe, or a cut), drag its end for the length. Drag the hatched start or end to change the silence before or after its narration. Double-click to jump to it. |
-| **Voice** | The narration waveform. Pauses are hatched blocks: drag their end to change the length, click them to change or remove them. Passages spoken by a second voice are labelled with its name: click to change the voice. |
-| **Words** | Every word at the moment it's spoken. Click a word to insert a pause before it, fix its pronunciation, speak it (or a Shift-clicked passage) with another voice, or (with an element selected in the preview) show, hide, mark or zoom to that element there. Shift-click a second word to change the speed of a passage. |
-| **Cues** | One dot per `[click]`, `[show]`, `[hide]`, `[focus]`, `[pan]`, `[mark]`, `[pulse]`, `[shake]`, `[flash]`, `[move]`, `[travel]`, `[morph]`, `[turn]`, `[scale]`, `[read]`. Drag it onto another word; with **Free** (or holding <kbd>Alt</kbd>) it lands exactly where you drop it. Right-click to shift it in seconds or remove it. |
-| **Animations** | One bar per element and animation; bars share a row when they don't overlap. Drag the right end for its duration, drag the bar to delay it after its cue, right-click to choose another effect or when it leaves. Your own CSS animations are shown too. |
-| **Camera** | `[focus]` zooms. |
-| **Marks** | `[mark]` highlights: underline, box, circle or highlighter. Right-click the element's bar for the style. |
+| **Slides** | Click a slide for its settings. Click the blue transition strip at a slide's start to switch transitions (fade, dip to black, push, zoom, soft wipe, or cut) and drag its edge to adjust duration. Drag the hatched lead-in or tail to adjust silence before/after narration. Double-click to jump to the slide. |
+| **Voice** | Displays the narration waveform. Hatched blocks are pauses—drag their right edge to resize, or click to edit/remove. Passages assigned to a second voice show its name; click to change voices. |
+| **Words** | Shows every word at the exact moment it is spoken. Click a word to insert a pause before it, fix its pronunciation, switch voices (or Shift-click a range for a passage), or—with an element selected in the preview—insert `[show]`, `[hide]`, `[mark]`, or `[focus]` right there. Shift-click a second word to adjust speaking speed for a passage. |
+| **Cues** | One dot per `[click]`, `[show]`, `[hide]`, `[focus]`, `[pan]`, `[mark]`, `[pulse]`, `[shake]`, `[flash]`, `[move]`, `[travel]`, `[morph]`, `[turn]`, `[scale]`, or `[read]`. Drag a cue onto another word; enable **Free** (or hold <kbd>Alt</kbd>) to place it anywhere freely. Right-click to nudge in seconds or remove. |
+| **Animations** | One bar per animated element (non-overlapping bars share a row). Drag the right edge to change duration, drag the bar to add delay after its cue, or right-click to change the entrance/exit effect. Custom CSS animations appear here too. |
+| **Camera** | Displays `[focus]` camera zooms. |
+| **Marks** | Displays `[mark]` highlights (underline, box, circle, or highlighter). Right-click a bar to change its style. |
 
-The strip above the tracks shows the whole lesson: click or drag it to scroll. Every change is saved
-in the HTML right away and can be undone.
+### Keyboard Shortcuts
 
-| Key | Does |
+| Shortcut | Action |
 |---|---|
 | <kbd>Space</kbd> | Play / pause |
-| <kbd>←</kbd> <kbd>→</kbd> | One frame back / forward (with <kbd>Shift</kbd>: one second) |
-| <kbd>Page Up</kbd> <kbd>Page Down</kbd> | Previous / next slide |
-| <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo, redo |
+| <kbd>←</kbd> / <kbd>→</kbd> | Step one frame back / forward (hold <kbd>Shift</kbd> for 1 second) |
+| <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | Previous / next slide |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo / redo |
 | <kbd>Delete</kbd> | Remove the selected pause or cue |
-| <kbd>Ctrl</kbd>+wheel | Zoom the timeline |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Apply the narration text |
+| <kbd>Ctrl</kbd>+scroll | Zoom the timeline |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Apply narration text changes |
 | <kbd>Esc</kbd> | Deselect |
 
-**Pronunciation:** the **Words** tab covers acronyms and names. For any other word, click it in the
-timeline → **Pronunciation…**, and write how it sounds (`sequel` for SQL) or give Kokoro phonemes
-(`/kˈOkəɹO/`), for this lesson or for all lessons. The list for all lessons is in **Settings**,
-together with the default voice and speed: paste a list from your company glossary there
-(`SAP = S A P`, one per line), or download it to share with colleagues.
+---
 
-## Lesson format
+## Lesson Format
 
-A lesson is plain HTML with your own CSS. Eumolpus needs three things:
+A lesson is standard HTML + CSS built around three conventions:
 
 ```html
 <section data-slide>
@@ -174,106 +207,101 @@ A lesson is plain HTML with your own CSS. Eumolpus needs three things:
 </section>
 ```
 
-- `<section data-slide>` is one slide on a 1920 × 1080 stage;
-- `<aside data-narration>` is what Kokoro says;
-- `data-step`, `data-enter`, `data-transition`, `[click]`, `[show id]`, `[mark id]`, `[focus id]`,
-  `[voice …]`, `[pause]` and friends say
-  what appears when.
+- `<section data-slide>` defines a slide on a 1920 × 1080 stage.
+- `<aside data-narration>` contains the script voiced by Kokoro.
+- `data-step`, `data-enter`, `data-transition`, and inline cues (`[click]`, `[show id]`, `[mark id]`, `[focus id]`, `[voice …]`, `[pause]`, etc.) control what happens and when.
 
-The complete reference, for people and for Copilot: [docs/FORMAT.md](docs/FORMAT.md). How to
-use it for a video that looks professional (pacing, which motion for which content, mistakes to
-avoid): [docs/DIRECTION.md](docs/DIRECTION.md). A full example lesson:
-[examples/forklift-safety/lesson.html](examples/forklift-safety/lesson.html); 17 directed slide
-patterns that use every effect: [examples/patterns/lesson.html](examples/patterns/lesson.html)
-(content and figures of both are made up for the demo; the forklift lesson is not real safety training).
+### Further Reading & Examples
 
-## How it works
+- **[docs/FORMAT.md](docs/FORMAT.md)** — Complete syntax and attribute reference (for authors and Copilot).
+- **[docs/DIRECTION.md](docs/DIRECTION.md)** — Director's guide: pacing, choosing the right motion, and common pitfalls.
+- **[examples/forklift-safety/lesson.html](examples/forklift-safety/lesson.html)** — Complete sample lesson.
+- **[examples/patterns/lesson.html](examples/patterns/lesson.html)** — 17 directed slide patterns demonstrating every built-in effect.
 
-1. **Narration:** Kokoro speaks each slide and reports when every word starts. A cue fires at the
-   start of the word after it (0.2 s early, plus its own shift). Pauses, lead-in and tail are
-   silence. Every cue is tied to a word, so when a sentence or a pause changes, everything after it
-   moves along.
-2. **One timeline:** from the cues and the `data-` attributes Eumolpus computes when every
-   animation starts and how long it takes. The preview in Studio and the renderer use exactly
-   this timeline and the same small runtime (`eumolpus/runtime/runtime.js`), which can put the
-   page into the state of any moment: what you see in the preview is what the video shows.
-3. **Render:** headless Chromium shows each frame and takes a screenshot. Frames where nothing
-   moves are captured once. Each slide becomes its own video segment (several in parallel),
-   cached by a hash of everything that affects it. FFmpeg joins the segments and adds the
-   narration and chapters.
-4. **Your file stays yours:** timeline edits rewrite only the attribute or the narration text they
-   touch; the rest of the HTML stays byte for byte as you uploaded it. The lesson's own scripts
-   never run (a Content Security Policy blocks them), and nothing is loaded from the internet.
-   The preview in Studio runs in a sandboxed frame with its own opaque origin (no `allow-same-origin`);
-   Studio drives it only through `postMessage`, so lesson content can't reach Studio or its API.
-5. **Formulas:** LaTeX in slide text (`$x^2$`, `$$…$$`) is turned into MathML in the page that
-   preview and render load; the lesson file keeps the LaTeX.
+*(Content and figures in both example lessons are fictional demo data; the forklift example is not real safety training.)*
 
-Subtitles show the narration as written ("1/3", "x²"). `--subtitles spoken` (or *Subtitles: As spoken*
-in Studio's Render panel) writes them as the voice says them ("one third", "x squared"), with the same
-cues and timing; the video segments are not rendered again for that.
+### How It Works Under the Hood
 
-## Command line
+1. **Word-anchored narration:** Kokoro voices each slide and outputs timestamps for every word. Cues fire at the start of the following word (0.2 s early, plus any custom offset). Because cues anchor to words, editing a sentence or pause automatically shifts everything after it.
+2. **Single deterministic timeline:** Studio's preview and the video renderer share the exact same computed timeline and runtime (`eumolpus/runtime/runtime.js`), which can seek the page to any exact timestamp—guaranteeing what you preview is what gets rendered.
+3. **Incremental Chromium + FFmpeg rendering:** Headless Chromium captures frames (static stretches are captured once). Each slide renders as an independent cached segment in parallel, hashed by all inputs that affect it. FFmpeg concatenates the segments, muxes loudness-normalized audio, and embeds slide chapters.
+4. **Non-destructive & sandboxed:** Timeline edits modify only the specific attributes or narration text they touch; the rest of your HTML stays byte-for-byte intact. Lesson scripts never execute (blocked by CSP), external network requests are blocked, and Studio's preview runs in a sandboxed iframe with an opaque origin (no `allow-same-origin`) controlled strictly over `postMessage`.
+5. **Math & subtitles:** LaTeX expressions (`$x^2$`, `$$…$$`) render as native MathML without altering the LaTeX in your source file. Subtitles default to the written narration (`1/3`, `x²`), or switch to `--subtitles spoken` (*As spoken* in Studio) for phonetic captions (`one third`, `x squared`) without re-rendering video segments.
 
-The image contains the `eumolpus` command, which works on any lesson folder:
+---
+
+## Command Line
+
+The Docker image bundles the `eumolpus` CLI for automation and batch rendering:
 
 ```bash
-docker compose exec eumolpus eumolpus check  /data/lessons/<id>/lesson.html
-docker compose run --rm -v "$PWD/my-lesson:/work" eumolpus eumolpus render /work/lesson.html --height 1080 -o /work/out
+# Check a lesson inside Studio's data volume
+docker compose exec eumolpus eumolpus check /data/lessons/<id>/lesson.html
+
+# Render a local lesson folder directly
+docker compose run --rm -v "$PWD/my-lesson:/work" eumolpus \
+  eumolpus render /work/lesson.html --height 1080 -o /work/out
 ```
 
-| Command | Does |
+| Command | Description |
 |---|---|
-| `eumolpus check lesson.html` | Check the lesson (exit code 1 on errors) |
-| `eumolpus check --layout lesson.html` | Also open it in the browser: text outside the slide, cut off, smaller than 24 px or at the edge (render prints the same warnings) |
-| `eumolpus review lesson.html [--storyboard] [--preview DIR] [--estimate]` | Direction tips (dead air, crowded or late steps, too many kinds of motion, …); `--storyboard` lists what happens at which second with the words spoken; `--preview` saves a picture of each slide's key moments; `--estimate` times it without the voice |
-| `eumolpus narrate lesson.html` | Speak it and print the cue times |
-| `eumolpus render lesson.html -o out [--height 720\|1080\|2160] [--subtitles written\|spoken]` | Narrate if needed, render MP4, subtitles and audio |
-| `eumolpus serve [--port 8080] [--data DIR]` | Run Studio |
-| `eumolpus voices` | List the 28 English voices |
-| `eumolpus models [--download]` | Check (or download) the voice model |
+| `eumolpus check lesson.html` | Validate lesson structure and cues (exits `1` on errors) |
+| `eumolpus check --layout lesson.html` | Also inspect in Chromium for overflow, clipping, text `< 24 px`, or edge crowding |
+| `eumolpus review lesson.html [--storyboard] [--preview DIR] [--estimate]` | Direction feedback (dead air, crowded steps, motion variety); `--storyboard` prints a second-by-second script; `--preview` saves key-frame PNGs; `--estimate` computes timing without TTS |
+| `eumolpus narrate lesson.html` | Voice the lesson and print cue timestamps |
+| `eumolpus render lesson.html -o out [--height 720\|1080\|2160] [--subtitles written\|spoken]` | Voice (if needed) and render MP4, subtitles, audio, and thumbnail |
+| `eumolpus serve [--port 8080] [--data DIR]` | Launch Eumolpus Studio |
+| `eumolpus voices` | List the 28 built-in English Kokoro voices |
+| `eumolpus models [--download]` | Check or download the Kokoro voice model |
+
+---
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| <http://localhost:8080> doesn't open | `docker compose ps` should show the container as running (healthy). `docker compose logs` shows why it isn't. Port taken? Change the left `8080` in `compose.yaml`. |
-| Red errors in the Check tab | They say what to fix and where. Narration errors you can fix in the Edit tab; others in the HTML (download it, fix it, upload it). |
-| A picture or font is missing in the video | Rendering is offline: files must be in the lesson zip with relative paths (`media/x.png`), not links to the internet. The Check tab lists such links. |
-| Text is cut off or reaches outside the slide | The Check tab lists it after the preview loads. Make the text shorter or smaller in the HTML. |
-| A word is mispronounced | Click it in the timeline → **Pronunciation…** |
-| An animation from a library (GSAP, …) doesn't play | Scripts don't run. Use `data-enter` effects or CSS `@keyframes`. |
-| Render is slow | Most time goes into slides with moving content. Static slides render in seconds. Only changed slides render again. |
-| Disk fills up | **Settings → Storage** clears the voice and slide caches; delete old videos in each lesson's **Videos** tab. |
+| <http://localhost:8080> doesn't open | Run `docker compose ps` to confirm the container is running (healthy), or `docker compose logs` to see errors. If port `8080` is busy, change the left port in `compose.yaml`. |
+| Red errors in the Check tab | Each item shows what to fix and where. Narration errors can be fixed in **Edit**; structural HTML issues can be fixed by downloading, editing, and re-uploading the file. |
+| Missing image or font in the rendered video | Rendering is completely offline: package assets inside the lesson `.zip` using relative paths (`media/x.png`) rather than internet URLs. The **Check** tab flags external links. |
+| Text is cut off or overflows the slide | Shown in **Check** once the preview loads. Shorten the copy or reduce its font size in the HTML. |
+| A word is mispronounced | Click the word on the **Words** track in the timeline → **Pronunciation…** (or review acronyms in the **Words** tab). |
+| A JS animation library (e.g., GSAP) doesn't run | Lesson JavaScript is disabled for security and determinism. Use `data-enter` effects or CSS `@keyframes`. |
+| Rendering feels slow | Static slides render in seconds; most time goes into animated slides. Subsequent renders skip unchanged slides automatically. |
+| Disk space is growing | Open **Settings → Storage** to clear voice and slide caches, and delete old renders from each lesson's **Videos** tab. |
+
+---
 
 ## Development
 
+### Repository Layout
+
 | Folder | Contents |
 |---|---|
-| `eumolpus/` | Python package: lesson parser and editor (`lesson.py`, `edit.py`), narration syntax (`narration.py`), Kokoro (`tts.py`), timeline (`timeline.py`), checker (`check.py`), direction review and storyboard (`review.py`), key-frame preview (`preview.py`), runtime (`runtime/`), renderer (`render.py`), Studio API (`server/`) |
-| `studio/` | Studio web app (React + TypeScript + Vite); `npm run build` writes into `eumolpus/server/static` |
-| `copilot/` | The Agent Builder prompt, the skill source (`skills/`) and the packaged skill (`upload/`) |
-| `examples/` | Example lesson; slide patterns (`patterns/`) |
-| `docs/` | Lesson format, director's guide, plan, screenshots |
-| `tests/` | Python tests (fake voice, real Chromium); `studio/src/*.test.ts` for the timeline math |
+| `eumolpus/` | Python package: lesson parser & editor (`lesson.py`, `edit.py`), narration parser (`narration.py`), Kokoro TTS (`tts.py`), timeline (`timeline.py`), checker (`check.py`), direction review (`review.py`), key-frame previews (`preview.py`), browser runtime (`runtime/`), renderer (`render.py`), and Studio API (`server/`) |
+| `studio/` | Studio web app (React + TypeScript + Vite); `npm run build` outputs to `eumolpus/server/static` |
+| `copilot/` | Agent Builder prompt, skill sources (`skills/`), and packaged skill zip (`upload/`) |
+| `examples/` | Sample forklift lesson and 17 slide patterns (`patterns/`) |
+| `docs/` | Lesson format spec, director's guide, design notes, and screenshots |
+| `tests/` | Python test suite (fake TTS + real Chromium); `studio/src/*.test.ts` for Studio and timeline math |
 
-Development needs **Python 3.10 to 3.12** (Kokoro 0.9.4 doesn't install on 3.13+; with a newer system Python
-use `uv venv -p 3.12` or `python3.12 -m venv .venv`).
+### Local Setup
+
+Local development requires **Python 3.10–3.12** (Kokoro 0.9.4 does not support Python 3.13+; if your system Python is newer, use `uv venv -p 3.12` or `python3.12 -m venv .venv`).
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install --index-url https://download.pytorch.org/whl/cpu torch
 pip install -e ".[dev]" && python -m playwright install chromium
-eumolpus models --download                       # Kokoro model and voices (~340 MB)
-(cd studio && npm ci && npm run build)            # or `npm run dev` on :5173 next to `eumolpus serve`
-EUMOLPUS_FAKE_TTS=1 eumolpus serve --data ./data   # a fast fake voice for UI work
-pytest                                            # and: (cd studio && npm test)
-python copilot/make_skills.py                     # rebuild the Copilot skill after changing it, the docs, the patterns or eumolpus/
+eumolpus models --download                         # Kokoro model and voices (~340 MB)
+(cd studio && npm ci && npm run build)             # or `npm run dev` on :5173 next to `eumolpus serve`
+EUMOLPUS_FAKE_TTS=1 eumolpus serve --data ./data   # fast fake voice for UI development
+pytest                                             # and: (cd studio && npm test)
+python copilot/make_skills.py                      # rebuild Copilot skill after editing skills, docs, patterns, or eumolpus/
 ```
 
-CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to
-`ghcr.io/<owner>/eumolpus` from `main` and `v*` tags, and renders the example inside it. A test
-fails if `copilot/upload/eumolpus-lesson.zip` is out of date.
+CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to `ghcr.io/<owner>/eumolpus` on `main` and `v*` tags, and renders the example lesson inside the container. Tests will fail if `copilot/upload/eumolpus-lesson.zip` is out of date.
+
+---
 
 ## License
 

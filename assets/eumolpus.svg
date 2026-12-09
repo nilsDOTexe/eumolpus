@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="16" x2="488" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#232826"/>
+      <stop offset="55%" stop-color="#151716"/>
+      <stop offset="100%" stop-color="#0C0F0E"/>
+    </linearGradient>
+    <radialGradient id="glow-emerald" cx="26%" cy="19%" r="74%">
+      <stop offset="0%" stop-color="#3CC29C" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#0E7A63" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#0E7A63" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-teal" cx="80%" cy="84%" r="55%">
+      <stop offset="0%" stop-color="#0E7A63" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#0E7A63" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-coral" cx="76%" cy="50%" r="24%">
+      <stop offset="0%" stop-color="#FF8678" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FF8678" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="8" x2="0" y2="504" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="45%" stop-color="#3CC29C" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="bar1" x1="144" y1="108" x2="144" y2="404" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCF3EB"/>
+    </linearGradient>
+    <linearGradient id="bar2" x1="226" y1="150" x2="226" y2="362" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B0F0DA"/>
+      <stop offset="100%" stop-color="#3CC29C"/>
+    </linearGradient>
+    <linearGradient id="bar3" x1="308" y1="192" x2="308" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4AD6AE"/>
+      <stop offset="100%" stop-color="#0E7A63"/>
+    </linearGradient>
+    <radialGradient id="apex" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FFA499"/>
+      <stop offset="40%" stop-color="#F26B5E"/>
+      <stop offset="100%" stop-color="#CF4137"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#bg)"/>
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#glow-emerald)"/>
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#glow-teal)"/>
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#glow-coral)"/>
+  <g filter="url(#shadow)">
+    <rect x="116" y="108" width="56" height="296" rx="28" fill="url(#bar1)"/>
+    <rect x="198" y="150" width="56" height="212" rx="28" fill="url(#bar2)"/>
+    <rect x="280" y="192" width="56" height="128" rx="28" fill="url(#bar3)"/>
+    <circle cx="390" cy="256" r="29" fill="url(#apex)"/>
+  </g>
+  <rect x="11" y="11" width="490" height="490" rx="113" fill="none" stroke="url(#rim)" stroke-width="5"/>
+</svg>
