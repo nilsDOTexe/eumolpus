@@ -236,12 +236,19 @@ def _wrap(source: str, n: int, w, by_id, slide_of, new_ids) -> Tuple[int, int, s
     close = _closing(source, tag)
     inner = source[tag.end:close]
     needle = html.escape(text, quote=False)
+    occ = int(w.get("occurrence", 1))
+    if occ < 1:
+        raise PlanError(f"slide {n}: wrap occurrence must be 1 or higher")
     # only in text, never inside a tag
+    hits = 0
     for m in re.finditer(re.escape(needle), inner):
         before = inner[:m.start()]
         if before.rfind("<") > before.rfind(">"):
             continue
         if "<" in inner[m.start():m.end()]:
+            continue
+        hits += 1
+        if hits < occ:
             continue
         attrs = _attrs(f"slide {n}, wrap '{text}'", w.get("attrs", {}))
         extra = "".join(f' {k}="{html.escape(v, quote=True)}"' for k, v in attrs.items() if v is not None)

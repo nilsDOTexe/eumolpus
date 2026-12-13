@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from conftest import ROOT
 
-SCRIPTS = ROOT / "copilot" / "skills" / "eumolpus-lesson" / "scripts"
+SCRIPTS = ROOT / "copilot" / "skills" / "eumolpus-pptx" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import design  # noqa: E402
@@ -28,7 +28,8 @@ from pptximport.styles import Colors, Theme, color_of, css_color  # noqa: E402
 from eumolpus.check import check_file  # noqa: E402
 
 DECK = ROOT / "tests" / "fixtures" / "features.pptx"
-ZIP = ROOT / "copilot" / "upload" / "eumolpus-lesson.zip"
+PPTX_ZIP = ROOT / "copilot" / "upload" / "eumolpus-pptx.zip"
+VERIFY_ZIP = ROOT / "copilot" / "upload" / "eumolpus-verify.zip"
 
 
 @pytest.fixture(scope="module")
@@ -262,9 +263,9 @@ def test_direct_refuses_what_would_touch_the_design(converted, plan, message):
 
 
 def run_skill_checker(tmp_path, *args):
-    d = tmp_path / "skill"
+    d = tmp_path / "verify_skill"
     if not d.exists():
-        with zipfile.ZipFile(ZIP) as z:
+        with zipfile.ZipFile(VERIFY_ZIP) as z:
             z.extractall(d)
     r = subprocess.run([sys.executable, "-I", str(d / "scripts" / "check_lesson.py"), *map(str, args)],
                        capture_output=True, text=True, cwd=tmp_path)
@@ -287,23 +288,33 @@ def test_checker_guards_the_design(converted, tmp_path):
 
 
 def test_skill_ships_the_converter():
-    with zipfile.ZipFile(ZIP) as z:
+    with zipfile.ZipFile(PPTX_ZIP) as z:
         names = set(z.namelist())
         skill = z.read("SKILL.md").decode("utf-8")
     for n in ("scripts/pptx_to_lesson.py", "scripts/design.py", "scripts/direct.py", "scripts/pptximport/convert.py",
-              "scripts/pptximport/presets.py", "scripts/pptximport/__init__.py"):
+              "scripts/pptximport/presets.py", "scripts/pptximport/__init__.py", "references/pptx-directing.md"):
         assert n in names, n
     assert not [n for n in names if n.startswith("scripts/") and not n.endswith((".py", ".js", ".cjs"))], \
         "Agent Builder takes only scripts in scripts/"
-    assert "## From a PowerPoint" in skill and "DESIGN KEPT" in skill and "rebuild each slide" not in skill
+    assert "DESIGN KEPT" in skill and "pptx_to_lesson.py" in skill and "direct.py" in skill
     instructions = (ROOT / "copilot" / "agent-instructions.txt").read_text(encoding="utf-8")
-    assert "keeps its design" in instructions and "direct.py" in instructions
+    assert "eumolpus-pptx" in instructions and "direct.py" in instructions and "DESIGN KEPT" in instructions
+
+
+def test_direct_wrap_supports_occurrence():
+    src = ('<!DOCTYPE html><html><body><section data-slide>'
+           '<p id="s1-p1">Step 1 leads to Step 1 repeat.</p>'
+           '<aside data-narration>Hi.</aside></section></body></html>')
+    out, _ = direct.apply(src, {"slides": {"1": {"wrap": [
+        {"in": "s1-p1", "text": "Step 1", "id": "s1-second", "occurrence": 2, "attrs": {"data-mark": "circle"}}
+    ]}}})
+    assert 'Step 1 leads to <span id="s1-second" data-mark="circle">Step 1</span> repeat.' in out
 
 
 def test_skill_converts_without_third_party_packages(tmp_path):
     """Copilot's sandbox may lack python-pptx and lxml: the converter needs the standard library only."""
-    d = tmp_path / "skill"
-    with zipfile.ZipFile(ZIP) as z:
+    d = tmp_path / "pptx_skill"
+    with zipfile.ZipFile(PPTX_ZIP) as z:
         z.extractall(d)
     r = subprocess.run([sys.executable, "-I", "-S", str(d / "scripts" / "pptx_to_lesson.py"), str(DECK), "--out",
                         str(tmp_path / "l")], capture_output=True, text=True, cwd=tmp_path)

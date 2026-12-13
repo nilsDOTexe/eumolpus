@@ -1,13 +1,14 @@
 # Directing a lesson
 
 [FORMAT.md](FORMAT.md) says what a lesson *can* do. This page says what makes a *good video*: which motion
-fits which content, how fast things should happen, and what to avoid. It is part of the Copilot skill, and the
-agent reads it before it plans a lesson.
+fits which content, how fast things should happen, and what to avoid. It is part of the `eumolpus-motion`
+Copilot skill, and the agent reads it before directing a lesson.
 
-`examples/patterns/lesson.html` (in the skill: `patterns.html`) puts it into practice: 17 slides, one per
-common kind of content, each with a comment that says when to use it and how its motion works. It uses every
-effect, cue and easing, and passes the checker and the review without a tip. Copy its CSS and the slides you
-need, then change the content.
+`examples/patterns/lesson.html` puts it into practice: 17 slides, one per common kind of content, each with a
+comment that says when to use it and how its motion works. It uses every effect, cue and easing, and passes the
+checker and the review without a tip. The `eumolpus-motion` skill also ships split pattern modules (including
+Magic Move, ambient hero, radial gauge, trend line, UI walkthrough and animated architecture scenes). Copy the
+CSS and the slides you need, then change the content.
 
 ## Ten principles
 
@@ -177,7 +178,7 @@ effect backwards and takes 65 % of the entrance length; `data-ease-out` changes 
 | Transition | Use for |
 |---|---|
 | `fade` | The whole lesson: `<html data-transition="fade">` |
-| `morph` | Magic Move: elements sharing `data-morph-id="name"` across consecutive slides glide and resize smoothly from old to new position (good for carrying a hero card, diagram or title into the next slide) |
+| `morph` | Magic Move: elements sharing `data-morph-id="name"` across consecutive slides glide and resize smoothly from old to new position (good for carrying a hero card, diagram or title into the next slide). Leave the incoming `data-morph-id` element visible from slide start (no `data-step`, `data-enter` or `[show]`) and set `data-lead-in="0.8"` or higher when speech should wait for the glide |
 | `dip` | The first slide of a chapter (with `data-lead-in="1"` so the voice starts after the black) |
 | `push-left` | A slide that continues the previous one (same subject, next part); `push-right` to go back |
 | `push-up`, `push-down` | Rarely: a vertical sequence (levels of a hierarchy) |
@@ -187,9 +188,13 @@ effect backwards and takes 65 % of the entrance length; `data-ease-out` changes 
 
 Never more than three kinds in one lesson.
 
-### Ambient motion (`data-ambient`)
+### Ambient motion (`data-ambient`) and 60 fps
 
 Use `data-ambient` sparingly (at most one element per slide) to keep a hero photo, background art or standalone diagram gently alive while the voice speaks: `ken-burns` (slow zoom-in with slight drift), `zoom-in`, `zoom-out`, `pan-left`, `pan-right`, or `float` (gentle vertical bob). Avoid putting ambient motion on body text or busy multi-step layouts.
+
+Set `data-fps="60"` on `<html>` whenever a lesson uses `spring` or `elastic` easings, camera `[pan]`/`[focus]` moves, `[travel]`/`follow`, `morph` transitions or `data-ambient`—the extra frames make curves and zooms visibly silkier.
+
+Subtle, deterministic CSS `@keyframes` (such as a slow `stroke-dashoffset` flow along a pipe or circuit, a quiet status pulse, or a slow rotating gear) can add broadcast polish to technical diagrams. Keep loops slow and restrained, and ensure elements stay inside the 1920 × 1080 stage at every point of the loop.
 
 ### Voice
 
@@ -226,7 +231,7 @@ Use `data-ambient` sparingly (at most one element per slide) to keep a hero phot
 
 ## Directing a deck converted from PowerPoint
 
-A lesson made by the Copilot skill's `pptx_to_lesson.py` looks exactly like the user's deck, and it must stay
+A lesson made by the `eumolpus-pptx` skill's `pptx_to_lesson.py` looks exactly like the user's deck, and it must stay
 that way: its layout, colours, fonts, pictures and wording are the user's decisions, even where this guide would
 choose differently (small footer text, a bullet slide, a busy chart). Direct it only with `data-*` attributes and
 the narration; the principles, the pacing numbers and the motion vocabulary above apply in full, the sections on

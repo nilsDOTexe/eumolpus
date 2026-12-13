@@ -1,6 +1,6 @@
-"""Check a Eumolpus lesson, review its direction, preview it and package it.
+"""Check a Eumolpus lesson, review its direction and motion craft, preview it and package it.
 
-    python check_lesson.py lesson.html                     # check + director's review: CHECK OK / CHECK FAILED, tips
+    python check_lesson.py lesson.html                     # check + review + motion profile: CHECK OK / CHECK FAILED
     python check_lesson.py lesson.html --storyboard        # also: what appears when, with the words being spoken
     python check_lesson.py lesson.html --preview preview   # also: frames of every slide and the layout report
     python check_lesson.py lesson.html --zip lesson.zip    # check, then package the HTML and every file it uses
@@ -105,6 +105,105 @@ def design_check(lesson_path: Path, accept: bool) -> bool:
     return False
 
 
+def motion_profile(lesson, tl: dict) -> tuple[str, list[str]]:
+    """Summarize visual & animation craft and surface actionable polish opportunities."""
+    active_slides = [s for s in lesson.slides if not s.skipped]
+    n = len(active_slides)
+    tl_slides = [s for s in tl["slides"] if not s.get("skipped")]
+    fps = tl.get("fps", 30)
+
+    effects: set[str] = set()
+    eases: set[str] = set()
+    cues: set[str] = set()
+    transitions: set[str] = set()
+    ambient_count = 0
+    ambient_heavy: list[int] = []
+    magic_pairs = 0
+    unlinked_morph: list[int] = []
+    visual_slides = 0
+    has_count = False
+    smooth_features: set[str] = set()
+
+    prev_mids: set[str] = set()
+    for sl, ts in zip(active_slides, tl_slides):
+        if any(el.tag in ("svg", "img", "table", "math") for el in sl.elements):
+            visual_slides += 1
+        sl_amb = len(ts.get("ambient", []))
+        ambient_count += sl_amb
+        if sl_amb > 1:
+            ambient_heavy.append(sl.number)
+        if sl_amb:
+            smooth_features.add("data-ambient")
+        if ts.get("transition"):
+            tr = ts["transition"]["effect"]
+            transitions.add(tr)
+            if tr == "morph":
+                smooth_features.add("morph transition")
+        for el in ts.get("elements", []):
+            for ev in el.get("events", []):
+                eff = ev.get("effect", "")
+                if eff:
+                    effects.add(eff)
+                if eff == "count":
+                    has_count = True
+                ea = ev.get("ease")
+                if ea:
+                    eases.add(ea)
+                    if ea in ("spring", "elastic"):
+                        smooth_features.add(f"{ea} easing")
+        for c in ts.get("cues", []):
+            kind = c.get("kind")
+            if kind and kind != "click":
+                cues.add(kind)
+                if kind in ("pan", "focus"):
+                    smooth_features.add("camera pan/focus")
+                if kind == "travel":
+                    smooth_features.add("path travel")
+        for a in ts.get("actions", []):
+            if a.get("kind") == "travel":
+                smooth_features.add("path travel")
+        mids = {(el.attr("data-morph-id") or "").strip() for el in sl.elements if (el.attr("data-morph-id") or "").strip()}
+        shared = mids & prev_mids
+        if shared:
+            tr = ts["transition"]["effect"] if ts.get("transition") else "none"
+            if tr == "morph":
+                magic_pairs += 1
+            else:
+                unlinked_morph.append(sl.number)
+        prev_mids = mids
+
+    css_text = re.sub(r"/\*.*?\*/", "", "\n".join(text for _, text in lesson.styles), flags=re.S)
+    keyframes = len(re.findall(r"@keyframes\s+[\w-]+", css_text, re.I))
+
+    summary = (
+        f"MOTION PROFILE: {n} slide(s) · {fps} fps · visuals on {visual_slides}/{n} slide(s)"
+        f" · effects=[{', '.join(sorted(effects)) or 'none'}]"
+        f" · cues=[{', '.join(sorted(cues)) or 'none'}]"
+        f" · transitions=[{', '.join(sorted(transitions)) or 'none'}]"
+        f" · magic-move={magic_pairs} · ambient={ambient_count} · keyframes={keyframes}"
+    )
+
+    notes: list[str] = []
+    is_pptx = converted(lesson.source)
+    if smooth_features and fps < 60:
+        notes.append(f'Add data-fps="60" on <html> for smoother {", ".join(sorted(smooth_features))}.')
+    if has_count and "tabular-nums" not in lesson.source.lower():
+        notes.append("Add font-variant-numeric: tabular-nums on counting numbers so digits don't jitter.")
+    if ambient_heavy:
+        notes.append(f"Slide(s) {', '.join(map(str, ambient_heavy))} have more than one data-ambient element: keep at most one per slide.")
+    if unlinked_morph:
+        notes.append(f'Slide(s) {", ".join(map(str, unlinked_morph))} share data-morph-id with the previous slide but do not use data-transition="morph".')
+    if not is_pptx and n >= 5:
+        generic = {"fade", "appear", "slide-up", "slide-down", "slide-left", "slide-right"}
+        if effects and effects <= generic and not (cues & {"move", "morph", "travel", "turn", "scale", "read"}):
+            notes.append("All slides use only generic fade/slide effects: mix in semantic motion (count for numbers, "
+                         "grow-up + spring for bars, draw for diagrams, words for key rules, morph for changes).")
+        if visual_slides == 0:
+            notes.append("No inline <svg>, <img>, <table> or <math> visuals across the deck: add clean SVG diagrams, "
+                         "icons or charts so viewers see what they hear.")
+    return summary, notes
+
+
 def reference_images(ref: Path, out_dir: Path) -> list:
     """Pictures of the deck's slides, in order: from a PDF, a folder of images or a zip of images."""
     folder = out_dir / "reference"
@@ -168,7 +267,7 @@ def _rasterise(pdf: Path, folder: Path, width: int = 960) -> list:
 
 
 def direct(lesson_path: Path, storyboard_too: bool, preview_dir, reference=None) -> None:
-    """The director's review (tips), optionally the storyboard, the preview and the comparison with the deck.
+    """The director's review (tips), motion profile, optionally the storyboard, preview and reference comparison.
     Never fails the check."""
     try:
         from eumolpus.review import estimate, review, storyboard
@@ -186,6 +285,10 @@ def direct(lesson_path: Path, storyboard_too: bool, preview_dir, reference=None)
     for i in tips:
         print(f"TIP      {i}")
     print(f"REVIEW: {len(tips)} tip(s). Fix them, or keep one only for a good reason." if tips else "REVIEW OK: no tips.")
+    summary, craft = motion_profile(lesson, tl)
+    print(summary)
+    for note in craft:
+        print(f"CRAFT    {note}")
     if storyboard_too:
         print("\nSTORYBOARD (seconds from the slide start, estimated; «» = the words at that moment)\n")
         print("\n".join(storyboard(tl, lesson)))

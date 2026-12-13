@@ -1,113 +1,75 @@
-# Copilot agent: "Lesson Writer"
+# Copilot Agent: "Lesson Writer"
 
-A Microsoft 365 Copilot agent, built in **Agent Builder**, that writes Eumolpus lessons: one HTML
-file with the slides, their design and the narration. It works from a topic or a document, in
-your company's design if you give it one, or from your PowerPoint, which it recreates exactly and
-only brings to life. Everything here works in Agent Builder; you don't need Copilot Studio.
+A Microsoft 365 Copilot agent, built in **Agent Builder** (no Copilot Studio required), that plans, directs, writes, converts, polishes and verifies Eumolpus training lessons.
 
-## How it makes good videos
+Instead of one overloaded skill file, the agent uses **five focused, progressive-disclosure skills**—staying comfortably inside Microsoft 365 Copilot Agent Builder's limits (**5 of 8 max skills**, **60 of 350 max files total**, every `SKILL.md` well under 20,000 characters, max folder depth 2, zero `.css` or unsupported script-folder files). That leaves **3 free skill slots** if you also want to attach your own company brand, glossary or domain skills!
 
-- **Directs, not decorates.** The skill carries a director's guide ([DIRECTION.md](../docs/DIRECTION.md):
-  pacing in numbers, which motion suits which content, the mistakes that look amateur) and a
-  library of 17 directed slide patterns ([patterns](../examples/patterns/lesson.html): title,
-  agenda, big number, chart, process, things moving into place, comparison, problem and fix, key
-  message, diagram with a camera, change of shape, formula, warning, journey, timeline, quote,
-  summary). Together they use every effect, easing, mark, camera move and cue Eumolpus has.
-- **Storyboard first.** You approve a table with a pattern, what the viewer sees and how it moves,
-  and the narration for every slide before it writes the HTML.
-- **Reviews its own work.** The skill's script estimates the length without a voice (about ±10 %
-  of Kokoro), then flags what makes a video feel slow or busy: dead air, steps that come too
-  close or too late, animations still running at the next step, too many kinds of motion, a deck
-  of bullet lists, no transitions, nothing to look at. `--storyboard` prints what happens at which
-  second with the words spoken at that moment.
-- **Looks at the result.** Where Copilot's sandbox has a browser with Playwright, the script takes
-  pictures of each slide's key moments and checks the layout (cut-off or tiny text). Where it
-  doesn't, it says so and the agent goes on with the check and the review.
+## The five modular skills (`copilot/upload/`)
 
-## Your PowerPoint, exactly as it is
+| Skill zip | Role | Inside |
+|---|---|---|
+| `eumolpus-author.zip` | **Plan, script & format** | Authoring workflow, `FORMAT.md`, 28 Kokoro voice pairings (`voices.md`), 5 curated 1920 × 1080 color palettes & brand-mapping guide (`themes.md`), complete example lesson |
+| `eumolpus-motion.zip` | **Broadcast motion & visuals** | 3-layer choreography playbook, `DIRECTION.md`, advanced choreography cookbook (Magic Move, UI walkthroughs, restrained CSS `@keyframes`, camera tours), inline SVG craft guide, **6 split pattern modules** (26 directed patterns total—loaded selectively per storyboard), and `svg_helpers.py` (exact bar charts, trend lines, donut gauges, flow diagrams & pace estimator) |
+| `eumolpus-pptx.zip` | **PowerPoint → video (exact design)** | Stdlib-only OOXML converter (`pptx_to_lesson.py`, `pptximport/`), safe JSON direction applicator (`direct.py`), design fingerprint guard (`design.py`), and `pptx-directing.md` (animating paragraphs, table rows, chart series, `wrap` highlights, camera tours & Magic Move while keeping `DESIGN KEPT`) |
+| `eumolpus-polish.zip` | **Studio round-trip & upgrades** | Surgical slide editor & Studio-tweak preservation auditor (`patch_lesson.py`: `inspect`, `get`, `replace`, `insert`, `delete`, `audit-preserved`), Review Mode note handling, and `upgrade-playbook.md` ("Make it better") |
+| `eumolpus-verify.zip` | **Check, review, preview & zip** | Eumolpus's own checker, pacing review, **Motion Profile** craft audit (`60 fps`, `tabular-nums`, visual density, Magic Move pairs, ambient restraint), storyboard estimator, browser preview & PDF reference comparison (`check_lesson.py`), and `.zip` packager |
 
-Give the agent a `.pptx` and the video looks like your deck, pixel for pixel: the skill's converter
-writes every slide as HTML with each shape, picture, text box, table and chart at its exact
-position, in its colours and fonts, including the slide master (logo, footer, page number). The
-speaker notes become the first draft of the narration (in English). The agent then directs the deck:
-it proposes which element appears on which click and how it moves, starting from your deck's own
-animations, and writes the narration. It changes nothing else. The checker compares every slide's
-design with the conversion and refuses a lesson whose design changed (unless you asked for it).
+> **Core vs. optional:** Upload all 5 for the complete workflow. If you never convert PowerPoints or never round-trip from Studio, `eumolpus-author.zip`, `eumolpus-motion.zip` and `eumolpus-verify.zip` form the minimal 3-skill core.
 
-For the best result, attach:
+## How it produces standout animations
 
-- **The .pptx** (an old .ppt: save it as .pptx first).
-- **A PDF export of the deck** (PowerPoint: File → Export → PDF), if you can. The agent puts every
-  slide next to PowerPoint's own picture of it and tells you where they differ.
-- **Your company fonts** as .ttf or .otf files, if the deck uses fonts that aren't on every computer.
-  Without them, the agent tells you which fonts it had to replace. Arial, Calibri, Cambria, Times New
-  Roman and Courier New need nothing: Eumolpus has fonts with the same widths, so lines break as in
-  PowerPoint. For a font in every lesson, put its files in Eumolpus's `fonts` folder instead (see the
-  main README).
+- **Progressive disclosure, zero context bloat.** Copilot loads only the skill(s) and the exact split pattern files needed for the approved storyboard (for example, `data-charts.html` + `advanced-motion.html` instead of dumping one 50 KB pattern monolith into context).
+- **Broadcast-grade choreography.** Covers all 17 classic Eumolpus patterns plus **Magic Move** 2-slide continuity (`data-transition="morph"` + `data-morph-id`), **software UI walkthroughs** (cursor `[move]` + button `[pulse]` + `appear` state swaps), **live system architectures** (restrained CSS `@keyframes` dashed flows + `[pan]` tours + `data-ambient="float"`), **annotated spotlights** (`data-ambient="ken-burns"` + region overlays), **radial donut gauges**, **trend line charts**, and **60 fps** (`data-fps="60"`).
+- **Mathematically exact charts & SVGs.** `eumolpus-motion/scripts/svg_helpers.py` generates proportional bar charts, smooth trend lines, radial donut arcs and evenly spaced flow diagrams with theme CSS variables so coordinates and proportions never break.
+- **Self-auditing quality loop.** `eumolpus-verify/scripts/check_lesson.py` validates structure & cues (`CHECK OK`), checks pacing (`REVIEW OK`), inspects animation richness & FPS (`MOTION PROFILE` + `CRAFT` notes), prints a second-by-second `--storyboard`, and captures key frames + layout warnings via `--preview` where a sandbox browser is present.
+- **Zero lost Studio edits.** `eumolpus-polish/scripts/patch_lesson.py` edits only the targeted slide(s) and audits that untouched slides keep every manual Studio tweak (`PRESERVED OK`: cue offsets, pauses, voices, marks, `data-ambient`, `data-morph-id`, `data-fps`, etc.) while resolving Studio Review Mode timestamped notes.
 
-What doesn't come across exactly, and the agent says so when a deck has it: charts are redrawn
-from their data (colours, axes and labels match; fine details may differ), EMF/WMF pictures, 3D,
-glow and reflection effects, SmartArt without its saved drawing, and newer chart types (waterfall,
-treemap, …). Video and audio on slides aren't played.
+## Your PowerPoint, faithfully preserved
 
-## How it stays reliable
+Attach a `.pptx` and `eumolpus-pptx` converts every slide into HTML with each shape, picture, text box, table, chart and master element at its exact position, colors and fonts. Speaker notes become the first draft of English narration. Copilot directs animations, pointing (`wrap` + `[mark]`), camera tours (`[pan]`/`[focus]`), chart reveals and even Magic Move strictly via `direct.py`, while `check_lesson.py` verifies **`DESIGN KEPT`**.
 
-- **One skill** ([about skills](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/agent-builder-add-skills)):
-  a zip with instructions, the guide, the format reference, the patterns, a complete example
-  lesson and Eumolpus's own checker, review and preview, which run in Copilot's code interpreter.
-- **Checked before delivery.** Copilot runs the checker until it prints `CHECK OK`, so the lesson
-  that reaches Eumolpus is valid: one `[click]` per step, existing ids, no external files.
-- **Timing tweaks survive.** When you upload a lesson that you adjusted in Eumolpus Studio,
-  Copilot edits that file and keeps your moved cues, pauses and durations.
+For best PowerPoint results, attach:
+- **The `.pptx`** (for an old `.ppt`, save as `.pptx` first in PowerPoint).
+- **A PDF export of the deck** (PowerPoint: File → Export → PDF), if available—enables visual side-by-side comparison (`--reference`).
+- **Your company fonts** (`.ttf`/`.otf`/`.woff`), if the deck uses non-standard fonts. Arial, Calibri, Cambria, Times New Roman and Courier New already have metric-matched stand-ins.
 
-## What's in this folder
+## Setup (once, ~5 minutes)
 
-| File | What it is for |
-|---|---|
-| [agent-builder-prompt.md](agent-builder-prompt.md) | Prompt for Agent Builder that creates the agent |
-| `upload/eumolpus-lesson.zip` | The skill to upload |
-| [agent-instructions.txt](agent-instructions.txt) | The agent's instructions (also inside the prompt) |
-| `skills/`, `make_skills.py` | Sources of the skill; `make_skills.py` builds the zip (it adds the checker, review and preview from `eumolpus/`, `docs/FORMAT.md`, `docs/DIRECTION.md`, the patterns and the example) and refuses files Agent Builder wouldn't take |
+1. In Microsoft 365 Copilot (app or <https://m365.cloud.microsoft>) go to **Agents & Skills** → **New agent**.
+2. Paste everything between the two lines in [agent-builder-prompt.md](agent-builder-prompt.md) into **Message Agent Builder** and send it.
+3. On the **Configure** tab, confirm the instructions match [agent-instructions.txt](agent-instructions.txt) and that **Code interpreter** is **on** (leave web search and image generation off).
+4. Under **Skills** → **Add**, upload the five `.zip` files from `copilot/upload/`:
+   - `eumolpus-author.zip`
+   - `eumolpus-motion.zip`
+   - `eumolpus-pptx.zip`
+   - `eumolpus-polish.zip`
+   - `eumolpus-verify.zip`
+5. In the **Try it** pane, test: *"Create a 2-minute animated lesson on washing your hands."* Approve the storyboard; confirm you receive `lesson.html` or `lesson.zip` after `CHECK OK`. Then select **Create**.
 
-## Setup (once, about 5 minutes)
-
-1. In Microsoft 365 Copilot (app or <https://m365.cloud.microsoft>) go to **Agents & Skills** →
-   **New agent**. Paste the prompt from [agent-builder-prompt.md](agent-builder-prompt.md)
-   (everything between the two lines) into the **Message Agent Builder** box and send it.
-2. On the **Configure** tab, check that the instructions match
-   [agent-instructions.txt](agent-instructions.txt) and that **Code interpreter** is on.
-3. Under **Skills** → **Add**, upload `upload/eumolpus-lesson.zip`.
-4. In the **Try it** pane, ask: *"Create a 2-minute lesson on washing your hands."* Approve the
-   storyboard; you should get a `lesson.zip` or `lesson.html` after a `CHECK OK`. Then select **Create**.
-
-**Updating an existing agent:** upload the new `upload/eumolpus-lesson.zip` under **Skills**
-(replace the old one) and paste the new [agent-instructions.txt](agent-instructions.txt) into the
-instructions on the **Configure** tab.
+**Updating an existing agent:** under **Skills**, remove the old skill package(s), upload the five new `.zip` files from `copilot/upload/`, and paste the updated [agent-instructions.txt](agent-instructions.txt) into the instructions field on **Configure**.
 
 ## Using it
 
-1. Describe the lesson: topic, audience, length, and attach source material. For your company
-   look, name your colors and fonts. To turn a finished PowerPoint into a video, attach it (and a
-   PDF export and your font files, see above).
-2. Approve or change the storyboard: one row per slide with its pattern, what appears and how,
-   and the narration in one line.
-3. Download the lesson right away (Copilot keeps generated files only for the chat session).
-4. In Eumolpus Studio, drop it into the library. To replace a lesson, drop the new file on the
-   lesson's **Upload** button; Studio shows what changed before it applies it.
+1. **New lesson:** Name topic, audience, target length, optional company colors/fonts, and attach any source docs. Approve or refine the storyboard table, then download the finished lesson right away (Copilot keeps generated files only for the chat session) and drop it into Eumolpus Studio.
+2. **From PowerPoint:** Attach your `.pptx` (plus optional PDF export and font files). Approve the motion plan, confirm `DESIGN KEPT`, and download `lesson.zip`.
+3. **Round-trip from Studio:** Click **Export** in Eumolpus Studio (with your Check items and Review Mode notes), attach the exported file in Copilot, and paste the copied prompt. Upload Copilot's revision back in Studio with **Upload** to inspect the diff before applying.
 
-To change a lesson after timing it in Studio: download the HTML from Studio (**HTML** button),
-attach it in the chat, and say what to change. *"Make it better"* works too: the agent reviews the
-lesson and improves its pacing, motion and slide designs.
+## Rebuilding the skill packages (developers)
 
-## If something goes wrong
+```bash
+python copilot/make_skills.py
+```
+
+`make_skills.py` packages all five skills into `copilot/upload/*.zip` and enforces every Agent Builder rule (max 8 skills, max 350 total files, allowed extensions, script-only `scripts/`, max depth 3, `< 20,000` chars per `SKILL.md`, `name`/`description` front-matter limits, and Responsible-AI copyright checks).
+
+## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| The agent doesn't use the skill | Check the skill is listed under **Skills** on the Configure tab and that the code interpreter is on. Ask: "Use the eumolpus-lesson skill." |
-| "CHECK FAILED" again and again | Ask the agent to show the checker output and fix the first error only, then check again. |
-| Studio shows red errors | Download the HTML, attach it in the chat and say "Check this lesson and fix the errors." |
-| External image or font warnings | Ask the agent to draw the picture as inline SVG, or put the file in the zip. |
-| "PREVIEW UNAVAILABLE" | Copilot's sandbox has no browser for the pictures this time. Nothing is wrong with the lesson; check the layout in Studio's Check tab instead. |
-| The video feels slow or busy | Attach the lesson and say "Make it better", or name the slide: "Slide 4 is too static." |
-| A converted slide doesn't look like the deck | Attach a PDF export of the deck and the fonts it uses, and ask the agent to compare again. A font named "NOT AVAILABLE" in its report is the usual cause. |
-| "DESIGN CHANGED" | Something other than animations and narration was edited. Ask the agent to convert the deck again and re-apply its plan. If you asked for that change, tell it to accept the design. |
+| The agent doesn't invoke a skill | Confirm all 5 skills appear under **Skills** on Configure and **Code interpreter** is on. Prompt explicitly: *"Use eumolpus-author, eumolpus-motion and eumolpus-verify."* |
+| "CHECK FAILED" repeatedly | Ask the agent to print `check_lesson.py` output and fix the first `ERROR` only, then re-check. |
+| "PREVIEW UNAVAILABLE" | Copilot's sandbox has no Chromium browser in this session. Proceed—`CHECK OK`, review, motion profile and storyboard remain valid; inspect visuals in Studio's Check tab. |
+| Video feels slow or plain | Attach the exported lesson and ask: *"Use eumolpus-polish and eumolpus-motion to upgrade pacing, SVG visuals and animations."* |
+| Converted deck differs from PowerPoint | Attach a PDF export and any font marked `NOT AVAILABLE` in `conversion.txt`, and ask the agent to re-convert and re-compare. |
+| "DESIGN CHANGED" on a PowerPoint lesson | Ask the agent to re-convert with `pptx_to_lesson.py` and re-apply `plan.json` via `direct.py`. If you requested a visual edit, tell it to run `--accept-design`. |
+| Studio timing edits disappeared | Ask the agent to re-run `patch_lesson.py audit-preserved` against the original uploaded file and restore untouched slides. |

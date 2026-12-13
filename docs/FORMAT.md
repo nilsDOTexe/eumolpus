@@ -4,7 +4,7 @@ A Eumolpus lesson is **one HTML file**: the slides, their styling and the narrat
 yourself or have the Copilot agent write it. Eumolpus never changes how a slide looks; it only
 decides **when** things appear, and voices the narration with Kokoro.
 
-This page is the complete reference. It is also part of the Copilot skill, so Copilot follows
+This page is the complete reference. It is also part of the `eumolpus-author` Copilot skill, so Copilot follows
 exactly these rules.
 
 ## A complete example
@@ -48,10 +48,11 @@ exactly these rules.
 </html>
 ```
 
-`examples/forklift-safety/lesson.html` is a complete lesson (`example/lesson.html` in the Copilot skill).
-`examples/patterns/lesson.html` (`patterns.html` in the skill) is a library of 17 directed slides (title,
-chart, process, comparison, diagram with a camera, journey, quote, …) that together use every effect,
-easing, mark and cue. How to choose among them for a good video: [DIRECTION.md](DIRECTION.md).
+`examples/forklift-safety/lesson.html` is a complete lesson (`example/lesson.html` in the `eumolpus-author` skill).
+`examples/patterns/lesson.html` is a library of 17 directed slides (title, chart, process, comparison, diagram
+with a camera, journey, quote, …) that together use every effect, easing, mark and cue; the `eumolpus-motion`
+skill ships an expanded modular pattern library organized by topic. How to choose among them for a good video:
+[DIRECTION.md](DIRECTION.md).
 
 ## Slides
 
@@ -306,7 +307,7 @@ Transitions:
 |---|---|---|
 | `none` | – | a cut |
 | `fade` | 0.6 s | the new slide fades in over the old one |
-| `morph` | 0.8 s | Magic Move: elements sharing `data-morph-id="name"` across consecutive slides glide and resize smoothly from their old box to their new box while the rest cross-fades |
+| `morph` | 0.8 s | Magic Move: elements sharing `data-morph-id="name"` across consecutive slides glide and resize smoothly from their old box to their new box while the rest cross-fades. Keep each `data-morph-id` unique per slide, and leave the incoming target visible from slide start (no `data-step`, `data-enter` or `[show]`) |
 | `dip` | 1 s | fades through black: good between chapters |
 | `push-left`, `push-right`, `push-up`, `push-down` | 0.8 s | the new slide pushes the old one out in that direction |
 | `zoom` | 0.7 s | the old slide grows slightly while the new one fades in |

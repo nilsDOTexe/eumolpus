@@ -213,3 +213,42 @@ def test_extra_attributes():
                                     'data-morph-points="0,0 9,9 0,9" points="0,0 9,0 9,9"/><circle data-step="1" '
                                     'data-enter="follow" data-follow="#p" data-follow-rotate="auto" r="2"/></svg>'
                                     '<aside data-narration>[click] [turn p 45] [scale p 2]</aside>'))
+
+
+def test_ambient_and_magic_move_validation():
+    bad_amb = messages(lesson_html('<div data-ambient="drift">x</div><aside data-narration>Hi.</aside>'))
+    assert any('data-ambient="drift"' in m for m in bad_amb)
+    ok_amb = messages(lesson_html('<div data-ambient="ken-burns">x</div><aside data-narration>Hi.</aside>'))
+    assert not ok_amb
+
+    # Magic Move: duplicate data-morph-id, unmatched morph transition, and hidden incoming target
+    dup = messages(lesson_html('<div data-morph-id="a">1</div><div data-morph-id="a">2</div><aside data-narration>Hi.</aside>'),
+                   level="warning")
+    assert any('data-morph-id="a" is used twice' in m for m in dup)
+
+    unmatched = messages(
+        '<!DOCTYPE html><html><body>'
+        '<section data-slide><div data-morph-id="a">1</div><aside data-narration>One.</aside></section>'
+        '<section data-slide data-transition="morph"><div data-morph-id="b">2</div><aside data-narration>Two.</aside></section>'
+        '</body></html>',
+        level="warning",
+    )
+    assert any('no matching data-morph-id' in m for m in unmatched)
+
+    hidden_in = messages(
+        '<!DOCTYPE html><html><body>'
+        '<section data-slide><div data-morph-id="card">1</div><aside data-narration>One.</aside></section>'
+        '<section data-slide data-transition="morph"><div data-morph-id="card" data-step="1">2</div>'
+        '<aside data-narration>[click] Two.</aside></section>'
+        '</body></html>',
+        level="warning",
+    )
+    assert any('hidden at slide start' in m for m in hidden_in)
+
+    clean = check_source(
+        '<!DOCTYPE html><html><body>'
+        '<section data-slide><div data-morph-id="card">1</div><aside data-narration>One.</aside></section>'
+        '<section data-slide data-transition="morph"><div data-morph-id="card">2</div><aside data-narration>Two.</aside></section>'
+        '</body></html>'
+    )
+    assert clean.issues == []

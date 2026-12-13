@@ -160,6 +160,7 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
                                "visibility:hidden). Slides must stay visible.", s.number, s.start)
                 break
 
+    prev_active = None
     for s in lesson.slides:
         n = s.number
         if s.skipped:
@@ -331,6 +332,8 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
             if effects - {""} and any(by_key[k].tag in NOT_RENDERED_PARENTS for k in _ancestors(el, by_key)):
                 add("warning", f"<{el.tag}> sits inside <{next(by_key[k].tag for k in _ancestors(el, by_key) if by_key[k].tag in NOT_RENDERED_PARENTS)}>"
                                ", which isn't drawn itself: its animation has no visible effect.", n, el.start, el.key)
+        _check_magic_move(lesson, prev_active, s, narr, add)
+        prev_active = s
 
     for pos in lesson.scripts:
         add("warning", "<script> is ignored: Eumolpus controls time, so scripts don't run in preview or video.",
@@ -435,7 +438,8 @@ def _check_extras(s, el, n, add) -> None:
         elif other.tag not in SVG_GEOMETRY:
             err(f'data-follow="{f}": the element follows an SVG shape (<path>, <line>, …), not a <{other.tag}>.')
     for name, allowed in (("data-emphasis", EMPHASIS_NAMES), ("data-stagger-from", ("first", "last", "center")),
-                          ("data-draw", ("sequence", "parallel")), ("data-follow-rotate", ("auto", "none"))):
+                          ("data-draw", ("sequence", "parallel")), ("data-follow-rotate", ("auto", "none")),
+                          ("data-ambient", AMBIENT_NAMES)):
         v = el.attr(name)
         if v is not None and v.strip().lower() not in allowed:
             err(f'{name}="{v}": use one of: {", ".join(allowed)}.')
@@ -447,6 +451,44 @@ def _check_extras(s, el, n, add) -> None:
     v = el.attr("data-to")
     if v is not None and not re.fullmatch(r"\s*[+-]?\d+(\.\d+)?\s*", v.replace(",", "")):
         err(f'data-to="{v}": must be a number.')
+
+
+def _check_magic_move(lesson: Lesson, prev_slide, s, narr, add) -> None:
+    """Validate data-morph-id uniqueness, pairing across consecutive slides, and incoming visibility."""
+    n = s.number
+    seen: dict = {}
+    for el in s.elements:
+        if "data-morph-id" not in el.attrs:
+            continue
+        mid = (el.attr("data-morph-id") or "").strip()
+        if not mid:
+            add("warning", f"<{el.tag}> data-morph-id is empty: give it a name shared with the next or previous slide.",
+                n, el.start, el.key)
+            continue
+        if mid in seen:
+            add("warning", f'data-morph-id="{mid}" is used twice on slide {n}: only the first element morphs.',
+                n, el.start, el.key)
+        else:
+            seen[mid] = el
+    if prev_slide is None:
+        return
+    prev_ids = {(el.attr("data-morph-id") or "").strip() for el in prev_slide.elements if (el.attr("data-morph-id") or "").strip()}
+    tr = (lesson.setting(s, "transition", "none") or "none").strip().lower()
+    shared = set(seen) & prev_ids
+    if tr == "morph" and not shared:
+        add("warning", 'data-transition="morph" has no matching data-morph-id on the previous slide; it will simply fade.',
+            n, s.start)
+    if shared and tr != "none":
+        shows = {c.target for c in (narr.cues if narr else []) if c.kind == "show" and c.target}
+        in_place = {"move", "morph", "follow"}
+        for mid in sorted(shared):
+            el = seen[mid]
+            enter = (el.attr("data-enter") or "").strip().lower()
+            has_enter = bool(enter and enter not in in_place)
+            if el.attr("data-step") is not None or has_enter or (el.id and el.id in shows):
+                add("warning", f'<{el.tag}> data-morph-id="{mid}" is hidden at slide start (data-step, data-enter or [show]): '
+                               "remove those on the incoming morph target so it is visible during the transition.",
+                    n, el.start, el.key)
 
 
 def _check_nesting(el, by_key, n, add) -> None:

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<!-- Eumolpus Motion Base Design System (1920 x 1080).
+     Copy the stylesheet below into your lesson, replace :root tokens with a palette from
+     eumolpus-author/references/themes.md (or the user's company colors), and keep only
+     the component rules your slides actually use. -->
+<html lang="en" data-voice="af_heart" data-speed="1.0" data-transition="fade" data-fps="60">
+<head>
+<meta charset="utf-8">
+<title>Base Styles Reference</title>
+<style>
+  :root {
+    --paper: #f6f3ee;
+    --ink: #14213d;
+    --muted: #5b6476;
+    --line: #e2dcd2;
+    --card: #ffffff;
+    --accent: #e4572e;
+    --accent-soft: #fbe3da;
+    --second: #17806d;
+    --second-soft: #dcefea;
+    --amber: #f2a900;
+    --bar: #c9cfdb;
+    --dark-muted: #b8c2d6;
+    --ss-mark-color: #e4572e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+  section[data-slide] { padding: 110px 140px; background: var(--paper); }
+  section.center { display: flex; flex-direction: column; justify-content: center; }
+  section.dark { background: var(--ink); color: #fff; }
+  section.dark .lead, section.dark .sub { color: var(--dark-muted); }
+  h1 { font-size: 112px; line-height: 1.02; letter-spacing: -3px; margin: 0 0 36px; }
+  h2 { font-size: 72px; line-height: 1.08; letter-spacing: -1.5px; margin: 0 0 52px; }
+  h3 { font-size: 40px; line-height: 1.15; margin: 0 0 14px; }
+  p { margin: 0; }
+  .kicker { font-size: 28px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--accent); margin: 0 0 22px; }
+  .lead { font-size: 40px; line-height: 1.4; color: var(--muted); max-width: 960px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 28px; padding: 44px 40px; }
+  .card p, .side p { font-size: 30px; line-height: 1.4; color: var(--muted); }
+  .tabular { font-variant-numeric: tabular-nums; }
+  svg text { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+
+  /* Bar chart layout (used by svg_helpers.bar_chart and data-charts.html) */
+  .chart { width: 1360px; }
+  .plot { position: relative; height: 460px; }
+  .bars { display: grid; align-items: end; height: 100%; }
+  .bars i { display: block; margin: 0 auto; background: var(--bar); border-radius: 18px 18px 0 0; }
+  .bars i.hi { background: var(--accent); }
+  .avg { position: absolute; left: 0; right: -40px; border-top: 5px dashed var(--ink); }
+  .avg span { position: absolute; left: 100%; top: -24px; margin-left: 18px; white-space: nowrap; font-size: 30px; font-weight: 700; line-height: 1.2; }
+  .axis { height: 6px; background: var(--ink); border-radius: 3px; }
+  .vals, .days { display: grid; text-align: center; }
+  .vals { font-size: 40px; font-weight: 700; margin-top: 22px; font-variant-numeric: tabular-nums; }
+  .days { font-size: 30px; color: var(--muted); margin-top: 6px; }
+
+  /* Reusable restrained broadcast CSS @keyframes (deterministic on slide clock) */
+  @keyframes flow-dash { from { stroke-dashoffset: 48; } to { stroke-dashoffset: 0; } }
+  @keyframes beacon { 0% { transform: scale(1); opacity: 0.65; } 100% { transform: scale(1.7); opacity: 0; } }
+  @keyframes spin-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  @keyframes soft-breathe { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+  .flow-line { stroke-dasharray: 14 10; animation: flow-dash 1.4s linear infinite; }
+  .beacon-ring { transform-box: fill-box; transform-origin: center; animation: beacon 2.2s ease-out infinite; }
+  .spin-slow { transform-box: fill-box; transform-origin: center; animation: spin-slow 12s linear infinite; }
+  .status-led { animation: soft-breathe 2.4s ease-in-out infinite; }
+</style>
+</head>
+<body>
+<section data-slide class="dark center">
+  <p class="kicker" data-enter="slide-up">Design foundation</p>
+  <h1 data-enter="blur-up" data-delay="0.15">Shared styles</h1>
+  <p class="lead" data-enter="fade" data-delay="0.5">Copy the CSS above and adapt the :root tokens to your topic.</p>
+  <aside data-narration>Use this base stylesheet as the foundation for your lesson.</aside>
+</section>
+</body>
+</html>

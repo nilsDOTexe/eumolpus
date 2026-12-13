@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<!-- Eumolpus Motion Patterns: Processes, Mechanisms, Systems, Journeys & Timelines.
+     Five directed slides: Process cards + growing arrows, Moving-into-place SVG belt
+     ([move]/[turn]/[scale]), Guided Camera Network Diagram ([pan]/[focus]/[unfocus]),
+     Journey Along a Path (follow + rotate + stop pops), and Alternating Timeline. -->
+<html lang="en" data-voice="af_heart" data-speed="1.0" data-transition="fade" data-fps="60">
+<head>
+<meta charset="utf-8">
+<title>Patterns: Processes &amp; Systems</title>
+<style>
+  :root {
+    --paper: #f6f3ee; --ink: #14213d; --muted: #5b6476; --line: #e2dcd2; --card: #ffffff;
+    --accent: #e4572e; --accent-soft: #fbe3da; --second: #17806d; --second-soft: #dcefea;
+    --amber: #f2a900; --bar: #c9cfdb; --ss-mark-color: #e4572e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+  section[data-slide] { padding: 110px 140px; background: var(--paper); }
+  h2 { font-size: 72px; line-height: 1.08; letter-spacing: -1.5px; margin: 0 0 52px; }
+  h3 { font-size: 40px; line-height: 1.15; margin: 0 0 14px; }
+  p { margin: 0; }
+  .kicker { font-size: 28px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--accent); margin: 0 0 22px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 28px; padding: 44px 34px; }
+  .card p { font-size: 30px; line-height: 1.4; color: var(--muted); }
+  svg text { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+
+  /* Process cards */
+  .flow { display: grid; grid-template-columns: 1fr 64px 1fr 64px 1fr 64px 1fr; gap: 18px; align-items: center; }
+  .flow .card { min-height: 450px; }
+  .flow .card.key { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .icon { width: 84px; height: 84px; margin-bottom: 40px; }
+  .arrow { width: 64px; height: 44px; }
+
+  /* Scenes */
+  .belt, .net, .route { display: block; margin-top: -16px; }
+
+  /* Timeline */
+  .tl { position: relative; height: 680px; margin-top: 10px; }
+  .tl-axis { position: absolute; left: 0; right: 0; top: 330px; height: 8px; border-radius: 4px; background: var(--ink); }
+  .ev { position: absolute; top: 0; width: 330px; height: 100%; margin-left: -165px; }
+  .dot { position: absolute; left: 141px; top: 310px; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); border: 8px solid var(--paper); }
+  .stem { position: absolute; left: 163px; width: 4px; height: 86px; background: var(--line); }
+  .ev.up .stem { top: 224px; }
+  .ev.down .stem { top: 358px; }
+  .lbl { position: absolute; left: 0; right: 0; text-align: center; font-size: 32px; line-height: 1.3; }
+  .lbl b { display: block; font-size: 52px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .ev.up .lbl { bottom: 466px; }
+  .ev.down .lbl { top: 454px; }
+</style>
+</head>
+<body>
+
+<!-- PATTERN: Process in steps (arrow grow-right then card slide-up +0.2s, key card pulse) -->
+<section data-slide>
+  <p class="kicker" data-enter="fade">Stage 2 · Sort</p>
+  <h2>Four things happen at the belt</h2>
+  <div class="flow">
+    <div class="card" data-step="1" data-enter="slide-up">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--ink)" stroke-width="6" stroke-linecap="round"><path d="M14 18 V66 M26 18 V66 M36 18 V66 M50 18 V66 M58 18 V66 M70 18 V66"/></svg>
+      <h3>Scan</h3><p>The scanner reads the barcode.</p>
+    </div>
+    <svg class="arrow" viewBox="0 0 64 44" data-step="2" data-enter="grow-right"><path d="M4 22 H52 M38 8 L56 22 L38 36" fill="none" stroke="var(--bar)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="card" data-step="2" data-enter="slide-up" data-delay="0.2">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--ink)" stroke-width="6" stroke-linejoin="round"><path d="M12 70 L20 30 H64 L72 70 Z"/><circle cx="42" cy="20" r="9"/></svg>
+      <h3>Weigh</h3><p>Anything too heavy for one person is flagged.</p>
+    </div>
+    <svg class="arrow" viewBox="0 0 64 44" data-step="3" data-enter="grow-right"><path d="M4 22 H52 M38 8 L56 22 L38 36" fill="none" stroke="var(--bar)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="card" data-step="3" data-enter="slide-up" data-delay="0.2">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--ink)" stroke-width="6" stroke-linejoin="round"><path d="M14 14 H48 L72 38 L44 66 L14 36 Z"/><circle cx="30" cy="30" r="6"/></svg>
+      <h3>Label</h3><p>A routing label shows the depot code.</p>
+    </div>
+    <svg class="arrow" viewBox="0 0 64 44" data-step="4" data-enter="grow-right"><path d="M4 22 H52 M38 8 L56 22 L38 36" fill="none" stroke="var(--bar)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="card key" data-step="4" data-enter="slide-up" data-delay="0.2" data-emphasis="pulse">
+      <svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 42 H40 C56 42 56 18 72 18 M40 42 C56 42 56 66 72 66 M62 8 L72 18 L62 28 M62 56 L72 66 L62 76"/></svg>
+      <h3>Route</h3><p>The belt pushes it into the right chute.</p>
+    </div>
+  </div>
+  <aside data-narration>
+    At the sorting belt, four things happen to every parcel. [click] First, the scanner reads the barcode.
+    [click] Then the parcel is weighed, and anything too heavy for one person is flagged. [click] Next, it gets a
+    routing label with its depot code. [click] And finally, the belt pushes it into the right chute.
+  </aside>
+</section>
+
+<!-- PATTERN: Moving into place ([move id to slot], [move dx,dy], [turn], [scale], push-left continuation) -->
+<section data-slide data-transition="push-left">
+  <h2>The belt sends each parcel to its chute</h2>
+  <svg class="belt" viewBox="0 0 1640 720" width="1640" height="720" aria-label="sorting belt">
+    <rect x="300" y="150" width="300" height="16" rx="8" fill="var(--ink)"/>
+    <text x="620" y="164" font-size="30" fill="var(--muted)">Manual desk</text>
+    <rect x="20" y="380" width="1000" height="70" rx="35" fill="#2b3550"/>
+    <g fill="var(--muted)"><circle cx="70" cy="415" r="16"/><circle cx="270" cy="415" r="16"/><circle cx="470" cy="415" r="16"/><circle cx="670" cy="415" r="16"/><circle cx="870" cy="415" r="16"/></g>
+    <rect id="arm" x="940" y="300" width="150" height="18" rx="9" fill="var(--accent)"/>
+    <g id="ch-n"><path d="M1060 470 V640 H1220 V470" fill="var(--card)" stroke="var(--ink)" stroke-width="8" stroke-linejoin="round"/><text x="1140" y="690" font-size="32" text-anchor="middle" fill="var(--ink)" font-weight="700">North</text></g>
+    <g id="ch-c"><path d="M1250 470 V640 H1410 V470" fill="var(--card)" stroke="var(--ink)" stroke-width="8" stroke-linejoin="round"/><text x="1330" y="690" font-size="32" text-anchor="middle" fill="var(--ink)" font-weight="700">City</text></g>
+    <g id="ch-s"><path d="M1440 470 V640 H1600 V470" fill="var(--card)" stroke="var(--ink)" stroke-width="8" stroke-linejoin="round"/><text x="1520" y="690" font-size="32" text-anchor="middle" fill="var(--ink)" font-weight="700">South</text></g>
+    <rect id="slot-n" x="1085" y="550" width="110" height="80" fill="none"/>
+    <rect id="slot-c" x="1275" y="550" width="110" height="80" fill="none"/>
+    <rect id="slot-s" x="1465" y="550" width="110" height="80" fill="none"/>
+    <g id="row" data-step="1" data-enter="move" data-move="300,0" data-duration="1.2">
+      <g id="p4"><rect x="130" y="296" width="110" height="84" rx="8" fill="var(--bar)" stroke="var(--ink)" stroke-width="5"/><text x="185" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="var(--ink)">?</text></g>
+      <g id="p3"><rect x="260" y="296" width="110" height="84" rx="8" fill="var(--amber)" stroke="var(--ink)" stroke-width="5"/><text x="315" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="var(--ink)">S</text></g>
+      <g id="p2"><rect x="390" y="296" width="110" height="84" rx="8" fill="var(--second)" stroke="var(--ink)" stroke-width="5"/><text x="445" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="#ffffff">C</text></g>
+      <g id="p1"><rect x="520" y="296" width="110" height="84" rx="8" fill="var(--accent)" stroke="var(--ink)" stroke-width="5"/><text x="575" y="351" font-size="36" font-weight="700" text-anchor="middle" fill="#ffffff">N</text></g>
+    </g>
+  </svg>
+  <aside data-narration>
+    Here's what that looks like on the belt. [click] The parcels move along in a single row.
+    [move p1 to slot-n] This one is going north, so it slides into the north chute. [turn arm 35] The diverter
+    turns, [move p2 to slot-c] and the next parcel drops into the city chute. [move p3 to slot-s] The third one
+    heads south. [move p4 0,-230] A parcel the scanner can't read is lifted onto the manual desk.
+    [scale ch-c 1.1] The city chute fills fastest, so it's emptied every twenty minutes. [scale ch-c 1]
+  </aside>
+</section>
+
+<!-- PATTERN: Diagram with guided camera (draw sequence + data-draw-order + pop stagger + pan/focus/unfocus) -->
+<section data-slide data-transition="dip" data-lead-in="1">
+  <p class="kicker">Stage 3 · Load</p>
+  <h2>From the hub to twelve depots</h2>
+  <svg class="net" viewBox="0 0 1640 680" width="1640" height="680" aria-label="hub network">
+    <rect id="reg-north" x="110" y="20" width="600" height="300" rx="40" fill="var(--second-soft)"/>
+    <text x="140" y="70" font-size="30" font-weight="700" fill="var(--second)">North</text>
+    <rect id="reg-city" x="1160" y="190" width="330" height="290" rx="40" fill="var(--second-soft)"/>
+    <text x="1190" y="240" font-size="30" font-weight="700" fill="var(--second)">City</text>
+    <rect x="460" y="530" width="820" height="140" rx="40" fill="var(--second-soft)"/>
+    <text x="490" y="580" font-size="30" font-weight="700" fill="var(--second)">South</text>
+    <g data-step="1" data-enter="draw" data-draw="sequence" data-duration="2.4" fill="none" stroke="var(--muted)" stroke-width="5" stroke-linecap="round">
+      <path d="M820 360 L190 140"/><path d="M820 360 L430 100"/><path d="M820 360 L640 160"/><path d="M820 360 L320 260"/>
+      <path d="M820 360 L1250 300"/><path d="M820 360 L1330 250"/><path d="M820 360 L1320 370"/><path d="M820 360 L1410 320"/><path d="M820 360 L1240 420"/>
+      <path d="M820 360 L560 620"/><path d="M820 360 L900 630"/><path d="M820 360 L1200 610"/>
+      <circle id="hub" cx="820" cy="360" r="74" fill="var(--ink)" stroke="var(--ink)" data-draw-order="1" data-zoom="1.6"/>
+    </g>
+    <text x="820" y="372" font-size="34" font-weight="700" fill="#ffffff" text-anchor="middle" data-step="1" data-delay="0.6">HUB</text>
+    <g data-step="1" data-enter="pop" data-delay="2" data-stagger="0.05" data-stagger-of="circle" fill="var(--accent)" stroke="#ffffff" stroke-width="6">
+      <circle cx="190" cy="140" r="24"/><circle cx="430" cy="100" r="24"/><circle cx="640" cy="160" r="24"/><circle cx="320" cy="260" r="24"/>
+      <circle cx="1250" cy="300" r="24"/><circle cx="1330" cy="250" r="24"/><circle cx="1320" cy="370" r="24"/><circle cx="1410" cy="320" r="24"/><circle cx="1240" cy="420" r="24"/>
+      <circle cx="560" cy="620" r="24"/><circle cx="900" cy="630" r="24"/><circle cx="1200" cy="610" r="24"/>
+    </g>
+  </svg>
+  <aside data-narration>
+    From the hub, parcels travel on to twelve local depots. [click] Every night, our trucks drive these routes.
+    [pan reg-north 1.5] In the north, the depots are far apart, so those trucks leave first, at ten in the evening.
+    [pan reg-city 1.6] The city depots are close together, and one truck serves several of them.
+    [focus hub dim=0.5] And everything runs through the hub, where you work. [unfocus] By six in the morning,
+    every depot has its parcels.
+  </aside>
+</section>
+
+<!-- PATTERN: Journey along a path (draw road + follow with auto-rotate + stop pops on [show]) -->
+<section data-slide>
+  <p class="kicker">Stage 4 · Deliver</p>
+  <h2>The last mile</h2>
+  <svg class="route" viewBox="0 0 1640 640" width="1640" height="640" aria-label="delivery route">
+    <g data-enter="draw" data-duration="1.4">
+      <path d="M 80 520 C 300 520, 360 300, 560 300 S 820 500, 1020 500 S 1260 240, 1500 240" fill="none" stroke="var(--line)" stroke-width="44" stroke-linecap="round"/>
+      <path id="road" d="M 80 520 C 300 520, 360 300, 560 300 S 820 500, 1020 500 S 1260 240, 1500 240" fill="none" stroke="#ffffff" stroke-width="5" stroke-dasharray="18 20"/>
+    </g>
+    <g id="st1" data-enter="pop"><path d="M560 246 C536 246 524 228 524 210 C524 186 542 170 560 170 C578 170 596 186 596 210 C596 228 584 246 560 246 Z" fill="var(--second)"/><text x="560" y="140" font-size="32" font-weight="700" text-anchor="middle" fill="var(--ink)">Shop</text></g>
+    <g id="st2" data-enter="pop"><path d="M1020 446 C996 446 984 428 984 410 C984 386 1002 370 1020 370 C1038 370 1056 386 1056 410 C1056 428 1044 446 1020 446 Z" fill="var(--second)"/><text x="1020" y="340" font-size="32" font-weight="700" text-anchor="middle" fill="var(--ink)">Office</text></g>
+    <g id="st3" data-enter="pop"><path d="M1500 186 C1476 186 1464 168 1464 150 C1464 126 1482 110 1500 110 C1518 110 1536 126 1536 150 C1536 168 1524 186 1500 186 Z" fill="var(--accent)"/><text x="1500" y="80" font-size="32" font-weight="700" text-anchor="middle" fill="var(--ink)">Customer</text></g>
+    <g id="van" data-step="1" data-enter="follow" data-follow="#road" data-follow-rotate="auto" data-duration="7.5" data-ease="in-out">
+      <rect x="32" y="494" width="76" height="46" rx="6" fill="var(--ink)"/>
+      <path d="M108 504 H124 L136 522 V540 H108 Z" fill="var(--ink)"/>
+      <circle cx="54" cy="542" r="10" fill="var(--accent)"/><circle cx="114" cy="542" r="10" fill="var(--accent)"/>
+    </g>
+  </svg>
+  <aside data-narration>
+    The last mile is the trip from the depot to the customer. [click] The driver follows the planned loop,
+    [show st1] stopping at a shop, [show st2] then at an office, [show st3] and finally at a house at the end of the
+    street. The customer gets a message ten minutes before the van arrives.
+  </aside>
+</section>
+
+<!-- PATTERN: Alternating timeline (grow-right axis, pop dots, grow-up/down stems, wipe-up/down labels) -->
+<section data-slide>
+  <h2>One parcel's day</h2>
+  <div class="tl">
+    <div class="tl-axis" data-enter="grow-right" data-duration="0.8" data-ease="linear"></div>
+    <div class="ev up" style="left: 9%">
+      <i class="dot" data-step="1" data-enter="pop"></i><span class="stem" data-step="1" data-enter="grow-up" data-delay="0.15"></span>
+      <div class="lbl" data-step="1" data-enter="wipe-up" data-delay="0.3"><b>06:10</b>Arrives at the hub</div>
+    </div>
+    <div class="ev down" style="left: 36%">
+      <i class="dot" data-step="2" data-enter="pop"></i><span class="stem" data-step="2" data-enter="grow-down" data-delay="0.15"></span>
+      <div class="lbl" data-step="2" data-enter="wipe-down" data-delay="0.3"><b>07:45</b>Scanned and sorted</div>
+    </div>
+    <div class="ev up" style="left: 63%">
+      <i class="dot" data-step="3" data-enter="pop"></i><span class="stem" data-step="3" data-enter="grow-up" data-delay="0.15"></span>
+      <div class="lbl" data-step="3" data-enter="wipe-up" data-delay="0.3"><b>09:30</b>Loaded onto van 14</div>
+    </div>
+    <div class="ev down" style="left: 90%">
+      <i class="dot" data-step="4" data-enter="pop"></i><span class="stem" data-step="4" data-enter="grow-down" data-delay="0.15"></span>
+      <div class="lbl" data-step="4" data-enter="wipe-down" data-delay="0.3"><b>14:20</b>Delivered</div>
+    </div>
+  </div>
+  <aside data-narration>
+    Let's put it all together and follow one parcel through its day. [click] At ten past six in the morning, it
+    arrives at the hub. [click] By a quarter to eight, it's scanned, weighed and sorted. [click] At half past nine,
+    it's loaded onto van fourteen. [click] And at twenty past two, it's in the customer's hands.
+  </aside>
+</section>
+
+</body>
+</html>

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<!-- Eumolpus Motion Patterns: Openings, Chapters, Key Messages, Quotes & Closings.
+     Six directed slides covering title artwork + travel, agenda stagger + box mark,
+     chapter dip + ambient float, dark key message + words/speed, quote + voice/read,
+     and summary recap + typed closing line. -->
+<html lang="en" data-voice="af_heart" data-speed="1.0" data-transition="fade" data-fps="60">
+<head>
+<meta charset="utf-8">
+<title>Patterns: Openings &amp; Closings</title>
+<style>
+  :root {
+    --paper: #f6f3ee; --ink: #14213d; --muted: #5b6476; --line: #e2dcd2; --card: #ffffff;
+    --accent: #e4572e; --accent-soft: #fbe3da; --second: #17806d; --second-soft: #dcefea;
+    --dark-muted: #b8c2d6; --ss-mark-color: #e4572e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+  section[data-slide] { padding: 110px 140px; background: var(--paper); }
+  section.center { display: flex; flex-direction: column; justify-content: center; }
+  section.dark { background: var(--ink); color: #fff; }
+  h1 { font-size: 112px; line-height: 1.02; letter-spacing: -3px; margin: 0 0 36px; }
+  h2 { font-size: 72px; line-height: 1.08; letter-spacing: -1.5px; margin: 0 0 56px; }
+  p { margin: 0; }
+  .kicker { font-size: 28px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--accent); margin: 0 0 22px; }
+  .lead { font-size: 40px; line-height: 1.4; color: var(--muted); max-width: 940px; }
+  svg text { font-family: "Liberation Sans", "DejaVu Sans", sans-serif; }
+
+  /* Title */
+  section.title { display: flex; flex-direction: column; justify-content: center; background: var(--ink); color: #fff; }
+  .title .lead { color: var(--dark-muted); }
+  .title-art { position: absolute; right: 60px; top: 0; }
+
+  /* Agenda & Summary */
+  .stages { list-style: none; padding: 0; margin: 24px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px; }
+  .stages li { background: var(--card); border: 2px solid var(--line); border-radius: 28px; padding: 44px 40px; min-height: 540px; display: flex; flex-direction: column; }
+  .stages .icon { width: 84px; height: 84px; margin: 48px 0 0; }
+  .stages b { font-size: 72px; letter-spacing: -2px; color: var(--accent); }
+  .stages strong { font-size: 48px; margin-top: auto; }
+  .stages span { font-size: 30px; line-height: 1.35; color: var(--muted); margin-top: 14px; }
+  .stages.recap li { min-height: 340px; }
+  .closing-line { font-size: 64px; font-weight: 800; letter-spacing: -1.5px; margin-top: 64px; color: var(--accent); }
+
+  /* Chapter opener */
+  .chapter-grid { display: grid; grid-template-columns: 1fr 480px; gap: 80px; align-items: center; }
+  .chapter-grid .lead { color: var(--dark-muted); }
+  .emblem { display: block; margin: 0 auto; }
+
+  /* Key message */
+  .statement { font-size: 132px; font-weight: 800; line-height: 1.04; letter-spacing: -4px; max-width: 1500px; }
+  .sub { font-size: 48px; color: var(--dark-muted); margin-top: 48px; }
+
+  /* Quote */
+  .qmark { margin-bottom: 30px; }
+  blockquote { margin: 0; font-size: 64px; line-height: 1.25; font-weight: 700; letter-spacing: -1px; max-width: 1450px; }
+  .who { font-size: 36px; color: var(--dark-muted); margin-top: 56px; }
+  .who b { color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- PATTERN: Title opener with drawn artwork & path travel -->
+<section data-slide class="title">
+  <svg class="title-art" viewBox="0 0 700 1080" width="700" height="1080" data-enter="draw" data-draw="sequence" data-duration="2.4" data-delay="0.3" aria-label="route">
+    <path id="trail" d="M 170 930 C 170 760, 520 780, 520 610 S 250 430, 280 300 S 470 250, 470 205" fill="none" stroke="var(--accent)" stroke-width="10" stroke-linecap="round" stroke-dasharray="2 28"/>
+    <circle cx="520" cy="610" r="30" fill="var(--ink)" stroke="var(--accent)" stroke-width="10"/>
+    <circle cx="280" cy="300" r="30" fill="var(--ink)" stroke="var(--accent)" stroke-width="10"/>
+    <path d="M 400 200 L 470 135 L 540 200 L 540 280 L 400 280 Z" fill="var(--ink)" stroke="#ffffff" stroke-width="10" stroke-linejoin="round" data-draw-delay="0.2"/>
+    <g id="box">
+      <rect x="120" y="890" width="100" height="80" rx="8" fill="var(--accent)" stroke="#ffffff" stroke-width="8"/>
+      <path d="M 170 890 L 170 970" stroke="#ffffff" stroke-width="8"/>
+    </g>
+  </svg>
+  <p class="kicker" data-enter="slide-up">Warehouse onboarding · Module 2</p>
+  <h1 data-enter="blur-up" data-delay="0.15">How a parcel<br>finds its way</h1>
+  <p class="lead" data-enter="fade" data-delay="0.6">From the loading dock to the customer's door in under a day.</p>
+  <aside data-narration>
+    Welcome to module two of your warehouse onboarding. [pause 0.3]
+    Today, you'll follow one parcel [travel box along trail over 3] on its way through our network, from the
+    loading dock to the customer's door, and you'll see exactly where your work makes the difference.
+  </aside>
+</section>
+
+<!-- PATTERN: Agenda tiles with stagger and block-fit box mark -->
+<section data-slide>
+  <p class="kicker">What you'll learn</p>
+  <h2>Four stages, one parcel</h2>
+  <ol class="stages" data-step="1" data-each="slide-left" data-stagger="0.15">
+    <li><b>01</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--ink)" stroke-width="6" stroke-linejoin="round"><path d="M10 30 L42 14 L74 30 V70 H10 Z M28 70 V44 H56 V70"/></svg><strong>Arrive</strong><span>Thousands of parcels reach the hub every night.</span></li>
+    <li id="ag-sort" data-mark="box" data-mark-fit="block"><b>02</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--ink)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 42 H40 C56 42 56 18 72 18 M40 42 C56 42 56 66 72 66 M62 8 L72 18 L62 28 M62 56 L72 66 L62 76"/></svg><strong>Sort</strong><span>Scan, weigh, label and route each one.</span></li>
+    <li><b>03</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--ink)" stroke-width="6" stroke-linejoin="round"><path d="M8 24 H52 V60 H8 Z M52 36 H66 L76 48 V60 H52"/><circle cx="22" cy="64" r="7" fill="var(--card)"/><circle cx="62" cy="64" r="7" fill="var(--card)"/></svg><strong>Load</strong><span>Plan the route, then fill the van.</span></li>
+    <li><b>04</b><svg class="icon" viewBox="0 0 84 84" fill="none" stroke="var(--ink)" stroke-width="6" stroke-linejoin="round"><path d="M42 78 C30 60 18 48 18 32 C18 18 29 8 42 8 C55 8 66 18 66 32 C66 48 54 60 42 78 Z"/><circle cx="42" cy="32" r="9"/></svg><strong>Deliver</strong><span>The last mile to the customer's door.</span></li>
+  </ol>
+  <aside data-narration>
+    Every parcel goes through the same [click] four stages: it arrives, it's sorted, it's loaded, and it's delivered.
+    [pause 0.4] We'll spend the most time on [mark ag-sort] sorting, because that's where a small mistake sends a
+    parcel to the wrong city.
+  </aside>
+</section>
+
+<!-- PATTERN: Chapter opener with dip transition and ambient float emblem -->
+<section data-slide class="dark center" data-transition="dip" data-lead-in="1">
+  <div class="chapter-grid">
+    <div>
+      <p class="kicker" data-enter="slide-up">Chapter 2 · Sort</p>
+      <h1 data-enter="blur-up" data-delay="0.15">Inside the<br>sorting hall</h1>
+      <p class="lead" data-step="1" data-enter="fade">How one clean scan keeps thirty-eight thousand parcels on track.</p>
+    </div>
+    <svg class="emblem" viewBox="0 0 420 420" width="420" height="420" data-enter="draw" data-duration="1.6" data-ambient="float" aria-label="sorting emblem">
+      <circle cx="210" cy="210" r="170" fill="none" stroke="var(--accent)" stroke-width="8" stroke-dasharray="16 14"/>
+      <rect x="115" y="135" width="190" height="150" rx="22" fill="none" stroke="#ffffff" stroke-width="10"/>
+      <path d="M165 180 V240 M195 180 V240 M220 180 V240 M255 180 V240" stroke="var(--accent)" stroke-width="10" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <aside data-narration>
+    Now let's step inside the sorting hall. [click] In this chapter, you'll see how one clean scan keeps
+    thirty-eight thousand parcels on track every night.
+  </aside>
+</section>
+
+<!-- PATTERN: Key message dark slide with words + speed + pause -->
+<section data-slide class="dark center">
+  <p class="kicker" data-enter="fade">The golden rule</p>
+  <p class="statement" data-step="1" data-enter="words">Scan every parcel.<br>Every time.</p>
+  <p class="sub" data-step="2" data-enter="blur">Even when the belt is busy. Even when you're sure.</p>
+  <aside data-narration>
+    If you remember one thing from this module, make it this. [click] [speed 0.9] Scan every parcel. Every time.
+    [/speed] [pause 0.8] [click] Even when the belt is busy, and even when you're sure where it goes.
+  </aside>
+</section>
+
+<!-- PATTERN: Quote read aloud by a second voice with karaoke [read] -->
+<section data-slide class="dark center">
+  <svg class="qmark" viewBox="0 0 140 110" width="140" height="110" data-enter="iris" aria-label="quotation mark"><path d="M10 100 V60 C10 30 26 12 58 6 L62 24 C44 30 38 40 38 56 H58 V100 Z M80 100 V60 C80 30 96 12 128 6 L132 24 C114 30 108 40 108 56 H128 V100 Z" fill="var(--accent)"/></svg>
+  <blockquote id="q" data-enter="fade" data-delay="0.3">When the label is right, my day runs like clockwork. When it isn't, I spend the afternoon driving in circles.</blockquote>
+  <p class="who" data-enter="blur" data-delay="0.9"><b>Sam</b> · delivery driver</p>
+  <aside data-narration>
+    We asked one of our drivers what your work means for theirs.
+    [voice am_michael] [read q] When the label is right, my day runs like clockwork. When it isn't, I spend the
+    afternoon driving in circles. [/voice]
+  </aside>
+</section>
+
+<!-- PATTERN: Summary recap echoing agenda tiles + typed closing line -->
+<section data-slide>
+  <p class="kicker">Summary</p>
+  <h2>Every stage depends on the label</h2>
+  <ol class="stages recap" data-step="1" data-each="slide-up" data-stagger="0.7" data-stagger-max="2.4">
+    <li><b>01</b><strong>Arrive</strong><span>Up to 46,000 parcels on a Monday.</span></li>
+    <li><b>02</b><strong>Sort</strong><span>Scan, weigh, label, route.</span></li>
+    <li><b>03</b><strong>Load</strong><span>One loop, loaded in reverse.</span></li>
+    <li><b>04</b><strong>Deliver</strong><span>On time, to the right door.</span></li>
+  </ol>
+  <p class="closing-line" data-step="2" data-enter="type">Scan every parcel. Every time.</p>
+  <aside data-narration>
+    To sum up. [click] Parcels arrive, they're sorted, loaded and delivered, and at every stage, a readable label
+    keeps them moving. [click] So scan every parcel, every time. [pause 0.5] Thanks for watching.
+  </aside>
+</section>
+
+</body>
+</html>

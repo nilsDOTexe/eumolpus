@@ -99,10 +99,11 @@ Eumolpus runs in the background (`restart: unless-stopped`) and binds to `127.0.
 
 ## Copilot Agent
 
-Eumolpus includes a ready-to-use **Microsoft 365 Copilot agent** (built in Agent Builder—no Copilot Studio required) that collaborates with you to plan, write, and self-check lessons. Setup takes about five minutes: see **[copilot/README.md](copilot/README.md)**.
+Eumolpus includes a ready-to-use **Microsoft 365 Copilot agent** (built in Agent Builder—no Copilot Studio required) split across five focused skills (`eumolpus-author`, `eumolpus-motion`, `eumolpus-pptx`, `eumolpus-polish`, `eumolpus-verify`) that stay well within M365 Copilot's limits while leaving 3 skill slots free for your own brand or glossary skills. Setup takes about five minutes: see **[copilot/README.md](copilot/README.md)**.
 
-- **From a topic or document:** Plans the lesson structure, applies your company design if provided, picks proven visual patterns per slide, times animations to the narration, and runs Eumolpus's checker (pacing estimate, storyboard, and key-frame previews) before handing you the HTML.
-- **From an existing PowerPoint:** Recreates the deck faithfully—preserving every shape, image, table, chart, color, and font—and adds only the narration and animations (starting from your speaker notes and existing animations). Its checker verifies the design stays untouched and can compare every slide against a PDF export of your PowerPoint.
+- **From a topic or document:** Plans a storyboard, applies curated or company themes, selects from 26 modular animation patterns (including Magic Move, ambient motion, software UI walkthroughs, radial gauges, trend lines, and restrained CSS `@keyframes` flows), generates exact SVG charts via `svg_helpers.py`, and verifies pacing, motion craft, and layout before delivery.
+- **From an existing PowerPoint:** Converts the deck faithfully—preserving every shape, image, table, chart, color, and font—and directs only animations, timing, and English narration via `direct.py`. Its checker verifies `DESIGN KEPT` and can compare every slide against a PDF export.
+- **Round-tripping from Studio:** Patches only the slides you ask to change (`patch_lesson.py`), addresses Check warnings and Review Mode timestamped notes, and audits that untouched slides preserve every manual Studio edit (`PRESERVED OK`).
 
 ---
 
@@ -299,7 +300,7 @@ pytest                                             # and: (cd studio && npm test
 python copilot/make_skills.py                      # rebuild Copilot skill after editing skills, docs, patterns, or eumolpus/
 ```
 
-CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to `ghcr.io/<owner>/eumolpus` on `main` and `v*` tags, and renders the example lesson inside the container. Tests will fail if `copilot/upload/eumolpus-lesson.zip` is out of date.
+CI (`.github/workflows/ci.yml`) runs both test suites, builds the Docker image, pushes it to `ghcr.io/<owner>/eumolpus` on `main` and `v*` tags, and renders the example lesson inside the container. Tests will fail if the packaged skills in `copilot/upload/` are out of date.
 
 ---
 
