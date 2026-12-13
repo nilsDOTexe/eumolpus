@@ -331,3 +331,35 @@ def test_python_range_excludes_313_for_kokoro():
     from pathlib import Path
     meta = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())["project"]
     assert "kokoro==0.9.4" in meta["dependencies"] and meta["requires-python"] == ">=3.10,<3.13"
+
+
+def test_svg_helpers_diagram_graph_builds_valid_routed_svg(tmp_path):
+    """svg_helpers.diagram_graph builds aligned 2D box-and-connector diagrams with exact border ports."""
+    spec = importlib.util.spec_from_file_location(
+        "svg_helpers_test", ROOT / "copilot" / "skills" / "eumolpus-motion" / "scripts" / "svg_helpers.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    svg = mod.diagram_graph(
+        nodes=[
+            {"id": "n-start", "title": "Draft in PowerPoint", "col": 0, "row": 0, "shape": "pill", "step": 1},
+            {"id": "n-check", "title": "Approved?", "col": 1, "row": 0, "shape": "diamond", "step": 2},
+            {"id": "n-export", "title": "Animate in Eumolpus", "col": 2, "row": 0, "highlight": True, "step": 3},
+            {"id": "n-store", "title": "Publish LMS", "col": 2, "row": 1, "shape": "cylinder", "step": 4},
+        ],
+        edges=[
+            {"from": "n-start", "to": "n-check", "step": 2},
+            {"from": "n-check", "to": "n-export", "label": "Yes", "step": 3},
+            {"from": "n-check", "to": "n-start", "label": "Revise", "route": "elbow", "dashed": True, "step": 3},
+            {"from": "n-export", "to": "n-store", "step": 4},
+        ],
+    )
+    assert "<svg" in svg and 'id="n-check"' in svg and 'id="n-check-to-n-export"' in svg
+    assert 'marker-end="url(#diagram-svg-arr)"' in svg and ">Yes</text>" in svg and ">Revise</text>" in svg
+    # Verify a lesson containing the generated SVG passes Eumolpus's own checker
+    f = tmp_path / "diag_lesson.html"
+    f.write_text(lesson_html(
+        svg + '<aside data-narration>[click] Draft. [click] Review. [click] Animate. [click] Publish.</aside>'
+    ), encoding="utf-8")
+    code, out, _ = run_checker(tmp_path, f, "--no-review")
+    assert code == 0 and "CHECK OK" in out, out

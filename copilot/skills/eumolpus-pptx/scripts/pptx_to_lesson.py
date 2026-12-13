@@ -15,6 +15,7 @@ Standard library only; Pillow is used for TIFF pictures if it is there.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -24,6 +25,13 @@ if str(HERE) not in sys.path:
 
 from pptximport.convert import convert  # noqa: E402
 from pptximport.ooxml import PptxError  # noqa: E402
+
+
+def _conn_text(conn) -> str:
+    f_id, f_side, t_id, t_side, arrow_dir = conn
+    lhs = f"#{f_id}" + (f" [{f_side}]" if f_side else "") if f_id else "(free)"
+    rhs = f"#{t_id}" + (f" [{t_side}]" if t_side else "") if t_id else "(free)"
+    return f" — connects {lhs} {arrow_dir} {rhs}"
 
 
 def report(res, out_dir: Path) -> str:
@@ -39,8 +47,8 @@ def report(res, out_dir: Path) -> str:
         lines.append("NOT CONVERTED EXACTLY (tell the user)")
         lines += [f"  {w}" for w in res.warnings]
     lines.append("")
-    lines.append("SLIDES (element ids for data-step, data-enter and cues; paragraphs, table rows and chart series "
-                 "have their own ids)")
+    lines.append("SLIDES (element ids, [x,y w×h] stage geometry, connector links, comments & notes; paragraphs, "
+                 "table rows and chart series have their own ids)")
     for s in res.slides:
         lines.append(f"Slide {s.number} · {s.title} · layout \"{s.layout}\"")
         for it in s.items:
@@ -48,12 +56,18 @@ def report(res, out_dir: Path) -> str:
                 continue
             indent = "  " * (it.depth + 1)
             label = f' "{it.label}"' if it.label else ""
+            geom = ""
+            if it.rect is not None:
+                rx, ry, rw, rh = it.rect
+                geom = f" [{int(round(rx))},{int(round(ry))} {int(round(rw))}×{int(round(rh))}]"
             extra = ""
             if it.paragraphs:
                 what = {"table": "rows", "chart": "series"}.get(it.kind, "paragraphs")
                 first, last = it.paragraphs[0], it.paragraphs[-1]
                 extra = f" — {what}: #{first}" + (f" … #{last}" if len(it.paragraphs) > 1 else "")
-            lines.append(f"{indent}#{it.id} ({it.kind}){label}{extra}")
+            if it.connects is not None:
+                extra += _conn_text(it.connects)
+            lines.append(f"{indent}#{it.id} ({it.kind}){geom}{label}{extra}")
         bg = [it.id for it in s.items if it.background]
         if bg:
             lines.append(f"  background from the layout/master: {len(bg)} element(s), e.g. #{bg[0]}")
@@ -61,10 +75,42 @@ def report(res, out_dir: Path) -> str:
             lines.append(f"  PowerPoint transition: {s.transition}")
         for a in s.animations:
             lines.append(f"  PowerPoint animation: {a}")
+        for cm in s.comments:
+            lines.append(f"  Comment: {cm}")
         if s.notes:
             note = " ".join(s.notes.split())
             lines.append(f"  Notes: {note[:400]}{'…' if len(note) > 400 else ''}")
     return "\n".join(lines) + "\n"
+
+
+def deck_map(res) -> dict:
+    """Structured JSON summary of slides, element geometry, connector graph, comments, and notes."""
+    slides = []
+    for s in res.slides:
+        elems = []
+        edges = []
+        for it in s.items:
+            if it.background:
+                continue
+            rec = {"id": it.id, "kind": it.kind, "label": it.label, "depth": it.depth}
+            if it.rect is not None:
+                rec["rect"] = [round(v, 1) for v in it.rect]
+            if it.paragraphs:
+                rec["parts"] = it.paragraphs
+            if it.connects is not None:
+                f_id, f_side, t_id, t_side, arrow_dir = it.connects
+                edge = {"id": it.id, "from": f_id, "from_side": f_side, "to": t_id, "to_side": t_side,
+                        "arrow": arrow_dir}
+                rec["connects"] = edge
+                edges.append(edge)
+            elems.append(rec)
+        slides.append({
+            "number": s.number, "title": s.title, "layout": s.layout,
+            "elements": elems, "connections": edges,
+            "animations": s.animations, "transition": s.transition,
+            "comments": s.comments, "notes": s.notes,
+        })
+    return {"stage": [res.width, res.height], "fonts": res.fonts, "warnings": res.warnings, "slides": slides}
 
 
 def main(argv=None) -> int:
@@ -88,6 +134,7 @@ def main(argv=None) -> int:
         return 1
     text = report(res, a.out)
     (a.out / "conversion.txt").write_text(text, encoding="utf-8")
+    (a.out / "deck_map.json").write_text(json.dumps(deck_map(res), ensure_ascii=False, indent=2), encoding="utf-8")
     print(text, end="")
     print(f"\nNext: check it and compare it with the deck: check_lesson.py {res.html_path} --preview preview "
           "--reference <the deck as PDF or slide pictures, if you have them>")

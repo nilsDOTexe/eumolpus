@@ -365,26 +365,107 @@ def _bracket(right: bool, brace: bool):
     return draw
 
 
+def _polyline(pts: List[Tuple[float, float]]) -> str:
+    """Open polyline with consecutive duplicate points removed so SVG markers always have a real tangent."""
+    clean: List[Tuple[float, float]] = []
+    for x, y in pts:
+        if not clean or math.hypot(x - clean[-1][0], y - clean[-1][1]) > 1e-4:
+            clean.append((x, y))
+    if not clean:
+        return ""
+    if len(clean) == 1:
+        x, y = clean[0]
+        return str(_D().m(x, y).l(x, y))
+    return _poly(clean, close=False)
+
+
+_KAPPA = 0.55228475  # 4 * (sqrt(2) - 1) / 3: exact quarter-ellipse cubic Bezier factor
+
+
+def _quarter_beziers(segs: List[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]]) -> str:
+    """Chain of quarter-ellipse Bezier bends: each item is (start, corner, end), skipping zero-length bends."""
+    active = [s for s in segs if math.hypot(s[2][0] - s[0][0], s[2][1] - s[0][1]) > 1e-4]
+    if not active:
+        p0, _, p1 = segs[0]
+        return str(_D().m(*p0).l(*p1))
+    d = _D().m(*active[0][0])
+    for (x0, y0), (cx, cy), (x1, y1) in active:
+        c1x, c1y = x0 + _KAPPA * (cx - x0), y0 + _KAPPA * (cy - y0)
+        c2x, c2y = x1 + _KAPPA * (cx - x1), y1 + _KAPPA * (cy - y1)
+        d.c(c1x, c1y, c2x, c2y, x1, y1)
+    return str(d)
+
+
 def line(w, h, a) -> Shape:
     return [(str(_D().m(0, 0).l(w, h)), "none", True)], (0, 0, w, h)
 
 
-def bent_connector(w, h, a) -> Shape:
-    x = a.get("adj1", 0.5) * w
-    return [(str(_D().m(0, 0).l(x, 0).l(x, h).l(w, h)), "none", True)], (0, 0, w, h)
+def line_inv(w, h, a) -> Shape:
+    return [(str(_D().m(0, h).l(w, 0)), "none", True)], (0, 0, w, h)
 
 
 def bent_connector2(w, h, a) -> Shape:
-    return [(str(_D().m(0, 0).l(w, 0).l(w, h)), "none", True)], (0, 0, w, h)
+    return [(_polyline([(0, 0), (w, 0), (w, h)]), "none", True)], (0, 0, w, h)
 
 
-def curved_connector(w, h, a) -> Shape:
-    x = a.get("adj1", 0.5) * w
-    return [(str(_D().m(0, 0).c(x, 0, x, h, w, h)), "none", True)], (0, 0, w, h)
+def bent_connector(w, h, a) -> Shape:
+    x1 = a.get("adj1", 0.5) * w
+    return [(_polyline([(0, 0), (x1, 0), (x1, h), (w, h)]), "none", True)], (0, 0, w, h)
+
+
+def bent_connector4(w, h, a) -> Shape:
+    x1 = a.get("adj1", 0.5) * w
+    y2 = a.get("adj2", 0.5) * h
+    return [(_polyline([(0, 0), (x1, 0), (x1, y2), (w, y2), (w, h)]), "none", True)], (0, 0, w, h)
+
+
+def bent_connector5(w, h, a) -> Shape:
+    x1 = a.get("adj1", 0.5) * w
+    y2 = a.get("adj2", 0.5) * h
+    x3 = a.get("adj3", 0.5) * w
+    return [(_polyline([(0, 0), (x1, 0), (x1, y2), (x3, y2), (x3, h), (w, h)]), "none", True)], (0, 0, w, h)
 
 
 def curved_connector2(w, h, a) -> Shape:
-    return [(str(_D().m(0, 0).c(w * 0.55, 0, w, h * 0.45, w, h)), "none", True)], (0, 0, w, h)
+    return [(_quarter_beziers([((0, 0), (w, 0), (w, h))]), "none", True)], (0, 0, w, h)
+
+
+def curved_connector(w, h, a) -> Shape:
+    x1 = a.get("adj1", 0.5) * w
+    ym = h / 2
+    d = _quarter_beziers([
+        ((0, 0), (x1, 0), (x1, ym)),
+        ((x1, ym), (x1, h), (w, h)),
+    ])
+    return [(d, "none", True)], (0, 0, w, h)
+
+
+def curved_connector4(w, h, a) -> Shape:
+    x1 = a.get("adj1", 0.5) * w
+    y2 = a.get("adj2", 0.5) * h
+    xm = (x1 + w) / 2
+    y1 = y2 / 2
+    d = _quarter_beziers([
+        ((0, 0), (x1, 0), (x1, y1)),
+        ((x1, y1), (x1, y2), (xm, y2)),
+        ((xm, y2), (w, y2), (w, h)),
+    ])
+    return [(d, "none", True)], (0, 0, w, h)
+
+
+def curved_connector5(w, h, a) -> Shape:
+    x1 = a.get("adj1", 0.5) * w
+    y2 = a.get("adj2", 0.5) * h
+    x3 = a.get("adj3", 0.5) * w
+    xm = (x1 + x3) / 2
+    y1, y3 = y2 / 2, (y2 + h) / 2
+    d = _quarter_beziers([
+        ((0, 0), (x1, 0), (x1, y1)),
+        ((x1, y1), (x1, y2), (xm, y2)),
+        ((xm, y2), (x3, y2), (x3, y3)),
+        ((x3, y3), (x3, h), (w, h)),
+    ])
+    return [(d, "none", True)], (0, 0, w, h)
 
 
 # --- flowchart --------------------------------------------------------------------------------------------------------
@@ -429,6 +510,248 @@ def fc_merge(w, h, a) -> Shape:
 
 def fc_extract(w, h, a) -> Shape:
     return [(_poly([(w / 2, 0), (w, h), (0, h)]), "norm", True)], (w / 4, h / 2, w * 3 / 4, h)
+
+
+def fc_collate(w, h, a) -> Shape:
+    return [(_poly([(0, 0), (w, 0), (0, h), (w, h)]), "norm", True)], (w / 4, h / 4, w * 3 / 4, h * 3 / 4)
+
+
+def fc_sort(w, h, a) -> Shape:
+    pts = [(w / 2, 0), (w, h / 2), (w / 2, h), (0, h / 2)]
+    mid = str(_D().m(0, h / 2).l(w, h / 2))
+    return [(_poly(pts), "norm", True), (mid, "none", True)], (w / 4, h / 4, w * 3 / 4, h * 3 / 4)
+
+
+def fc_internal_storage(w, h, a) -> Shape:
+    x, y = w / 8, h / 8
+    inner = str(_D().m(x, 0).l(x, h).m(0, y).l(w, y))
+    return [(_poly([(0, 0), (w, 0), (w, h), (0, h)]), "norm", True), (inner, "none", True)], (x, y, w, h)
+
+
+def fc_summing_junction(w, h, a) -> Shape:
+    rx, ry = w / 2, h / 2
+    dx, dy = rx * math.sqrt(0.5), ry * math.sqrt(0.5)
+    cross = str(_D().m(rx - dx, ry - dy).l(rx + dx, ry + dy).m(rx + dx, ry - dy).l(rx - dx, ry + dy))
+    return [(_ellipse(rx, ry, rx, ry), "norm", True), (cross, "none", True)], ellipse(w, h, a)[1]
+
+
+def fc_or(w, h, a) -> Shape:
+    rx, ry = w / 2, h / 2
+    cross = str(_D().m(rx, 0).l(rx, h).m(0, ry).l(w, ry))
+    return [(_ellipse(rx, ry, rx, ry), "norm", True), (cross, "none", True)], ellipse(w, h, a)[1]
+
+
+def fc_card(w, h, a) -> Shape:
+    c = min(w, h) * 0.2
+    return [(_poly([(c, 0), (w, 0), (w, h), (0, h), (0, c)]), "norm", True)], (c, 0, w, h)
+
+
+def fc_display(w, h, a) -> Shape:
+    c = w / 6
+    d = _D().m(c, 0).l(w - c, 0).a(c, h / 2, w - c, h).l(c, h).l(0, h / 2).z()
+    return [(str(d), "norm", True)], (c, 0, w - c, h)
+
+
+def fc_multidocument(w, h, a) -> Shape:
+    dx, dy = w * 0.08, h * 0.08
+    rw, rh = w - 2 * dx, h - 2 * dy
+    front = _D().m(0, 2 * dy).l(rw, 2 * dy).l(rw, 2 * dy + rh * 0.8).c(
+        rw * 0.6, 2 * dy + rh * 0.62, rw * 0.35, 2 * dy + rh * 1.08, 0, 2 * dy + rh * 0.9).z()
+    mid = _poly([(dx, 2 * dy), (dx, dy), (dx + rw, dy), (dx + rw, dy + rh * 0.82), (rw, dy + rh * 0.82), (rw, 2 * dy)])
+    back = _poly([(2 * dx, dy), (2 * dx, 0), (w, 0), (w, rh * 0.82), (dx + rw, rh * 0.82), (dx + rw, dy)])
+    return [(back, "norm", True), (mid, "norm", True), (str(front), "norm", True)], (0, 2 * dy, rw, 2 * dy + rh * 0.8)
+
+
+# --- extra arrows, brackets, decorative shapes, line callouts --------------------------------------------------------
+
+def notched_right_arrow(w, h, a) -> Shape:
+    t = _clamp(a.get("adj1", 0.5), 0, 1) * h / 2
+    head = _clamp(a.get("adj2", 0.5) * min(w, h), 0, w)
+    mid = h / 2
+    neck = w - head
+    notch = min(head * 0.5, neck * 0.6)
+    pts = [(0, mid - t), (neck, mid - t), (neck, 0), (w, mid), (neck, h), (neck, mid + t), (0, mid + t), (notch, mid)]
+    return [(_poly(pts), "norm", True)], (notch, mid - t, neck, mid + t)
+
+
+def striped_right_arrow(w, h, a) -> Shape:
+    t = _clamp(a.get("adj1", 0.5), 0, 1) * h / 2
+    head = _clamp(a.get("adj2", 0.5) * min(w, h), 0, w * 0.75)
+    mid, neck = h / 2, w - head
+    s1 = min(w * 0.04, neck * 0.15)
+    s2 = min(w * 0.08, neck * 0.25)
+    s3 = min(w * 0.18, neck * 0.4)
+    p1 = _poly([(0, mid - t), (s1, mid - t), (s1, mid + t), (0, mid + t)])
+    p2 = _poly([(s2, mid - t), (s2 + s1 * 1.5, mid - t), (s2 + s1 * 1.5, mid + t), (s2, mid + t)])
+    main = _poly([(s3, mid - t), (neck, mid - t), (neck, 0), (w, mid), (neck, h), (neck, mid + t), (s3, mid + t)])
+    return [(p1, "norm", True), (p2, "norm", True), (main, "norm", True)], (s3, mid - t, neck, mid + t)
+
+
+def bent_arrow(w, h, a) -> Shape:
+    ss = min(w, h)
+    th = _clamp(a.get("adj1", 0.25) * ss, 0, ss * 0.5)
+    hw = _clamp(a.get("adj2", 0.25) * ss, 0, h * 0.4)
+    hl = _clamp(a.get("adj3", 0.25) * ss, 0, w * 0.6)
+    neck = w - hl
+    pts = [(0, h), (0, hw), (neck, hw), (neck, 0), (w, hw + th / 2), (neck, 2 * hw + th),
+           (neck, hw + th), (th, hw + th), (th, h)]
+    return [(_poly(pts), "norm", True)], (0, hw, neck, hw + th)
+
+
+def bent_up_arrow(w, h, a) -> Shape:
+    ss = min(w, h)
+    th = _clamp(a.get("adj1", 0.25) * ss, 0, ss * 0.5)
+    hw = _clamp(a.get("adj2", 0.25) * ss, 0, w * 0.4)
+    hl = _clamp(a.get("adj3", 0.25) * ss, 0, h * 0.6)
+    pts = [(0, h), (0, h - th), (w - hw - th, h - th), (w - hw - th, hl), (w - 2 * hw - th, hl),
+           (w - hw - th / 2, 0), (w, hl), (w - hw, hl), (w - hw, h)]
+    return [(_poly(pts), "norm", True)], (0, h - th, w - hw, h)
+
+
+def uturn_arrow(w, h, a) -> Shape:
+    ss = min(w, h)
+    th = _clamp(a.get("adj1", 0.25) * ss, 0, w * 0.35)
+    hw = _clamp(a.get("adj2", 0.25) * ss, 0, w * 0.25)
+    hl = _clamp(a.get("adj3", 0.25) * ss, 0, h * 0.45)
+    ay = _clamp(a.get("adj5", 0.75) * h, hl, h)
+    rx = w - hw - th
+    pts = [(0, h), (0, 0), (rx + th, 0), (rx + th, ay - hl), (w, ay - hl), (rx + th / 2, ay),
+           (rx - hw, ay - hl), (rx, ay - hl), (rx, th), (th, th), (th, h)]
+    return [(_poly(pts), "norm", True)], (0, 0, rx + th, th)
+
+
+def left_up_arrow(w, h, a) -> Shape:
+    ss = min(w, h)
+    th = _clamp(a.get("adj1", 0.25) * ss, 0, ss * 0.45)
+    hw = _clamp(a.get("adj2", 0.25) * ss, 0, ss * 0.35)
+    hl = _clamp(a.get("adj3", 0.25) * ss, 0, ss * 0.45)
+    x0 = w - hw - th
+    y0 = h - hw - th
+    pts = [(0, y0 + th / 2), (hl, y0 - hw), (hl, y0), (x0, y0), (x0, hl), (x0 - hw, hl),
+           (x0 + th / 2, 0), (w, hl), (x0 + th, hl), (x0 + th, y0 + th), (hl, y0 + th), (hl, h)]
+    return [(_poly(pts), "norm", True)], (hl, y0, x0 + th, y0 + th)
+
+
+def quad_arrow(w, h, a) -> Shape:
+    ss = min(w, h)
+    th = _clamp(a.get("adj1", 0.225) * ss, 0, ss * 0.4) / 2
+    hw = _clamp(a.get("adj2", 0.225) * ss, 0, ss * 0.4) / 2
+    hl = _clamp(a.get("adj3", 0.225) * ss, 0, ss * 0.45)
+    cx, cy = w / 2, h / 2
+    pts = [
+        (cx, 0), (cx + th + hw, hl), (cx + th, hl), (cx + th, cy - th),
+        (w - hl, cy - th), (w - hl, cy - th - hw), (w, cy), (w - hl, cy + th + hw), (w - hl, cy + th),
+        (cx + th, cy + th), (cx + th, h - hl), (cx + th + hw, h - hl), (cx, h),
+        (cx - th - hw, h - hl), (cx - th, h - hl), (cx - th, cy + th),
+        (hl, cy + th), (hl, cy + th + hw), (0, cy), (hl, cy - th - hw), (hl, cy - th),
+        (cx - th, cy - th), (cx - th, hl), (cx - th - hw, hl),
+    ]
+    return [(_poly(pts), "norm", True)], (cx - th, cy - th, cx + th, cy + th)
+
+
+def _curved_arrow(direction: str):
+    """Curved block arrow ribbon (right, left, up, down) rendered as a smooth curved sweep with arrowhead."""
+    def draw(w, h, a) -> Shape:
+        th = _clamp(a.get("adj1", 0.25), 0.08, 0.45)
+        hl = _clamp(a.get("adj3", 0.35), 0.15, 0.55)
+
+        def map_pt(u: float, v: float) -> Tuple[float, float]:
+            if direction == "right":
+                return u * w, v * h
+            if direction == "left":
+                return (1 - u) * w, v * h
+            if direction == "down":
+                return v * w, u * h
+            return v * w, (1 - u) * h
+
+        neck = 1.0 - hl
+        d = _D().m(*map_pt(0, 0.05))
+        d.c(*map_pt(0.0, 0.55), *map_pt(neck * 0.45, 0.72), *map_pt(neck, 0.72))
+        d.l(*map_pt(neck, 0.52)).l(*map_pt(1.0, 0.78)).l(*map_pt(neck, 1.0)).l(*map_pt(neck, 0.72 + th * 0.6))
+        d.c(*map_pt(neck * 0.35, 0.72 + th * 0.6), *map_pt(th, 0.5), *map_pt(th, 0.05)).z()
+        return [(str(d), "norm", True)], (w * 0.15, h * 0.2, w * 0.85, h * 0.8)
+    return draw
+
+
+def _pair_bracket(brace: bool):
+    left = _bracket(False, brace)
+    right = _bracket(True, brace)
+
+    def draw(w, h, a) -> Shape:
+        bw = min(w * 0.15, h * 0.15)
+        lp, _ = left(bw, h, a)
+        rp, _ = right(bw, h, a)
+        # shift right bracket to x = w - bw
+        r_raw = _D()
+        r = _clamp(a.get("adj", 0.08333) * min(w, h), 0, h / (4 if brace else 2))
+        if brace:
+            mid = h / 2
+            r = min(r, mid / 2)
+            r_raw.m(w - bw, 0).q(w - bw / 2, 0, w - bw / 2, r).l(w - bw / 2, mid - r).q(w - bw / 2, mid, w, mid) \
+                .q(w - bw / 2, mid, w - bw / 2, mid + r).l(w - bw / 2, h - r).q(w - bw / 2, h, w - bw, h)
+        else:
+            r_raw.m(w - bw, 0).q(w, 0, w, r).l(w, h - r).q(w, h, w - bw, h)
+        return [lp[0], (str(r_raw), "none", True)], (bw, 0, w - bw, h)
+    return draw
+
+
+def plaque(w, h, a) -> Shape:
+    r = _clamp(a.get("adj", 0.16667), 0, 0.5) * min(w, h)
+    d = (_D().m(r, 0).l(w - r, 0).a(r, r, w, r, clockwise=False).l(w, h - r)
+         .a(r, r, w - r, h, clockwise=False).l(r, h).a(r, r, 0, h - r, clockwise=False)
+         .l(0, r).a(r, r, r, 0, clockwise=False).z())
+    return [(str(d), "norm", True)], (r, r, w - r, h - r)
+
+
+def bevel(w, h, a) -> Shape:
+    d = _clamp(a.get("adj", 0.125), 0, 0.5) * min(w, h)
+    inner = _poly([(d, d), (w - d, d), (w - d, h - d), (d, h - d)])
+    top = _poly([(0, 0), (w, 0), (w - d, d), (d, d)])
+    left = _poly([(0, 0), (d, d), (d, h - d), (0, h)])
+    right = _poly([(w, 0), (w, h), (w - d, h - d), (w - d, d)])
+    bot = _poly([(0, h), (d, h - d), (w - d, h - d), (w, h)])
+    return [(inner, "norm", True), (top, "lighten", True), (left, "lightenLess", True),
+            (right, "darkenLess", True), (bot, "darken", True)], (d, d, w - d, h - d)
+
+
+def teardrop(w, h, a) -> Shape:
+    rx, ry = w / 2, h / 2
+    d = _D().m(rx, 0).l(w, 0).l(w, ry).a(rx, ry, rx, h).a(rx, ry, 0, ry).a(rx, ry, rx, 0).z()
+    return [(str(d), "norm", True)], ellipse(w, h, a)[1]
+
+
+def chord(w, h, a) -> Shape:
+    start, end = a.get("adj1", 45.0), a.get("adj2", 270.0)
+    cx, cy, rx, ry = w / 2, h / 2, w / 2, h / 2
+    sw = _sweep(start, end)
+    p0, p1 = _on_ellipse(cx, cy, rx, ry, start), _on_ellipse(cx, cy, rx, ry, end)
+    d = _D().m(*p0).a(rx, ry, *p1, large=sw > 180).z()
+    return [(str(d), "norm", True)], ellipse(w, h, a)[1]
+
+
+def _line_callout(segments: int, border: bool, accent: bool):
+    """OOXML callout1/2/3 + accent/border variants: box plus 1-, 2-, or 3-segment leader line."""
+    def draw(w, h, a) -> Shape:
+        y1 = a.get("adj1", 0.1875) * h
+        x1 = a.get("adj2", -0.08333) * w
+        y2 = a.get("adj3", 1.125) * h
+        x2 = a.get("adj4", -0.38333) * w
+        pts = [(x1, y1), (x2, y2)]
+        if segments >= 2:
+            y3 = a.get("adj5", 1.125) * h
+            x3 = a.get("adj6", -0.46667) * w
+            pts.append((x3, y3))
+        if segments >= 3:
+            y4 = a.get("adj7", 1.125) * h
+            x4 = a.get("adj8", -0.6) * w
+            pts.append((x4, y4))
+        paths: List[Path] = [(_poly([(0, 0), (w, 0), (w, h), (0, h)]), "norm", border)]
+        paths.append((_polyline(pts), "none", True))
+        if accent:
+            ax = 0.0 if x1 <= w / 2 else w
+            paths.append((str(_D().m(ax, 0).l(ax, h)), "none", True))
+        return paths, (0, 0, w, h)
+    return draw
 
 
 # --- callouts ---------------------------------------------------------------------------------------------------------
@@ -511,8 +834,24 @@ SHAPES: Dict[str, Callable[..., Shape]] = {
     "downArrow": _arrow("down"),
     "leftRightArrow": _arrow("right", both=True),
     "upDownArrow": _arrow("down", both=True),
+    "notchedRightArrow": notched_right_arrow,
+    "stripedRightArrow": striped_right_arrow,
+    "bentArrow": bent_arrow,
+    "bentUpArrow": bent_up_arrow,
+    "uturnArrow": uturn_arrow,
+    "leftUpArrow": left_up_arrow,
+    "leftRightUpArrow": left_up_arrow,
+    "quadArrow": quad_arrow,
+    "curvedRightArrow": _curved_arrow("right"),
+    "curvedLeftArrow": _curved_arrow("left"),
+    "curvedUpArrow": _curved_arrow("up"),
+    "curvedDownArrow": _curved_arrow("down"),
     "donut": donut,
     "frame": frame,
+    "plaque": plaque,
+    "bevel": bevel,
+    "teardrop": teardrop,
+    "chord": chord,
     "heart": heart,
     "cloud": cloud,
     "can": can,
@@ -527,32 +866,78 @@ SHAPES: Dict[str, Callable[..., Shape]] = {
     "rightBracket": _bracket(True, False),
     "leftBrace": _bracket(False, True),
     "rightBrace": _bracket(True, True),
+    "bracketPair": _pair_bracket(False),
+    "bracePair": _pair_bracket(True),
     "line": line,
+    "lineInv": line_inv,
     "straightConnector1": line,
     "bentConnector2": bent_connector2,
     "bentConnector3": bent_connector,
+    "bentConnector4": bent_connector4,
+    "bentConnector5": bent_connector5,
     "curvedConnector2": curved_connector2,
     "curvedConnector3": curved_connector,
+    "curvedConnector4": curved_connector4,
+    "curvedConnector5": curved_connector5,
     "flowChartTerminator": fc_terminator,
     "flowChartDocument": fc_document,
+    "flowChartMultidocument": fc_multidocument,
     "flowChartPredefinedProcess": fc_predefined,
     "flowChartManualInput": fc_manual_input,
     "flowChartManualOperation": fc_manual_operation,
     "flowChartOffpageConnector": fc_offpage,
     "flowChartDelay": fc_delay,
+    "flowChartCollate": fc_collate,
+    "flowChartSort": fc_sort,
+    "flowChartInternalStorage": fc_internal_storage,
+    "flowChartSummingJunction": fc_summing_junction,
+    "flowChartOr": fc_or,
+    "flowChartCard": fc_card,
+    "flowChartPunchedCard": fc_card,
+    "flowChartDisplay": fc_display,
     "wedgeRectCallout": _callout("rect"),
     "wedgeRoundRectCallout": _callout("round"),
     "wedgeEllipseCallout": _callout("ellipse"),
+    "cloudCallout": _callout("ellipse"),
+    "callout1": _line_callout(1, False, False),
+    "callout2": _line_callout(2, False, False),
+    "callout3": _line_callout(3, False, False),
+    "accentCallout1": _line_callout(1, False, True),
+    "accentCallout2": _line_callout(2, False, True),
+    "accentCallout3": _line_callout(3, False, True),
+    "borderCallout1": _line_callout(1, True, False),
+    "borderCallout2": _line_callout(2, True, False),
+    "borderCallout3": _line_callout(3, True, False),
+    "accentBorderCallout1": _line_callout(1, True, True),
+    "accentBorderCallout2": _line_callout(2, True, True),
+    "accentBorderCallout3": _line_callout(3, True, True),
 }
 for _n_points, _default in ((4, 0.125), (5, 0.19098), (6, 0.28868), (7, 0.34601), (8, 0.375), (10, 0.42533),
                             (12, 0.375), (16, 0.375), (24, 0.375), (32, 0.375)):
     SHAPES[f"star{_n_points}"] = star(_n_points, _default)
 
-# Connectors with more bends than drawn here: the same ends, a simpler route (named in the report).
-APPROXIMATE = {"bentConnector4": "bentConnector3", "bentConnector5": "bentConnector3",
-               "curvedConnector4": "curvedConnector3", "curvedConnector5": "curvedConnector3"}
+# All 2..5-segment bent and curved connectors are now drawn directly; keep APPROXIMATE for compatibility.
+APPROXIMATE: Dict[str, str] = {}
 
-ANGLES = {"pie", "arc", "blockArc"}  # their adj1 and adj2 are angles, not shares
+ANGLES = {"pie", "arc", "blockArc", "chord"}  # their adj1 and adj2 are angles, not shares
+
+
+def connection_sites(name: str, w: float, h: float, adjust: Optional[Dict[str, str]] = None) -> List[Tuple[float, float, str]]:
+    """OOXML connection site coordinates (x, y, side) in local shape px, ordered by PowerPoint's cxnLst idx."""
+    if name in ("ellipse", "flowChartConnector", "donut", "flowChartSummingJunction", "flowChartOr"):
+        rx, ry = w / 2, h / 2
+        dx, dy = rx * math.sqrt(0.5), ry * math.sqrt(0.5)
+        return [
+            (rx, 0.0, "top"), (rx - dx, ry - dy, "top-left"),
+            (0.0, ry, "left"), (rx - dx, ry + dy, "bottom-left"),
+            (rx, h, "bottom"), (rx + dx, ry + dy, "bottom-right"),
+            (w, ry, "right"), (rx + dx, ry - dy, "top-right"),
+        ]
+    if name == "triangle":
+        a = adjust_values(name, adjust)
+        x = _clamp(a.get("adj", 0.5), 0, 1) * w
+        return [(x, 0.0, "top"), (x / 2, h / 2, "left"), (w / 2, h, "bottom"), ((x + w) / 2, h / 2, "right")]
+    return [(w / 2, 0.0, "top"), (0.0, h / 2, "left"), (w / 2, h, "bottom"), (w, h / 2, "right")]
 
 
 def adjust_values(name: str, adjust: Optional[Dict[str, str]]) -> Dict[str, float]:

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import html
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import geometry, text
+from . import geometry, presets, text
 from .media import Media
 from .ooxml import A, DSP, P, R, attr_bool, attr_int, local, resolve_alternate
 from .styles import (NONE, Colors, Paint, Stroke, css_background, css_color, fill_element, paint_of, shadow_of,
@@ -33,18 +34,22 @@ class Sheet:
         self.tree = self.csld.find(P + "spTree") if self.csld is not None else None
         self.name = self.csld.get("name") if self.csld is not None else ""
         self.placeholders: List[Tuple[str, Optional[int], object]] = []
+        self.ph_places: Dict[int, "Placement"] = {}
         if self.tree is not None:
-            self._collect(self.tree)
+            self._collect(self.tree, Placement())
 
-    def _collect(self, tree):
+    def _collect(self, tree, place: "Placement"):
         for el in resolve_alternate(tree):
             k = local(el.tag)
             if k == "grpSp":
-                self._collect(el)
+                inner, _, _ = _group_placement(el, place)
+                self._collect(el, inner)
                 continue
             ph = placeholder_of(el)
             if ph is not None:
                 self.placeholders.append((ph[0], ph[1], el))
+                if not place.is_identity():
+                    self.ph_places[id(el)] = place
 
     def find(self, ph_type: str, idx: Optional[int], by_idx: bool = True):
         if by_idx and idx is not None:
@@ -109,6 +114,25 @@ class Item:
     paragraphs: List[str] = field(default_factory=list)
     depth: int = 0
     background: bool = False
+    rect: Optional[Tuple[float, float, float, float]] = None  # stage px: x, y, w, h
+    connects: Optional[Tuple[Optional[str], Optional[str], Optional[str], Optional[str], str]] = None
+    # (from_spid_or_id, from_side, to_spid_or_id, to_side, arrow_dir: "->","<-","<->","--")
+
+
+@dataclass
+class ShapeGeom:
+    """Indexed stage geometry of a shape, used to resolve connector stCxn/endCxn glue points."""
+    spid: str
+    x: float  # stage px
+    y: float
+    w: float
+    h: float
+    rot: float
+    flip_h: bool
+    flip_v: bool
+    gname: str
+    adj: Dict[str, str]
+    in_rotated_group: bool = False
 
 
 @dataclass
@@ -125,6 +149,7 @@ class Env:
     items: List[Item] = field(default_factory=list)
     spid_map: Dict[str, str] = field(default_factory=dict)
     para_map: Dict[str, List[str]] = field(default_factory=dict)
+    shape_geoms: Dict[str, ShapeGeom] = field(default_factory=dict)
     background: bool = False  # rendering master/layout graphics
     depth: int = 0
     gradient_n: int = 0
@@ -135,16 +160,63 @@ class Env:
 
 
 class Placement:
-    """Maps a child's EMU rectangle into px relative to the containing element."""
+    """Maps a child's EMU rectangle into absolute EMUs (handling group scale and flip without mirroring text)."""
 
     def __init__(self, ox: float = 0.0, oy: float = 0.0, sx: float = 1.0, sy: float = 1.0,
-                 cx: float = 0.0, cy: float = 0.0, origin: Tuple[float, float] = (0.0, 0.0)):
+                 cx: float = 0.0, cy: float = 0.0, origin: Tuple[float, float] = (0.0, 0.0),
+                 flip_h: bool = False, flip_v: bool = False, gw: float = 0.0, gh: float = 0.0,
+                 rotated: bool = False):
         self.ox, self.oy, self.sx, self.sy, self.cx, self.cy = ox, oy, sx, sy, cx, cy
         self.origin = origin  # absolute EMU of the container's top left
+        self.flip_h, self.flip_v = flip_h, flip_v
+        self.gw, self.gh = gw, gh  # group outer size in absolute EMUs (for flip mirroring)
+        self.rotated = rotated  # True if an ancestor group has a non-zero rotation
+
+    def is_identity(self) -> bool:
+        return (self.ox == 0.0 and self.oy == 0.0 and self.sx == 1.0 and self.sy == 1.0
+                and self.cx == 0.0 and self.cy == 0.0 and not self.flip_h and not self.flip_v)
 
     def rect(self, x: float, y: float, w: float, h: float) -> Tuple[float, float, float, float]:
         """Absolute EMU rectangle."""
-        return (self.ox + (x - self.cx) * self.sx, self.oy + (y - self.cy) * self.sy, w * self.sx, h * self.sy)
+        ax = self.ox + (x - self.cx) * self.sx
+        ay = self.oy + (y - self.cy) * self.sy
+        aw = w * self.sx
+        ah = h * self.sy
+        if self.flip_h and self.gw:
+            ax = self.ox + self.gw - (ax - self.ox + aw)
+        if self.flip_v and self.gh:
+            ay = self.oy + self.gh - (ay - self.oy + ah)
+        return (ax, ay, aw, ah)
+
+    def child_transform(self, rot: float, flip_h: bool, flip_v: bool) -> Tuple[float, bool, bool]:
+        """Compose group flips into a child's local (rot, flipH, flipV)."""
+        r = -rot if (self.flip_h ^ self.flip_v) else rot
+        return r, (flip_h ^ self.flip_h), (flip_v ^ self.flip_v)
+
+
+def _group_placement(el, place: Placement) -> Tuple[Placement, Optional[Tuple[float, float, float, float]], Tuple[float, bool, bool]]:
+    """Compute child Placement, outer absolute rect (or None if group has no xfrm), and (rot, flipH, flipV)."""
+    gp = el.find(P + "grpSpPr")
+    if gp is None:
+        gp = el.find(DSP + "grpSpPr")
+    x = gp.find(A + "xfrm") if gp is not None else None
+    if x is None or x.find(A + "off") is None:
+        return place, None, (0.0, False, False)
+    bx, by, bw, bh = _box(x)
+    rect = place.rect(bx, by, bw, bh)
+    rot, flip_h, flip_v = _transform(x)
+    eff_rot, eff_fh, eff_fv = place.child_transform(rot, flip_h, flip_v)
+    cho, che = x.find(A + "chOff"), x.find(A + "chExt")
+    cx = float(attr_int(cho, "x", 0) or 0) if cho is not None else bx
+    cy = float(attr_int(cho, "y", 0) or 0) if cho is not None else by
+    cw = float(attr_int(che, "cx", 0) or 0) if che is not None else bw
+    ch = float(attr_int(che, "cy", 0) or 0) if che is not None else bh
+    sx = rect[2] / cw if cw else place.sx
+    sy = rect[3] / ch if ch else place.sy
+    inner = Placement(rect[0], rect[1], sx, sy, cx, cy, origin=(rect[0], rect[1]),
+                      flip_h=eff_fh, flip_v=eff_fv, gw=rect[2], gh=rect[3],
+                      rotated=place.rotated or abs(eff_rot) > 1e-4)
+    return inner, rect, (eff_rot, eff_fh, eff_fv)
 
 
 def xfrm_of(chain: List[object]):
@@ -156,6 +228,41 @@ def xfrm_of(chain: List[object]):
         if x is not None and x.find(A + "off") is not None:
             return x
     return None
+
+
+def xfrm_resolved(chain: List[object], sheet: Sheet) -> Optional[Tuple[Tuple[float, float, float, float], float, bool, bool, Optional[Placement]]]:
+    """Resolve (box_emu, rot, flip_h, flip_v, inherited_ph_place) across placeholder inheritance."""
+    box = None
+    ph_place = None
+    rot: Optional[float] = None
+    flip_h: Optional[bool] = None
+    flip_v: Optional[bool] = None
+    # Collect layout/master placeholder placements along the chain
+    place_lookup: Dict[int, Placement] = {}
+    cur: Optional[Sheet] = sheet
+    while cur is not None:
+        place_lookup.update(cur.ph_places)
+        cur = cur.parent
+    for el in reversed(chain):
+        sppr = _sppr(el)
+        x = sppr.find(A + "xfrm") if sppr is not None else None
+        if x is None and local(el.tag) == "graphicFrame":
+            x = el.find(P + "xfrm")
+        if x is None:
+            continue
+        if rot is None and x.get("rot") is not None:
+            rot = (attr_int(x, "rot", 0) or 0) / 60000
+        if flip_h is None and x.get("flipH") is not None:
+            flip_h = bool(attr_bool(x, "flipH", False))
+        if flip_v is None and x.get("flipV") is not None:
+            flip_v = bool(attr_bool(x, "flipV", False))
+        if box is None and x.find(A + "off") is not None:
+            box = _box(x)
+            if el is not chain[-1] and id(el) in place_lookup:
+                ph_place = place_lookup[id(el)]
+    if box is None:
+        return None
+    return box, (rot or 0.0), bool(flip_h), bool(flip_v), ph_place
 
 
 def _sppr(el):
@@ -199,6 +306,142 @@ def _label(el) -> str:
     return s[:57] + "…" if len(s) > 60 else s
 
 
+def index_shapes(tree, sheet: Sheet, env: Env, place: Placement, skip_placeholders: bool = False) -> None:
+    """Pre-index every shape's stage geometry by spid so connectors appearing earlier in Z-order can resolve stCxn/endCxn."""
+    for el in resolve_alternate(tree):
+        k = local(el.tag)
+        if k in ("nvGrpSpPr", "grpSpPr", "extLst"):
+            continue
+        if skip_placeholders and placeholder_of(el) is not None:
+            continue
+        nv = _nv(el)
+        if nv is not None and attr_bool(nv, "hidden", False):
+            continue
+        if k == "grpSp":
+            inner, _, _ = _group_placement(el, place)
+            index_shapes(el, sheet, env, inner, skip_placeholders=skip_placeholders)
+        elif k in ("sp", "pic"):
+            spid = nv.get("id") if nv is not None else None
+            if not spid:
+                continue
+            chain = chain_for(el, sheet)
+            res = xfrm_resolved(chain, sheet)
+            if res is None:
+                continue
+            (bx, by, bw, bh), rot, fh, fv, ph_place = res
+            eff_place = ph_place if ph_place is not None else place
+            rect = eff_place.rect(bx, by, bw, bh)
+            rot, fh, fv = eff_place.child_transform(rot, fh, fv)
+            _, adj, gname = _geometry(chain)
+            s = env.scale
+            env.shape_geoms[spid] = ShapeGeom(
+                spid, rect[0] * s, rect[1] * s, rect[2] * s, rect[3] * s,
+                rot, fh, fv, gname, adj, in_rotated_group=eff_place.rotated,
+            )
+
+
+def resolve_connections(env: Env) -> None:
+    """Replace raw spids in Item.connects with final HTML element ids once all shapes on the slide are rendered."""
+    for it in env.items:
+        if it.connects is None:
+            continue
+        f_sp, f_side, t_sp, t_side, arrow_dir = it.connects
+        f_id = env.spid_map.get(f_sp, f_sp) if f_sp else None
+        t_id = env.spid_map.get(t_sp, t_sp) if t_sp else None
+        it.connects = (f_id, f_side, t_id, t_side, arrow_dir)
+
+
+def _cxn_refs(el) -> Tuple[Optional[Tuple[str, int]], Optional[Tuple[str, int]]]:
+    """Read (<a:stCxn>, <a:endCxn>) as (spid, site_idx) pairs from a connector element."""
+    st = end = None
+    for tag in (P + "nvCxnSpPr", DSP + "nvCxnSpPr"):
+        nv = el.find(tag)
+        if nv is None:
+            continue
+        cnv = nv.find(P + "cNvCxnSpPr")
+        if cnv is None:
+            cnv = nv.find(DSP + "cNvCxnSpPr")
+        if cnv is None:
+            continue
+        s_el, e_el = cnv.find(A + "stCxn"), cnv.find(A + "endCxn")
+        if s_el is not None and s_el.get("id"):
+            st = (s_el.get("id"), attr_int(s_el, "idx", 0) or 0)
+        if e_el is not None and e_el.get("id"):
+            end = (e_el.get("id"), attr_int(e_el, "idx", 0) or 0)
+        break
+    return st, end
+
+
+def _xform_local_to_stage(lx: float, ly: float, x: float, y: float, w: float, h: float,
+                          rot: float, flip_h: bool, flip_v: bool) -> Tuple[float, float]:
+    """Map local shape point (lx, ly) into stage px using ECMA-376 order: Flip first, then Rotate around center."""
+    dx, dy = lx - w / 2, ly - h / 2
+    if flip_h:
+        dx = -dx
+    if flip_v:
+        dy = -dy
+    if rot:
+        rad = math.radians(rot)
+        c, s = math.cos(rad), math.sin(rad)
+        dx, dy = dx * c - dy * s, dx * s + dy * c
+    return (x + w / 2 + dx, y + h / 2 + dy)
+
+
+def _site_point_stage(geom: ShapeGeom, idx: int) -> Tuple[float, float, str]:
+    """Stage pixel coordinates and world-facing side name of connection site `idx` on `geom`."""
+    sites = presets.connection_sites(geom.gname, geom.w, geom.h, geom.adj)
+    lx, ly, side = sites[idx % len(sites)]
+    sx, sy = _xform_local_to_stage(lx, ly, geom.x, geom.y, geom.w, geom.h, geom.rot, geom.flip_h, geom.flip_v)
+    # Determine world-facing side vector from center -> site
+    vx, vy = sx - (geom.x + geom.w / 2), sy - (geom.y + geom.h / 2)
+    if abs(vx) > 1e-3 or abs(vy) > 1e-3:
+        if abs(vx) >= abs(vy):
+            side = "right" if vx > 0 else "left"
+        else:
+            side = "bottom" if vy > 0 else "top"
+    return sx, sy, side
+
+
+def _routed_stage_path(gname: str, p0: Tuple[float, float], s0: Optional[str],
+                       p1: Tuple[float, float], s1: Optional[str]) -> str:
+    """Fallback stage-space path connecting p0 -> p1 when a connector's saved xfrm is stale or degenerate."""
+    x0, y0 = p0
+    x1, y1 = p1
+    if gname in ("line", "lineInv", "straightConnector1"):
+        return presets._polyline([(x0, y0), (x1, y1)])
+    is_curved = gname.startswith("curvedConnector")
+    horiz_start = s0 in ("left", "right") or (s0 is None and abs(x1 - x0) >= abs(y1 - y0))
+    horiz_end = s1 in ("left", "right") or (s1 is None and horiz_start)
+    out0 = 24.0
+    if is_curved:
+        d = max(abs(x1 - x0), abs(y1 - y0)) * 0.45
+        c1x = x0 + (d if s0 == "right" else (-d if s0 == "left" else 0.0))
+        c1y = y0 + (d if s0 == "bottom" else (-d if s0 == "top" else 0.0))
+        c2x = x1 + (d if s1 == "right" else (-d if s1 == "left" else 0.0))
+        c2y = y1 + (d if s1 == "bottom" else (-d if s1 == "top" else 0.0))
+        return str(presets._D().m(x0, y0).c(c1x, c1y, c2x, c2y, x1, y1))
+    # Orthogonal elbow routing respecting port directions
+    if horiz_start and horiz_end:
+        same_dir = (s0 == s1 and s0 in ("left", "right"))
+        if same_dir:
+            xm = (max(x0, x1) + out0) if s0 == "right" else (min(x0, x1) - out0)
+        else:
+            xm = (x0 + x1) / 2
+        pts = [(x0, y0), (xm, y0), (xm, y1), (x1, y1)]
+    elif (not horiz_start) and (not horiz_end):
+        same_dir = (s0 == s1 and s0 in ("top", "bottom"))
+        if same_dir:
+            ym = (max(y0, y1) + out0) if s0 == "bottom" else (min(y0, y1) - out0)
+        else:
+            ym = (y0 + y1) / 2
+        pts = [(x0, y0), (x0, ym), (x1, ym), (x1, y1)]
+    elif horiz_start and not horiz_end:
+        pts = [(x0, y0), (x1, y0), (x1, y1)]
+    else:
+        pts = [(x0, y0), (x0, y1), (x1, y1)]
+    return presets._polyline(pts)
+
+
 # --- the tree ----------------------------------------------------------------------------------------
 
 def render_tree(tree, sheet: Sheet, env: Env, place: Placement, group_paint: Optional[Paint] = None,
@@ -215,7 +458,8 @@ def render_tree(tree, sheet: Sheet, env: Env, place: Placement, group_paint: Opt
             continue
         try:
             if k in ("sp", "cxnSp"):
-                out.append(render_shape(el, sheet, env, place, group_paint))
+                tx_xfrm = el.find(DSP + "txXfrm") if el.tag.startswith(DSP) else None
+                out.append(render_shape(el, sheet, env, place, group_paint, text_xfrm=tx_xfrm))
             elif k == "pic":
                 out.append(render_picture(el, sheet, env, place))
             elif k == "grpSp":
@@ -243,7 +487,7 @@ def _open(env: Env, el, kind: str, rect_abs, place: Placement, extra_class: str 
     wp, hp = w * s, h * s
     spid = nv.get("id") if nv is not None else None
     item = Item(ident, kind, label or _label(el), spid if not env.background else None, depth=env.depth,
-                background=env.background)
+                background=env.background, rect=(x * s, y * s, wp, hp))
     env.items.append(item)
     if spid and not env.background:
         env.spid_map[spid] = ident
@@ -415,7 +659,18 @@ def svg_outline(outline: geometry.Outline, paint: Optional[Paint], stroke: Optio
                         f'width="{_f(iw)}" height="{_f(ih)}" preserveAspectRatio="none"'
                         + (f' opacity="{paint.opacity:.3f}"' if paint.opacity < 1 else "") + "/></pattern>")
             fill_attr = f"url(#{gid})"
+    # Normalize headEnd-only single open connectors so data-enter="draw" animates from tail to arrowhead
+    norm_paths = list(outline.paths)
+    head_end = stroke.head if stroke is not None else None
+    tail_end = stroke.tail if stroke is not None else None
+    if stroke is not None and head_end is not None and tail_end is None and len(norm_paths) == 1:
+        d0, mode0, stroked0 = norm_paths[0]
+        rev = geometry.reverse_path(d0)
+        if rev != d0:
+            norm_paths[0] = (rev, mode0, stroked0)
+            head_end, tail_end = None, head_end
     stroke_attrs = ""
+    start_trim = end_trim = 0.0
     if stroke is not None:
         sp = stroke.paint
         if sp.kind == "grad":
@@ -426,7 +681,7 @@ def svg_outline(outline: geometry.Outline, paint: Optional[Paint], stroke: Optio
             col = css_color(sp.color)
         stroke_attrs = (f' stroke="{col}" stroke-width="{_f(stroke.width)}" stroke-linecap="{stroke.cap}" '
                         f'stroke-linejoin="{stroke.join}"' + (f' stroke-dasharray="{stroke.dash}"' if stroke.dash else ""))
-        for end, which in ((stroke.head, "start"), (stroke.tail, "end")):
+        for end, which in ((head_end, "start"), (tail_end, "end")):
             if end is None:
                 continue
             kind, mw, ml = end
@@ -437,12 +692,25 @@ def svg_outline(outline: geometry.Outline, paint: Optional[Paint], stroke: Optio
             body = (f'<path d="{shape}" fill="{mcol}"/>' if filled else
                     f'<path d="{shape}" fill="none" stroke="{mcol}" stroke-width="{_f(10 / max(mwid, 1) * 0.9)}" '
                     f'stroke-linejoin="miter"/>')
+            # refX sits at the tip (10) for triangle/stealth with stroke pulled back so thick lines never poke past tip
+            if kind in ("triangle", "stealth"):
+                ref_x = 10
+                trim = stroke.width * mlen * 0.45
+                if which == "start":
+                    start_trim = trim
+                else:
+                    end_trim = trim
+            elif kind in ("diamond", "oval"):
+                ref_x = 5
+            else:
+                ref_x = 9
             orient = "auto-start-reverse"
-            defs.append(f'<marker id="{mid}" viewBox="0 0 10 10" refX="{9 if filled else 9}" refY="5" '
+            defs.append(f'<marker id="{mid}" viewBox="0 0 10 10" refX="{ref_x}" refY="5" '
                         f'markerUnits="strokeWidth" markerWidth="{_f(mlen)}" markerHeight="{_f(mwid)}" '
-                        f'orient="{orient}">{body}</marker>')
+                        f'preserveAspectRatio="none" orient="{orient}">{body}</marker>')
             stroke_attrs += f' marker-{which}="url(#{mid})"'
-    for d, mode, stroked in outline.paths:
+    bx0, by0, bx1, by1 = 0.0, 0.0, max(w, 0.01), max(h, 0.01)
+    for d, mode, stroked in norm_paths:
         if not d:
             continue
         f = "none" if mode == "none" or paint is None else fill_attr
@@ -451,35 +719,46 @@ def svg_outline(outline: geometry.Outline, paint: Optional[Paint], stroke: Optio
         s_attr = stroke_attrs if stroked else ""
         if f == "none" and not s_attr:
             continue
-        parts.append(f'<path d="{d}" fill="{f}"{s_attr}/>')
+        draw_d = geometry.trim_open_path(d, start_trim, end_trim) if (stroked and (start_trim or end_trim)) else d
+        pb = geometry.path_bounds(draw_d)
+        if pb is not None:
+            bx0, by0 = min(bx0, pb[0]), min(by0, pb[1])
+            bx1, by1 = max(bx1, pb[2]), max(by1, pb[3])
+        parts.append(f'<path d="{draw_d}" fill="{f}"{s_attr}/>')
     if not parts:
         return ""
+    # Room around the shape (and any out-of-box bends/tails) for stroke, arrowheads, and shadow
+    pad = (stroke.width * 5 + 4) if stroke is not None else (4.0 if shadow is not None else 0.0)
+    # Keep padding symmetric around (w/2, h/2) so CSS scale(-1, -1) flips cleanly around the shape's true center
+    ex = max(pad, -bx0 + pad, bx1 - max(w, 0.01) + pad)
+    ey = max(pad, -by0 + pad, by1 - max(h, 0.01) + pad)
     style = []
+    if ex:
+        style.append(f"left:{_f(-ex)}px")
+    if ey:
+        style.append(f"top:{_f(-ey)}px")
     if flip_h or flip_v:
         style.append(f"transform:scale({-1 if flip_h else 1},{-1 if flip_v else 1})")
     if shadow is not None:
         dx, dy, blur, c = shadow
         style.append(f"filter:drop-shadow({_f(dx)}px {_f(dy)}px {_f(blur / 2)}px {css_color(c)})")
-    # room around the shape for its outline and arrowheads: a filter (shadow) clips to the SVG's box
-    pad = (stroke.width * 4 + 2) if stroke is not None else (4.0 if shadow is not None else 0.0)
-    if pad:
-        style[:0] = [f"left:{_f(-pad)}px", f"top:{_f(-pad)}px"]
     st = f' style="{html.escape(";".join(style))}"' if style else ""
-    vw, vh = max(w, 0.01) + 2 * pad, max(h, 0.01) + 2 * pad
+    vw, vh = max(w, 0.01) + 2 * ex, max(h, 0.01) + 2 * ey
     return (f'<svg class="pp-s{(" " + extra_class) if extra_class else ""}" width="{_f(vw)}" '
-            f'height="{_f(vh)}" viewBox="{_f(-pad)} {_f(-pad)} {_f(vw)} {_f(vh)}"{st}>'
+            f'height="{_f(vh)}" viewBox="{_f(-ex)} {_f(-ey)} {_f(vw)} {_f(vh)}"{st}>'
             + (f"<defs>{''.join(defs)}</defs>" if defs else "") + "".join(parts) + "</svg>")
 
 
 def render_shape(el, sheet: Sheet, env: Env, place: Placement, group_paint: Optional[Paint] = None,
                  text_xfrm=None) -> str:
     chain = chain_for(el, sheet)
-    x = xfrm_of(chain)
-    if x is None:
+    res = xfrm_resolved(chain, sheet)
+    if res is None:
         return ""
-    bx, by, bw, bh = _box(x)
-    rect = place.rect(bx, by, bw, bh)
-    rot, flip_h, flip_v = _transform(x)
+    (bx, by, bw, bh), rot, flip_h, flip_v, ph_place = res
+    eff_place = ph_place if ph_place is not None else place
+    rect = eff_place.rect(bx, by, bw, bh)
+    rot, flip_h, flip_v = eff_place.child_transform(rot, flip_h, flip_v)
     tb = el.find(P + "txBody")
     if tb is None:
         tb = el.find(DSP + "txBody")
@@ -498,14 +777,53 @@ def render_shape(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
         definition = geometry.RECT
     elif isinstance(definition, geometry.Preset) and definition.approximate:
         env.warn(f'connector "{gname}" is drawn with fewer bends (same ends)')
-    kind = "line" if local(el.tag) == "cxnSp" or gname in ("line", "straightConnector1") else \
+    is_cxn = local(el.tag) == "cxnSp"
+    kind = "line" if is_cxn or gname in ("line", "lineInv", "straightConnector1") else \
         ("text" if has_text and (paint is None or paint.kind == "none") and stroke is None else "shape")
     if is_ph:
         t = placeholder_of(el)[0]  # type: ignore[index]
         kind = "title" if t in TITLE_TYPES else ("footer" if t in OTHER_TYPES else "text")
-    tag, ident, wp, hp = _open(env, el, kind, rect, place)
     s = env.scale
     outline = geometry.outline(definition, rect[2], rect[3], s, adj)
+    # Validate & enrich connectors that carry PowerPoint stCxn/endCxn connection sites
+    connects = None
+    if is_cxn:
+        st_ref, end_ref = _cxn_refs(el)
+        st_geom = env.shape_geoms.get(st_ref[0]) if st_ref else None
+        end_geom = env.shape_geoms.get(end_ref[0]) if end_ref else None
+        st_pt = _site_point_stage(st_geom, st_ref[1]) if st_geom else None
+        end_pt = _site_point_stage(end_geom, end_ref[1]) if end_geom else None
+        arrow_dir = "<->" if (stroke and stroke.head and stroke.tail) else (
+            "<-" if (stroke and stroke.head) else ("->" if (stroke and stroke.tail) else "--"))
+        if st_ref or end_ref:
+            connects = (st_ref[0] if st_ref else None, st_pt[2] if st_pt else None,
+                        end_ref[0] if end_ref else None, end_pt[2] if end_pt else None, arrow_dir)
+        # If both ends are glued to unrotated-group shapes, check whether saved xfrm is stale or degenerate
+        if (st_pt and end_pt and not eff_place.rotated and not st_geom.in_rotated_group
+                and not end_geom.in_rotated_group and outline.paths):
+            eps = geometry.path_endpoints(outline.paths[0][0])
+            need_reroute = (rect[2] == 0.0 and rect[3] == 0.0)
+            if not need_reroute and eps is not None:
+                p0_stage = _xform_local_to_stage(eps[0][0], eps[0][1], rect[0] * s, rect[1] * s,
+                                                 rect[2] * s, rect[3] * s, rot, flip_h, flip_v)
+                p1_stage = _xform_local_to_stage(eps[1][0], eps[1][1], rect[0] * s, rect[1] * s,
+                                                 rect[2] * s, rect[3] * s, rot, flip_h, flip_v)
+                d0 = math.hypot(p0_stage[0] - st_pt[0], p0_stage[1] - st_pt[1])
+                d1 = math.hypot(p1_stage[0] - end_pt[0], p1_stage[1] - end_pt[1])
+                if d0 > 6.0 or d1 > 6.0:
+                    need_reroute = True
+            if need_reroute:
+                x0, y0, s0 = st_pt
+                x1, y1, s1 = end_pt
+                rx0, ry0 = min(x0, x1), min(y0, y1)
+                rw, rh = abs(x1 - x0), abs(y1 - y0)
+                rect = (rx0 / s, ry0 / s, rw / s, rh / s)
+                rot, flip_h, flip_v = 0.0, False, False
+                routed = _routed_stage_path(gname, (x0 - rx0, y0 - ry0), s0, (x1 - rx0, y1 - ry0), s1)
+                outline = geometry.Outline([(routed, "none", True)], (0.0, 0.0, rw, rh))
+    tag, ident, wp, hp = _open(env, el, kind, rect, eff_place)
+    if connects is not None:
+        env.items[-1].connects = connects
     eff = _effects(chain, el, env)
     for e in unsupported_effects(eff):
         env.warn(f"{e} effect left out")
@@ -517,28 +835,34 @@ def render_shape(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
         body = _body_pr(chain)
         tc = text.TextContext(env.colors, s, env.slide_no, env.fontbook, env.media)
         tr = outline.text_rect
+        text_rot_override: Optional[float] = None
         if text_xfrm is not None:
             tx, ty, tw, th = _box(text_xfrm)
-            tr = ((tx - bx) * s, (ty - by) * s, (tx - bx + tw) * s, (ty - by + th) * s)
+            t_rect = eff_place.rect(tx, ty, tw, th)
+            tr = ((t_rect[0] - rect[0]) * s, (t_rect[1] - rect[1]) * s,
+                  (t_rect[0] - rect[0] + t_rect[2]) * s, (t_rect[1] - rect[1] + t_rect[3]) * s)
+            t_rot, _, _ = _transform(text_xfrm)
+            if t_rot or rot:
+                text_rot_override = t_rot - rot
         paras: List[str] = []
-        t_html = text.render_body(tb, style, body, tc, tr, ident, paras)
-        if flip_v:
-            t_html = f'<div class="pp-r" style="transform:rotate(180deg)">{t_html}</div>'
+        t_html = text.render_body(tb, style, body, tc, tr, ident, paras,
+                                  shape_rot=rot, text_rot_override=text_rot_override)
         inner += t_html
         env.items[-1].paragraphs = paras
         if not env.background:
             env.para_map[ident] = paras
-    return tag + _wrap(rot, flip_h, flip_v, inner) + "</div>"
+    return tag + _wrap(rot, False, False, inner) + "</div>"
 
 
 def render_picture(el, sheet: Sheet, env: Env, place: Placement) -> str:
     chain = chain_for(el, sheet)
-    x = xfrm_of(chain)
-    if x is None:
+    res = xfrm_resolved(chain, sheet)
+    if res is None:
         return ""
-    bx, by, bw, bh = _box(x)
-    rect = place.rect(bx, by, bw, bh)
-    rot, flip_h, flip_v = _transform(x)
+    (bx, by, bw, bh), rot, flip_h, flip_v, ph_place = res
+    eff_place = ph_place if ph_place is not None else place
+    rect = eff_place.rect(bx, by, bw, bh)
+    rot, flip_h, flip_v = eff_place.child_transform(rot, flip_h, flip_v)
     blip_fill = el.find(P + "blipFill")
     if blip_fill is None:
         blip_fill = el.find(DSP + "blipFill")
@@ -551,7 +875,7 @@ def render_picture(el, sheet: Sheet, env: Env, place: Placement) -> str:
     name = nv.get("name") if nv is not None else "picture"
     if href is None:
         env.warn(f'picture "{name}" has a format browsers can\'t show (or is missing) and is left out')
-    tag, ident, wp, hp = _open(env, el, "picture", rect, place, label=(nv.get("descr") or name) if nv is not None
+    tag, ident, wp, hp = _open(env, el, "picture", rect, eff_place, label=(nv.get("descr") or name) if nv is not None
                                else "picture")
     if nv is not None and el.find(".//" + A + "videoFile") is not None:
         env.warn(f'video "{name}" is shown as its still picture (videos don\'t play in Eumolpus)')
@@ -605,20 +929,9 @@ def render_group(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
     gp = el.find(P + "grpSpPr")
     if gp is None:
         gp = el.find(DSP + "grpSpPr")
-    x = gp.find(A + "xfrm") if gp is not None else None
-    if x is None or x.find(A + "off") is None:
+    inner_place, rect, (eff_rot, _, _) = _group_placement(el, place)
+    if rect is None:
         return render_tree(el, sheet, env, place, group_paint)
-    bx, by, bw, bh = _box(x)
-    rect = place.rect(bx, by, bw, bh)
-    rot, flip_h, flip_v = _transform(x)
-    cho, che = x.find(A + "chOff"), x.find(A + "chExt")
-    cx = float(attr_int(cho, "x", 0) or 0) if cho is not None else bx
-    cy = float(attr_int(cho, "y", 0) or 0) if cho is not None else by
-    cw = float(attr_int(che, "cx", 0) or 0) if che is not None else bw
-    ch = float(attr_int(che, "cy", 0) or 0) if che is not None else bh
-    sx = rect[2] / cw if cw else 1.0
-    sy = rect[3] / ch if ch else 1.0
-    inner_place = Placement(rect[0], rect[1], sx, sy, cx, cy, origin=(rect[0], rect[1]))
     paint = paint_of(fill_element(gp), env.colors, env.media.blip_href(env.media.part_of(el)), group_paint) \
         if gp is not None else None
     tag, ident, wp, hp = _open(env, el, "group", rect, place)
@@ -627,7 +940,8 @@ def render_group(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
         inner = render_tree(el, sheet, env, inner_place, paint if paint is not None else group_paint)
     finally:
         env.depth -= 1
-    return tag + _wrap(rot, flip_h, flip_v, inner, whole_flip=True) + "</div>"
+    # Group flips are already propagated through inner_place so child text stays readable (never mirrored)
+    return tag + _wrap(eff_rot, False, False, inner, whole_flip=False) + "</div>"
 
 
 def background_css(sheets: List[Sheet], env: Env, w: float, h: float) -> str:

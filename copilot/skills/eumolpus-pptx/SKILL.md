@@ -15,7 +15,7 @@ Find this skill's folder: the folder containing this `SKILL.md` (if needed, sear
 
 | File | Purpose |
 |---|---|
-| `scripts/pptx_to_lesson.py` | Converts `.pptx` into `lesson/lesson.html`, `lesson/media/` and `lesson/conversion.txt` (stdlib only—never use `python-pptx` or hand-rewrite!) |
+| `scripts/pptx_to_lesson.py` | Converts `.pptx` into `lesson/lesson.html`, `lesson/media/`, `lesson/conversion.txt` and `lesson/deck_map.json` (stdlib only—never use `python-pptx` or hand-rewrite!) |
 | `scripts/direct.py` | Applies a JSON direction plan (`data-*` attributes, `wrap` spans, and `<aside data-narration>`) while mathematically guarding the design |
 | `scripts/design.py` | Design fingerprint verifier used by `direct.py` and `check_lesson.py` |
 | `references/pptx-directing.md` | Specialist playbook for creating studio-grade motion (charts, tables, wraps, camera tours, Magic Move, ambient) on converted decks |
@@ -34,10 +34,14 @@ r = subprocess.run(cmd, capture_output=True, text=True)
 print(r.stdout, r.stderr)
 ```
 
-Read the **entire** `lesson/conversion.txt` report carefully:
+Read the **entire** `lesson/conversion.txt` report carefully (and `lesson/deck_map.json` when inspecting complex diagrams):
 - **FONTS:** Any font marked `NOT AVAILABLE` changes letter widths and may shift line wraps. Report those font names to the user and offer to re-convert if they attach the `.ttf`/`.otf` files. (Arial, Calibri, Cambria, Times New Roman, and Courier New already have metric-identical stand-ins.)
 - **NOT CONVERTED EXACTLY:** Tell the user every item in plain words (e.g., EMF/WMF graphics, 3D/glow effects, SmartArt without saved drawing, newer chart types, embedded video/audio).
-- **SLIDES:** Every addressable element ID (`#s2-title-1`, paragraphs `-p1`, `-p2`, table rows `-r1`, `-r2`, chart series `-s1`, `-s2`, group parts), PowerPoint's own animations (with `≈` Eumolpus effect suggestions), transitions, and speaker notes.
+- **SLIDES:** Every addressable element ID with its `[x,y w×h]` stage box (`#s2-title-1`, paragraphs `-p1`, `-p2`, table rows `-r1`, `-r2`, chart series `-s1`, `-s2`, SmartArt/group parts), **connector topology** (`connects #s3-box-1 [right] -> #s3-box-2 [left]`), PowerPoint's own animations (with `≈` Eumolpus effect suggestions), transitions, **PowerPoint review comments** (`Comment:`), and speaker notes.
+
+### Two modes for collaborative PowerPoint decks
+1. **Keep Exact Deck (default — `DESIGN KEPT`):** Best for finished corporate slides. Use `pptx_to_lesson.py` output untouched and direct strictly via `direct.py`. Never hand-edit layout/CSS unless asked.
+2. **Clean Diagram / Redesign Mode (only when the user asks to redesign/clean up a rough working deck or specific wireframe diagram slides):** Use `lesson/deck_map.json` (elements, `connections` graph, `comments`, `notes`) as the structured source of truth, then generate clean animated 2D box-and-connector diagrams with `eumolpus-motion`'s `svg_helpers.diagram_graph()`—**never** hand-type SVG box or connector coordinates! (If upgrading only specific diagram slides inside an otherwise preserved deck, pass `--accept-design` after user approval.)
 
 ## Step 2: Inspect & compare with the original deck
 
@@ -59,10 +63,12 @@ Show the user a compact storyboard table and wait for approval before running `d
 
 Also include right under the table:
 - Any missing fonts (`NOT AVAILABLE`) or `NOT CONVERTED EXACTLY` notes.
-- Whether speaker notes were present (and translated into English if they were in German or another language).
+- Whether speaker notes and/or **PowerPoint review comments** were present (and how reviewer comments were incorporated into the animation or narration plan; translate non-English notes/comments into English narration).
 
 ### Direction strategy for converted decks
 - Start from the deck's existing animations listed in `conversion.txt` (keep their order unless it fights spoken logic) and unify each slide onto **one primary motion family plus at most one accent**.
+- **Follow the connector graph on diagram slides:** `conversion.txt` lists `connects #box-a [right] -> #box-b [left]` for glued connectors. Animate diagrams in causal flow order (`#box-a` `slide-up` → `#connector` `draw` with short `data-delay` → `#box-b` `slide-up`) rather than guessing connector order. Always use `data-enter="draw"` (not `grow-right`) on elbow/curved/rotated connectors so bent paths trace smoothly along their exact route!
+- **Honor PowerPoint comments:** Treat unresolved `Comment:` lines from colleagues as direct review/direction guidance (e.g., emphasis requests, pacing notes, explanations to include in narration), while keeping the visible slide text untouched unless asked.
 - **Leave master/layout elements untouched** (logos, footers, page numbers, background shapes stay visible from slide start).
 - Bring paragraphs (`-p1`, `-p2`), table rows (`-r1`, `-r2`), and chart series (`-s1`, `-s2`) in on their own `[click]` right before the words that name them.
 - Upgrade static dense slides using `wrap` + `[mark]`, `[focus]`/`[pan]` camera tours (at most 1/3 of slides), chart `grow-up` + `spring`, line `draw`, KPI `count`, and Magic Move `data-morph-id` across consecutive slides sharing a recurring shape/header!

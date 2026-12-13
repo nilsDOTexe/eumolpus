@@ -12,7 +12,8 @@ A converted PowerPoint deck is visually locked—yet with `direct.py` you can tu
 | Bar / column chart | Series `#s4-chart-1-s1`, `-s2` | `data-enter="grow-up" data-ease="spring"` per `[click]` so bars spring up from the axis |
 | Line / area chart | Series `#s4-chart-1-s1` | `data-enter="wipe-right"` or `draw` (for SVG paths) |
 | Pie / doughnut chart | Series `#s4-chart-1-s1` | `data-enter="iris"` or `data-stagger="0.12" data-each="pop"` |
-| Lines, arrows, connectors | `#s3-connector-4`, `#s3-arrow-5` | `data-enter="draw"` or `grow-right` (with `data-delay` before the target card) |
+| Lines, arrows, connectors | `#s3-connector-4`, `#s3-arrow-5` (`connects #A -> #B`) | **Always `data-enter="draw"`** (traces straight, elbow, curved & rotated connectors along their exact path from tail to arrowhead; pair with `data-delay` right before the target box `#B`) |
+| SmartArt & grouped diagrams | `#s3-smartart-1`, child `#s3-shape-2`, `#s3-connector-3` | Reveal child boxes & connectors step by step following `connects #from -> #to` in `conversion.txt` (or `deck_map.json`) |
 | Single-KPI callout box | `#s3-kpi-1` (contains one number) | `data-enter="count"` (add `data-duration="1.2"`) |
 | Hero photo / illustration | `#s1-picture-3` | `data-enter="zoom"` or subtle `data-ambient="ken-burns"` on opening/chapter slides |
 | Master / layout items | Listed under `background from the layout/master` | **Leave completely untouched** so logos, footers, and page numbers stay rock-steady |

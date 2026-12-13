@@ -16,7 +16,7 @@ Find this skill's folder: the folder containing this `SKILL.md` (if needed, sear
 | `references/DIRECTION.md` | Core director's guide: 10 principles, pacing numbers, motion vocabulary, easing table, mistakes to avoid | Before directing your first lesson in a chat |
 | `references/choreography.md` | Multi-beat combos: Magic Move pairs, software UI walkthroughs, broadcast CSS `@keyframes`, guided camera tours, state swaps | When planning Magic Move, UI demos, animated architectures, or CSS loops |
 | `references/svg-craft.md` | High-craft inline SVG rules: viewBox math, stroke/icon grid, arrows, invisible slots, morph alignment, theme tokens | Whenever drawing custom inline SVG illustrations or diagrams |
-| `scripts/svg_helpers.py` | Python stdlib generators: `bar_chart()`, `line_chart()`, `donut_gauge()`, `flow_diagram()`, `estimate_pace()` | Import in your builder script for mathematically exact animated charts & flows |
+| `scripts/svg_helpers.py` | Python stdlib generators: `bar_chart()`, `line_chart()`, `donut_gauge()`, `flow_diagram()`, `diagram_graph()`, `estimate_pace()` | Import in your builder script for mathematically exact animated charts, 1D flows & 2D box-and-connector diagrams |
 | `patterns/base-styles.html` | Shared 1920 × 1080 CSS design system + reusable restrained `@keyframes` classes | Copy its `<style>` (keeping only classes used) as your CSS foundation |
 | `patterns/openings-closings.html` | Title + artwork `[travel]`, Agenda tiles, Chapter opener (`dip` + `ambient`), Key message (`words`), Quote (`[voice]` + `[read]`), Summary (`type`) | When building opening, chapter, quote, key-rule, or closing slides |
 | `patterns/data-charts.html` | Big number (`count`), Bar chart (`grow-up` spring), Radial donut gauge (`draw` + `count`), Trend line (`draw` + `pop`), Stepped table | When presenting metrics, KPIs, comparisons, trends, or tables |
@@ -63,7 +63,7 @@ Pick the exact treatment for every slide in your storyboard:
 | Structured comparison table | `data-charts.html` | 3–5 compact rows; row-by-row `slide-up` per `[click]` OR show table at once and `[mark]` each discussed row |
 | Step-by-step process (3–5 steps) | `processes-systems.html` | Cards + arrows in row; per `[click]`, arrow `grow-right` then card `slide-up` `+0.2s`; key card `data-emphasis="pulse"` |
 | Sorting / routing / mechanism | `processes-systems.html` | Single SVG scene + invisible slots; `data-enter="move"`, `[move id to slot]`, `[turn]`, `[scale]` |
-| System / network / map | `processes-systems.html` | One SVG with soft region blocks; `draw` sequence (`data-draw-order`), nodes `pop` staggered; `[pan]` → `[pan]` → `[focus dim=0.5]` → `[unfocus]` |
+| System / network / map / 2D flowchart | `processes-systems.html` + `svg_helpers.diagram_graph` | Declarative grid nodes (`rect`/`pill`/`diamond`/`cylinder`) + obstacle-aware routed connectors (`draw`), nodes `slide-up`/`pop`; `[pan]` → `[focus dim=0.5]` → `[unfocus]` |
 | Route / customer journey | `processes-systems.html` | Path `draw`s; object `data-enter="follow"` + `data-follow-rotate="auto"` (or `[travel … rotate]`); stops `pop` on `[show]` |
 | Schedule / history / milestones | `processes-systems.html` | Axis `grow-right`; alternating above/below events: dot `pop`, stem `grow-up`/`down`, label `wipe-up`/`down` |
 | Do vs. Don't / Before vs. After | `comparisons-rules.html` | Center divider `grow-down`; halves `wipe-left` / `wipe-right` outwards; badges `grow` `back`; `[shake]` wrong side, `[mark]` right |
@@ -83,12 +83,13 @@ Pick the exact treatment for every slide in your storyboard:
    - **Critical rule:** The incoming `data-morph-id` element MUST be visible at slide start — **never** put `data-step`, `data-enter`, or `[show]` on it, or it will be transparent (`opacity: 0`) during the morph!
    - Keep each `data-morph-id` unique on a slide. Morph 1–3 hero elements (a card, title badge, or diagram container) so the eye immediately tracks the continuity.
 2. **Use `svg_helpers.py` for precision graphics:**
-   - Never guess bar heights, donut circumference math, or line-chart pixel coordinates by hand! Import `svg_helpers` from this skill's `scripts/` folder inside your Python builder script:
+   - Never guess bar heights, donut circumference math, line-chart pixel coordinates, or 2D box-and-connector anchor points by hand! Import `svg_helpers` from this skill's `scripts/` folder inside your Python builder script:
      ```python
      import sys
      sys.path.insert(0, f"{motion_skill}/scripts")
-     from svg_helpers import bar_chart, line_chart, donut_gauge, flow_diagram, estimate_pace
+     from svg_helpers import bar_chart, line_chart, donut_gauge, flow_diagram, diagram_graph, estimate_pace
      ```
+   - For any 2D flowchart, branching workflow, feedback loop, or system architecture with boxes and connecting lines, **always** call `diagram_graph(nodes, edges)` so every box aligns on a clean grid and every arrow locks onto exact box border ports without crossing through boxes.
    - Every generated snippet uses CSS variables (`var(--ink)`, `var(--accent)`, `var(--second)`, `var(--bar)`), passes `check_lesson.py`, and fits cleanly inside `1920 × 1080`.
 3. **Easing discipline (`data-ease`):**
    - `out` (default): smooth editorial arrivals (cards, text, fades)

@@ -34,6 +34,9 @@ REL_MASTER = "/slideMaster"
 REL_THEME = "/theme"
 REL_CHART = "/chart"
 REL_DIAGRAM_DRAWING = "/diagramDrawing"
+REL_COMMENTS = "/comments"
+REL_COMMENT_AUTHORS = "/commentAuthors"
+REL_AUTHORS = "/authors"
 EMU_PER_PT = 12700
 
 

@@ -8,7 +8,8 @@ from typing import Dict, List, Optional
 
 from . import text
 from .ooxml import A, C, DSP, P, R, attr_bool, attr_int, local, qn
-from .shapes import Env, Placement, Sheet, _box, _f, _open, render_picture, render_tree, xfrm_of
+from .shapes import (Env, Placement, Sheet, _box, _f, _open, _transform, _wrap, index_shapes, render_picture,
+                     render_tree, xfrm_of)
 from .styles import Colors, color_of, css_color, fill_element, fill_ref_paint, paint_of, stroke_of
 
 DGM_REL_DATA = "{%s}dm" % "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -56,20 +57,40 @@ def render_diagram(el, gd, sheet: Sheet, env: Env, place: Placement) -> str:
         return ""
     bx, by, bw, bh = _box(x)
     rect = place.rect(bx, by, bw, bh)
+    rot, flip_h, flip_v = _transform(x)
+    eff_rot, eff_fh, eff_fv = place.child_transform(rot, flip_h, flip_v)
     tag, ident, wp, hp = _open(env, el, "smartart", rect, place)
     tree = env.pkg.xml(drawing).find(DSP + "spTree")
-    inner_place = Placement(rect[0], rect[1], place.sx, place.sy, 0.0, 0.0, origin=(rect[0], rect[1]))
+    if tree is None:
+        return tag + "</div>"
+    # Honor dsp:spTree/dsp:grpSpPr/a:xfrm if present (scales/offsets diagram shapes into the graphic frame)
+    sx, sy, cx, cy = place.sx, place.sy, 0.0, 0.0
+    ox, oy = rect[0], rect[1]
+    tgp = tree.find(DSP + "grpSpPr")
+    txf = tgp.find(A + "xfrm") if tgp is not None else None
+    if txf is not None and txf.find(A + "off") is not None:
+        tx, ty, tw, th = _box(txf)
+        cho, che = txf.find(A + "chOff"), txf.find(A + "chExt")
+        cx = float(attr_int(cho, "x", 0) or 0) if cho is not None else tx
+        cy = float(attr_int(cho, "y", 0) or 0) if che is not None else ty
+        cw = float(attr_int(che, "cx", 0) or 0) if che is not None else tw
+        ch = float(attr_int(che, "cy", 0) or 0) if che is not None else th
+        ox = rect[0] + tx * place.sx
+        oy = rect[1] + ty * place.sy
+        if cw and tw:
+            sx = (tw * place.sx) / cw
+        if ch and th:
+            sy = (th * place.sy) / ch
+    inner_place = Placement(ox, oy, sx, sy, cx, cy, origin=(rect[0], rect[1]),
+                            flip_h=eff_fh, flip_v=eff_fv, gw=rect[2], gh=rect[3],
+                            rotated=place.rotated or abs(eff_rot) > 1e-4)
     env.depth += 1
     try:
-        parts = []
-        for sp in tree.findall(DSP + "sp"):
-            from .shapes import render_shape
-            parts.append(render_shape(sp, sheet, env, inner_place, text_xfrm=sp.find(DSP + "txXfrm")))
-        for grp in tree.findall(DSP + "grpSp"):
-            parts.append(render_tree(grp, sheet, env, inner_place))
+        index_shapes(tree, sheet, env, inner_place)
+        inner = render_tree(tree, sheet, env, inner_place)
     finally:
         env.depth -= 1
-    return tag + "".join(parts) + "</div>"
+    return tag + _wrap(eff_rot, False, False, inner) + "</div>"
 
 
 # --- tables --------------------------------------------------------------------------------------------

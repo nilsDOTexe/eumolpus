@@ -341,7 +341,8 @@ def _diff(d: Dict[str, str], base: Dict[str, str]) -> Dict[str, str]:
 
 
 def render_body(txbody, style: ListStyle, body: dict, tc: TextContext,
-                rect: Optional[Tuple[float, float, float, float]], pid: str, para_ids: List[str]) -> str:
+                rect: Optional[Tuple[float, float, float, float]], pid: str, para_ids: List[str],
+                shape_rot: float = 0.0, text_rot_override: Optional[float] = None) -> str:
     """HTML for a text body inside a box (left, top, right, bottom px, relative to the shape).
 
     Without a box (rect None) only the paragraphs are returned, for a table cell that places them itself.
@@ -354,6 +355,7 @@ def render_body(txbody, style: ListStyle, body: dict, tc: TextContext,
     left, top, right, bottom = rect
     w, h = max(0.0, right - left), max(0.0, bottom - top)
     anchor = body.get("anchor") or "t"
+    anchor_ctr = body.get("anchorCtr") in ("1", "true")
     wrap = body.get("wrap") != "none"
     autofit = body.get("autofit") or ("none", 1.0, 0.0)
     font_scale, ln_reduce = (autofit[1], autofit[2]) if autofit[0] == "norm" else (1.0, 0.0)
@@ -366,10 +368,21 @@ def render_body(txbody, style: ListStyle, body: dict, tc: TextContext,
         "justify-content": {"ctr": "center", "b": "flex-end", "just": "center", "dist": "space-between"}.get(
             anchor, "flex-start"),
     }
+    if anchor_ctr:
+        css["align-items"] = "center"
+    rot_deg = 0.0
     if vert in ("vert", "eaVert", "wordArtVert"):
-        css["transform"] = "rotate(90deg)"
+        rot_deg += 90.0
     elif vert == "vert270":
-        css["transform"] = "rotate(270deg)"
+        rot_deg += 270.0
+    if body.get("rot") is not None:
+        rot_deg += attr_int_dict(body, "rot", 0) / 60000.0
+    if body.get("upright") in ("1", "true") and shape_rot:
+        rot_deg -= shape_rot
+    if text_rot_override is not None:
+        rot_deg += text_rot_override
+    if abs(rot_deg % 360.0) > 1e-3:
+        css["transform"] = f"rotate({_f(rot_deg)}deg)"
     cols = attr_int_dict(body, "numCol", 1)
     if cols and cols > 1:
         css["display"] = "block"

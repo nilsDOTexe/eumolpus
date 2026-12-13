@@ -51,11 +51,22 @@ def fresh(converted, tmp_path) -> Path:
 def test_preset_shapes_and_formulas():
     from pptximport import presets
     assert {"rect", "roundRect", "rightArrow", "chevron", "star5", "cloud", "wedgeRectCallout", "bentConnector3",
+            "bentConnector4", "bentConnector5", "curvedConnector4", "curvedConnector5", "lineInv",
             "flowChartDecision", "can"} <= set(presets.SHAPES)
     for name in presets.SHAPES:
         paths, (l, t, r, b) = presets.draw(name, 300, 100, {})
         assert paths and all(d for d, _, _ in paths) and 0 <= l <= r <= 300 and 0 <= t <= b <= 100, name
-    assert geometry.preset("noSuchShape") is None and geometry.preset("bentConnector5").approximate
+    assert geometry.preset("noSuchShape") is None and not geometry.preset("bentConnector5").approximate
+    # Exact 4- and 5-segment elbow connectors + zero-length segment deduplication
+    b4, _ = presets.draw("bentConnector4", 200, 100, {"adj1": "val 120000", "adj2": "val 40000"})
+    assert b4[0][0] == "M0 0L240 0L240 40L200 40L200 100"
+    b5, _ = presets.draw("bentConnector5", 200, 100, {"adj1": "val 25000", "adj2": "val 60000", "adj3": "val 75000"})
+    assert b5[0][0] == "M0 0L50 0L50 60L150 60L150 100L200 100"
+    # Degenerate zero-length bend collapses cleanly so SVG markers keep real tangents
+    b3_zero, _ = presets.draw("bentConnector3", 200, 100, {"adj1": "val 100000"})
+    assert b3_zero[0][0] == "M0 0L200 0L200 100"
+    assert geometry.path_bounds(b4[0][0]) == (0.0, 0.0, 240.0, 100.0)
+    assert geometry.reverse_path("M0 0L100 0L100 50") == "M100 50L100 0L0 0"
     rr = geometry.outline(geometry.preset("roundRect"), 6350 * 200, 6350 * 100, 1 / 6350, {"adj": "val 50000"})
     assert rr.paths[0][0].startswith("M50 0") and rr.text_rect[0] == pytest.approx(50 * (1 - 0.5 ** 0.5))
     g = {"w": 1000.0, "h": 500.0, "adj": 25000.0}
@@ -165,6 +176,216 @@ def test_report_names_fonts_and_ids(converted, tmp_path):
     assert r.returncode == 0, r.stderr
     assert "Calibri: shown as Carlito" in r.stdout and "#s5-table-2 (table)" in r.stdout
     assert (tmp_path / "l" / "conversion.txt").read_text(encoding="utf-8").startswith("CONVERTED 5 slide(s)")
+    assert (tmp_path / "l" / "deck_map.json").is_file()
+
+
+def _mini_pptx(path: Path, slide_xml: str, extra_parts: dict | None = None, slide_rels: str = "") -> Path:
+    """Build a minimal valid .pptx archive in pure stdlib for targeted geometry/connector/SmartArt/comment tests."""
+    pres = ('<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+            'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+            '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
+            '<p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>'
+            '<p:sldSz cx="12192000" cy="6858000"/>'
+            '</p:presentation>')
+    pres_rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                 '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>'
+                 '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>'
+                 '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors" Target="commentAuthors.xml"/>'
+                 '</Relationships>')
+    master = ('<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+              'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+              '<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+              '<p:grpSpPr/></p:spTree></p:cSld>'
+              '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" '
+              'accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
+              '</p:sldMaster>')
+    master_rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>'
+                   '</Relationships>')
+    layout = ('<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+              'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+              '<p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+              '<p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>')
+    layout_rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>'
+                   '</Relationships>')
+    s_rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+              '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>'
+              + slide_rels + '</Relationships>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("ppt/presentation.xml", pres)
+        z.writestr("ppt/_rels/presentation.xml.rels", pres_rels)
+        z.writestr("ppt/slideMasters/slideMaster1.xml", master)
+        z.writestr("ppt/slideMasters/_rels/slideMaster1.xml.rels", master_rels)
+        z.writestr("ppt/slideLayouts/slideLayout1.xml", layout)
+        z.writestr("ppt/slideLayouts/_rels/slideLayout1.xml.rels", layout_rels)
+        z.writestr("ppt/slides/slide1.xml", slide_xml)
+        z.writestr("ppt/slides/_rels/slide1.xml.rels", s_rels)
+        for k, v in (extra_parts or {}).items():
+            z.writestr(k, v)
+    return path
+
+
+def test_connectors_smartart_flipped_groups_and_comments(tmp_path):
+    """Verify exact connector routing, stCxn/endCxn snapping & topology, SmartArt scaling+cxnSp, flipped groups,
+    upright/flipV text, and PowerPoint review comments."""
+    # Scale: 1080 / 6858000 -> 6350 EMU = 1 px
+    E = 6350
+    slide = f'''<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+        xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+      <p:cSld><p:spTree>
+        <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr/>
+        <!-- Connector placed BEFORE boxes in Z-order: stale xfrm (0x0 at wrong spot), glued Box A right -> Box B left -->
+        <p:cxnSp>
+          <p:nvCxnSpPr>
+            <p:cNvPr id="10" name="Stale Elbow"/>
+            <p:cNvCxnSpPr><a:stCxn id="2" idx="3"/><a:endCxn id="3" idx="1"/></p:cNvCxnSpPr>
+            <p:nvPr/>
+          </p:nvCxnSpPr>
+          <p:spPr>
+            <a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm>
+            <a:prstGeom prst="bentConnector3"/>
+            <a:ln w="25400"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:tailEnd type="triangle"/></a:ln>
+          </p:spPr>
+        </p:cxnSp>
+        <!-- Head-only connector (should reverse path so draw animates tail -> arrowhead) + out-of-box bend -->
+        <p:cxnSp>
+          <p:nvCxnSpPr>
+            <p:cNvPr id="11" name="Loop Back"/>
+            <p:cNvCxnSpPr><a:stCxn id="2" idx="2"/><a:endCxn id="3" idx="2"/></p:cNvCxnSpPr>
+            <p:nvPr/>
+          </p:nvCxnSpPr>
+          <p:spPr>
+            <a:xfrm><a:off x="{200*E}" y="{200*E}"/><a:ext cx="{300*E}" cy="0"/></a:xfrm>
+            <a:prstGeom prst="bentConnector4"><a:avLst><a:gd name="adj1" fmla="val 120000"/><a:gd name="adj2" fmla="val 50000"/></a:avLst></a:prstGeom>
+            <a:ln w="19050"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:headEnd type="triangle"/></a:ln>
+          </p:spPr>
+        </p:cxnSp>
+        <!-- lineInv connector -->
+        <p:cxnSp>
+          <p:nvCxnSpPr><p:cNvPr id="12" name="Diag Line"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>
+          <p:spPr>
+            <a:xfrm><a:off x="{100*E}" y="{300*E}"/><a:ext cx="{100*E}" cy="{50*E}"/></a:xfrm>
+            <a:prstGeom prst="lineInv"/>
+            <a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
+          </p:spPr>
+        </p:cxnSp>
+        <!-- Box A at (100, 100, 200x100) -->
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="2" name="Box A"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{100*E}" y="{100*E}"/><a:ext cx="{200*E}" cy="{100*E}"/></a:xfrm>
+            <a:prstGeom prst="roundRect"/><a:solidFill><a:srgbClr val="E8F0FE"/></a:solidFill></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Start</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+        <!-- Box B at (400, 100, 200x100), flipped vertically with text (text must stay upright, not 180deg!) -->
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="3" name="Box B"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm flipV="1"><a:off x="{400*E}" y="{100*E}"/><a:ext cx="{200*E}" cy="{100*E}"/></a:xfrm>
+            <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FCE8E6"/></a:solidFill></p:spPr>
+          <p:txBody><a:bodyPr upright="1"/><a:p><a:r><a:t>Finish</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+        <!-- Flipped group (flipH=1): child at left=20 in 400w group must mirror to left=280 without CSS scale(-1) on text -->
+        <p:grpSp>
+          <p:nvGrpSpPr><p:cNvPr id="20" name="Flipped Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm flipH="1"><a:off x="{100*E}" y="{400*E}"/><a:ext cx="{400*E}" cy="{120*E}"/>
+            <a:chOff x="0" y="0"/><a:chExt cx="{400*E}" cy="{120*E}"/></a:xfrm></p:grpSpPr>
+          <p:sp>
+            <p:nvSpPr><p:cNvPr id="21" name="Inner Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="{20*E}" y="{10*E}"/><a:ext cx="{100*E}" cy="{80*E}"/></a:xfrm>
+              <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="DDFFDD"/></a:solidFill></p:spPr>
+            <p:txBody><a:bodyPr/><a:p><a:r><a:t>Readable</a:t></a:r></a:p></p:txBody>
+          </p:sp>
+        </p:grpSp>
+        <!-- SmartArt frame -->
+        <p:graphicFrame>
+          <p:nvGraphicFramePr><p:cNvPr id="30" name="Process SmartArt"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+          <p:xfrm><a:off x="{700*E}" y="{100*E}"/><a:ext cx="{600*E}" cy="{300*E}"/></p:xfrm>
+          <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+            <dgm:relIds r:dm="rId2"/>
+          </a:graphicData></a:graphic>
+        </p:graphicFrame>
+      </p:spTree></p:cSld>
+    </p:sld>'''
+    dgm_data = ('<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" '
+                'xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram">'
+                '<dgm:extLst><dgm:ext><dsp:dataModelExt relId="rId3"/></dgm:ext></dgm:extLst></dgm:dataModel>')
+    dgm_draw = f'''<dsp:drawing xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+        xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram">
+      <dsp:spTree>
+        <dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr>
+        <dsp:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{600*E}" cy="{300*E}"/>
+          <a:chOff x="0" y="0"/><a:chExt cx="{300*E}" cy="{150*E}"/></a:xfrm></dsp:grpSpPr>
+        <dsp:sp>
+          <dsp:nvSpPr><dsp:cNvPr id="31" name="SA Node 1"/><dsp:cNvSpPr/></dsp:nvSpPr>
+          <dsp:spPr><a:xfrm><a:off x="{10*E}" y="{25*E}"/><a:ext cx="{100*E}" cy="{100*E}"/></a:xfrm>
+            <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EEEEEE"/></a:solidFill></dsp:spPr>
+          <dsp:txBody><a:bodyPr/><a:p><a:r><a:t>One</a:t></a:r></a:p></dsp:txBody>
+        </dsp:sp>
+        <dsp:cxnSp>
+          <dsp:nvCxnSpPr><dsp:cNvPr id="32" name="SA Link"/><dsp:cNvCxnSpPr><a:stCxn id="31" idx="3"/><a:endCxn id="33" idx="1"/></dsp:cNvCxnSpPr></dsp:nvCxnSpPr>
+          <dsp:spPr><a:xfrm><a:off x="{110*E}" y="{75*E}"/><a:ext cx="{80*E}" cy="0"/></a:xfrm>
+            <a:prstGeom prst="straightConnector1"/>
+            <a:ln w="19050"><a:solidFill><a:srgbClr val="333333"/></a:solidFill><a:tailEnd type="triangle"/></a:ln>
+          </dsp:spPr>
+        </dsp:cxnSp>
+        <dsp:sp>
+          <dsp:nvSpPr><dsp:cNvPr id="33" name="SA Node 2"/><dsp:cNvSpPr/></dsp:nvSpPr>
+          <dsp:spPr><a:xfrm><a:off x="{190*E}" y="{25*E}"/><a:ext cx="{100*E}" cy="{100*E}"/></a:xfrm>
+            <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EEEEEE"/></a:solidFill></dsp:spPr>
+          <dsp:txBody><a:bodyPr/><a:p><a:r><a:t>Two</a:t></a:r></a:p></dsp:txBody>
+        </dsp:sp>
+      </dsp:spTree>
+    </dsp:drawing>'''
+    authors = ('<p:cmAuthorLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+               '<p:cmAuthor id="1" name="Alex Reviewer" initials="AR"/></p:cmAuthorLst>')
+    comments = ('<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+                '<p:cm authorId="1" idx="1"><p:text>Animate Box A before Box B!</p:text></p:cm></p:cmLst>')
+    s_rels = (
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/>'
+        '<Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="../diagrams/drawing1.xml"/>'
+        '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/>'
+    )
+    deck = _mini_pptx(tmp_path / "diag.pptx", slide, {
+        "ppt/diagrams/data1.xml": dgm_data,
+        "ppt/diagrams/drawing1.xml": dgm_draw,
+        "ppt/commentAuthors.xml": authors,
+        "ppt/comments/comment1.xml": comments,
+    }, slide_rels=s_rels)
+
+    out_dir = tmp_path / "out"
+    r = subprocess.run([sys.executable, str(SCRIPTS / "pptx_to_lesson.py"), str(deck), "--out", str(out_dir)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    html_src = (out_dir / "lesson.html").read_text(encoding="utf-8")
+    conv_txt = (out_dir / "conversion.txt").read_text(encoding="utf-8")
+    dmap = json.loads((out_dir / "deck_map.json").read_text(encoding="utf-8"))
+
+    # 1. Stale 0x0 connector snapped to exact Box A right (300,150) -> Box B left (400,150)
+    assert 'id="s1-stale-elbow" style="left:300px;top:150px;width:100px;height:0px"' in html_src
+    # 2. Connector topology & comments appear in conversion.txt and deck_map.json
+    assert "connects #s1-box-a [right] -> #s1-box-b [left]" in conv_txt
+    assert "Comment: Alex Reviewer: Animate Box A before Box B!" in conv_txt
+    assert dmap["slides"][0]["comments"] == ["Alex Reviewer: Animate Box A before Box B!"]
+    assert any(c["from"] == "s1-box-a" and c["to"] == "s1-box-b" for c in dmap["slides"][0]["connections"])
+    # 3. headEnd-only connector reversed path so marker-end is used (draws tail -> arrowhead)
+    m_loop = re.search(r'id="s1-loop-back".*?</div>', html_src, re.S)
+    assert m_loop and 'marker-end="url(#' in m_loop.group(0) and 'marker-start=' not in m_loop.group(0)
+    # 4. lineInv rendered as diagonal line (not rectangle!)
+    assert 'id="s1-diag-line"' in html_src and 'M0 50L100 0' in html_src
+    # 5. flipV shape keeps text upright (no rotate(180deg))
+    assert "rotate(180deg)" not in html_src
+    # 6. Flipped group mirrored child card to left:280px without CSS scale(-1,1) mirroring the group's text
+    assert 'id="s1-inner-card" style="left:280px;top:10px;width:100px;height:80px"' in html_src
+    m_grp = re.search(r'<div class="pp" id="s1-flipped-group"[^>]*>(.*?)<div class="pp" id="s1-inner-card"', html_src, re.S)
+    assert m_grp and "scale(-1" not in m_grp.group(1)
+    # 7. SmartArt applied 2x grpSpPr scaling (10*2=20px, 100*2=200px) AND rendered <dsp:cxnSp> connector!
+    assert 'id="s1-sa-node-1" style="left:20px;top:50px;width:200px;height:200px"' in html_src
+    assert 'id="s1-sa-link"' in html_src and "connects #s1-sa-node-1 [right] -> #s1-sa-node-2 [left]" in conv_txt
+    assert check_file(out_dir / "lesson.html").ok
 
 
 def tiny_font(family: str, typo_metrics: bool) -> bytes:

@@ -11,9 +11,9 @@ from typing import Dict, List, Optional, Tuple
 
 from . import fonts, text
 from .media import Media
-from .ooxml import (A, P, R, REL_LAYOUT, REL_MASTER, REL_NOTES, REL_THEME, NS, Package, PptxError, attr_int,
-                    local, resolve_alternate)
-from .shapes import Env, Item, Placement, Sheet, background_css, render_tree
+from .ooxml import (A, P, R, REL_AUTHORS, REL_COMMENT_AUTHORS, REL_COMMENTS, REL_LAYOUT, REL_MASTER, REL_NOTES,
+                    REL_THEME, NS, Package, PptxError, attr_int, local, resolve_alternate)
+from .shapes import Env, Item, Placement, Sheet, background_css, index_shapes, render_tree, resolve_connections
 from .styles import Colors, Theme, clrmap_of
 
 GENERATOR = "Eumolpus PowerPoint import 1"
@@ -51,6 +51,7 @@ class SlideReport:
     animations: List[str]
     transition: Optional[str]
     notes: str
+    comments: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -118,6 +119,7 @@ def convert(pptx: Path, out_dir: Path, fonts_dir: Optional[Path] = None) -> Resu
             pass
     _embedded_fonts(pkg, pres, book, out_dir, warn)
     base_text = _list_style(pres.find(P + "defaultTextStyle"))
+    comment_authors = _comment_authors(pkg)
     ids = Ids()
     sheets: Dict[str, Sheet] = {}
 
@@ -177,12 +179,15 @@ def convert(pptx: Path, out_dir: Path, fonts_dir: Optional[Path] = None) -> Resu
             body.append(render_tree(layout.tree, layout, env, Placement(), skip_placeholders=True))
         env.background = False
         if slide.tree is not None:
+            index_shapes(slide.tree, slide, env, Placement())
             body.append(render_tree(slide.tree, slide, env, Placement()))
+            resolve_connections(env)
         notes = _notes(pkg, part)
+        comments = _comments(pkg, part, comment_authors)
         title = _title(slide) or f"Slide {number}"
         anims = _animations(root, env.spid_map, env.para_map)
         trans = _transition(root)
-        result.slides.append(SlideReport(number, title, layout.name or "", env.items, anims, trans, notes))
+        result.slides.append(SlideReport(number, title, layout.name or "", env.items, anims, trans, notes, comments))
         narration = html.escape(notes.replace("[", "(").replace("]", ")"), quote=False)
         sections.append(
             f'<section data-slide id="s{number}" style="{html.escape(bg)}">\n'
@@ -258,6 +263,55 @@ def _notes(pkg: Package, part: str) -> str:
             if para.strip():
                 out.append(para.strip())
     return "\n".join(out)
+
+
+def _comment_authors(pkg: Package) -> Dict[str, str]:
+    """Author id -> display name from both classic commentAuthors.xml and modern authors.xml."""
+    authors: Dict[str, str] = {}
+    for suffix in (REL_COMMENT_AUTHORS, REL_AUTHORS):
+        part = pkg.related("ppt/presentation.xml", suffix)
+        if not part or not pkg.has(part):
+            continue
+        for el in pkg.xml(part).iter():
+            if local(el.tag) in ("cmAuthor", "author"):
+                aid = el.get("id")
+                name = el.get("name") or el.get("initials") or ""
+                if aid and name:
+                    authors[aid] = name
+    return authors
+
+
+def _comments(pkg: Package, part: str, authors: Dict[str, str]) -> List[str]:
+    """Extract classic and modern threaded PowerPoint review comments for a slide."""
+    out: List[str] = []
+    seen_parts: List[str] = []
+    for typ, target, external in pkg.rels(part).values():
+        if not external and (typ.endswith(REL_COMMENTS) or "/comments" in typ.lower()) and pkg.has(target):
+            if target not in seen_parts:
+                seen_parts.append(target)
+    for cpart in seen_parts:
+        root = pkg.xml(cpart)
+        for el in root.iter():
+            if local(el.tag) != "cm":
+                continue
+            status = (el.get("status") or "").lower()
+            if status in ("resolved", "closed"):
+                continue
+            aid = el.get("authorId") or ""
+            author = authors.get(aid, f"Author {aid}" if aid else "Reviewer")
+            # Classic comments use <p:text>; modern comments use <p188:txBody> with <a:t>
+            txt = ""
+            for child in el:
+                if local(child.tag) == "text" and child.text:
+                    txt = child.text.strip()
+                    break
+                if local(child.tag) == "txBody":
+                    lines = [ln.strip() for ln in text.plain_text(child) if ln.strip()]
+                    txt = " ".join(lines)
+                    break
+            if txt:
+                out.append(f"{author}: {re.sub(r'\\s+', ' ', txt)}")
+    return out
 
 
 def _embedded_fonts(pkg: Package, pres, book: fonts.FontBook, out_dir: Path, warn) -> None:
