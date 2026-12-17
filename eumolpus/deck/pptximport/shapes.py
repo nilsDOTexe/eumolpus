@@ -106,7 +106,7 @@ def chain_for(el, sheet: Sheet) -> List[object]:
 
 @dataclass
 class Item:
-    """One element of the slide, for the conversion report."""
+    """One element of the slide, for the conversion report and spatial analysis."""
     id: str
     kind: str
     label: str
@@ -117,6 +117,12 @@ class Item:
     rect: Optional[Tuple[float, float, float, float]] = None  # stage px: x, y, w, h
     connects: Optional[Tuple[Optional[str], Optional[str], Optional[str], Optional[str], str]] = None
     # (from_spid_or_id, from_side, to_spid_or_id, to_side, arrow_dir: "->","<-","<->","--")
+    full_text: str = ""
+    part_texts: Dict[str, str] = field(default_factory=dict)
+    chart_info: Optional[Dict[str, object]] = None
+    parent_id: Optional[str] = None
+    has_fill: bool = False
+    has_stroke: bool = False
 
 
 @dataclass
@@ -149,7 +155,9 @@ class Env:
     items: List[Item] = field(default_factory=list)
     spid_map: Dict[str, str] = field(default_factory=dict)
     para_map: Dict[str, List[str]] = field(default_factory=dict)
+    para_index_map: Dict[str, Dict[int, str]] = field(default_factory=dict)
     shape_geoms: Dict[str, ShapeGeom] = field(default_factory=dict)
+    parent_stack: List[str] = field(default_factory=list)
     background: bool = False  # rendering master/layout graphics
     depth: int = 0
     gradient_n: int = 0
@@ -295,14 +303,21 @@ def _transform(x) -> Tuple[float, bool, bool]:
     return (attr_int(x, "rot", 0) or 0) / 60000, bool(attr_bool(x, "flipH", False)), bool(attr_bool(x, "flipV", False))
 
 
-def _label(el) -> str:
+def _full_text(el, limit: int = 400) -> str:
     texts = []
+    total = 0
     for t in el.iter(A + "t"):
         if t.text:
             texts.append(t.text)
-        if sum(len(x) for x in texts) > 60:
-            break
+            total += len(t.text)
+            if total > limit + 40:
+                break
     s = re.sub(r"\s+", " ", " ".join(texts)).strip()
+    return (s[:limit - 1] + "…") if len(s) > limit else s
+
+
+def _label(el) -> str:
+    s = _full_text(el, 120)
     return s[:57] + "…" if len(s) > 60 else s
 
 
@@ -486,8 +501,10 @@ def _open(env: Env, el, kind: str, rect_abs, place: Placement, extra_class: str 
     left, top = (x - place.origin[0]) * s, (y - place.origin[1]) * s
     wp, hp = w * s, h * s
     spid = nv.get("id") if nv is not None else None
+    full_t = label or _full_text(el)
     item = Item(ident, kind, label or _label(el), spid if not env.background else None, depth=env.depth,
-                background=env.background, rect=(x * s, y * s, wp, hp))
+                background=env.background, rect=(x * s, y * s, wp, hp),
+                full_text=full_t, parent_id=env.parent_stack[-1] if env.parent_stack else None)
     env.items.append(item)
     if spid and not env.background:
         env.spid_map[spid] = ident
@@ -822,6 +839,8 @@ def render_shape(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
                 routed = _routed_stage_path(gname, (x0 - rx0, y0 - ry0), s0, (x1 - rx0, y1 - ry0), s1)
                 outline = geometry.Outline([(routed, "none", True)], (0.0, 0.0, rw, rh))
     tag, ident, wp, hp = _open(env, el, kind, rect, eff_place)
+    env.items[-1].has_fill = paint is not None and paint.kind != "none"
+    env.items[-1].has_stroke = stroke is not None
     if connects is not None:
         env.items[-1].connects = connects
     eff = _effects(chain, el, env)
@@ -845,12 +864,19 @@ def render_shape(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
             if t_rot or rot:
                 text_rot_override = t_rot - rot
         paras: List[str] = []
+        p_texts: Dict[str, str] = {}
+        p_indices: Dict[int, str] = {}
         t_html = text.render_body(tb, style, body, tc, tr, ident, paras,
-                                  shape_rot=rot, text_rot_override=text_rot_override)
+                                  shape_rot=rot, text_rot_override=text_rot_override,
+                                  para_texts=p_texts, para_indices=p_indices)
         inner += t_html
         env.items[-1].paragraphs = paras
+        env.items[-1].part_texts = p_texts
+        if p_texts and not env.items[-1].full_text:
+            env.items[-1].full_text = " ".join(p_texts.values())[:400]
         if not env.background:
             env.para_map[ident] = paras
+            env.para_index_map[ident] = p_indices
     return tag + _wrap(rot, False, False, inner) + "</div>"
 
 
@@ -936,9 +962,11 @@ def render_group(el, sheet: Sheet, env: Env, place: Placement, group_paint: Opti
         if gp is not None else None
     tag, ident, wp, hp = _open(env, el, "group", rect, place)
     env.depth += 1
+    env.parent_stack.append(ident)
     try:
         inner = render_tree(el, sheet, env, inner_place, paint if paint is not None else group_paint)
     finally:
+        env.parent_stack.pop()
         env.depth -= 1
     # Group flips are already propagated through inner_place so child text stays readable (never mirrored)
     return tag + _wrap(eff_rot, False, False, inner, whole_flip=False) + "</div>"

@@ -162,6 +162,7 @@ def _what(s: dict, cue: Optional[int], start: Optional[float] = None, labels: Op
         return f"#{target}" if target else labels.get(key, "element")
 
     out = []
+    ev_rows = []
     for el in s["elements"]:
         for ev in el["events"]:
             if ev["cue"] != cue:
@@ -171,8 +172,15 @@ def _what(s: dict, cue: Optional[int], start: Optional[float] = None, labels: Op
             arrow = "▸" if ev["type"] == "enter" else "◂"
             how = ev["effect"] + (" staggered" if "span" in ev else "")
             secs = ev.get("span", ev["duration"])
-            delay = f", +{ev['delay']:.2g} s" if ev.get("delay") else ""
-            out.append(f"{arrow} {_q(labels.get(el['key'], el['label']))} ({how} {secs:.1f} s{delay})")
+            extras = []
+            if ev.get("after"):
+                extras.append(f"after #{ev['after']}")
+            if ev.get("delay"):
+                extras.append(f"+{ev['delay']:.2g} s")
+            extra = (", " + ", ".join(extras)) if extras else ""
+            ev_rows.append((ev["start"], f"{arrow} {_q(labels.get(el['key'], el['label']))} ({how} {secs:.1f} s{extra})"))
+    ev_rows.sort(key=lambda r: r[0])
+    out.extend(text for _, text in ev_rows)
     for m in s.get("marks", []):
         if m["cue"] == cue:
             out.append(f"mark {m['style']} on {name(m['key'], m['target'])}")
@@ -298,9 +306,10 @@ def review(lesson: Lesson, timeline: dict) -> List[Issue]:
                     continue
                 nxt = next((d for d in clicks if d["time"] > c["time"] + 1e-6), None)
                 end = ev["start"] + ev.get("span", ev["duration"])
-                if nxt and ev.get("span", ev["duration"]) >= 1.0 and nxt["time"] < end - 0.3:
-                    tip(f"{lab(el)} is still animating ({ev['effect']}, {end - ev['start']:.1f} s) when the "
-                        f"next step starts {nxt['time'] - ev['start']:.1f} s later. Shorten it with data-duration or "
+                delayed_or_chained = bool(ev.get("after")) or (ev["start"] - c["time"] > 0.05)
+                if nxt and (ev.get("span", ev["duration"]) >= 1.0 or delayed_or_chained) and nxt["time"] < end - 0.3:
+                    tip(f"{lab(el)} is still animating ({ev['effect']}, ends {end - c['time']:.1f} s after its step) when the "
+                        f"next step starts {nxt['time'] - c['time']:.1f} s later. Shorten it with data-duration/data-delay or "
                         "say more before the next [click].", n)
 
         kinds = sorted({family(ev["effect"]) for ev in events

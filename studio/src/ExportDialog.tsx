@@ -35,7 +35,7 @@ export function ExportDialog({ id, state, layout, notes = [], onClose }: {
     : '';
 
   const message = [
-    `Here is the current version of my Eumolpus lesson (${file}). I changed it in Eumolpus Studio, so use this file as the starting point, not an earlier version from this chat. Keep everything Eumolpus added in the parts you don't change: cue offsets like [click +0.3], [pause], [voice], [mark], data-duration, data-delay, data-lead-in, data-tail, data-transition, data-mark, data-ambient, data-morph-id and data-fps.`,
+    `Here is the current version of my Eumolpus lesson (${file}). I changed it in Eumolpus Studio, so use this file as the starting point, not an earlier version from this chat. Keep everything Eumolpus added in the parts you don't change: cue offsets like [click +0.3], [pause], [voice], [mark], data-duration, data-delay, data-after, data-lead-in, data-tail, data-transition, data-mark, data-ambient, data-morph-id and data-fps.`,
     problems.length ? `\nEumolpus found these problems. Please fix them:\n${problems.join('\n')}` : '',
     notesBlock,
     request.trim() ? `\nPlease change this:\n${request.trim()}` : '',

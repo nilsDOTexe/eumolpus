@@ -19,6 +19,9 @@ dependencies = [
     "python-multipart",
     "playwright>=1.49",
     "latex2mathml>=3.77",  # LaTeX in slide text -> MathML (eumolpus/latex.py)
+    "pillow>=10",          # contact sheets & annotated cluster maps for Copilot Direction Packs
+    "pypdfium2>=4",        # Apache-2.0 PDF page rasterizer for PDF import & PPTX+PDF hybrid fallback
+    "pdfplumber>=0.11",    # MIT PDF text/figure bounding-box extraction
 ]
 
 [project.optional-dependencies]

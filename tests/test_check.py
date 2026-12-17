@@ -115,6 +115,48 @@ def test_nesting_steps():
     w = messages(lesson_html('<div data-step="2"><p data-step="1">a</p></div><aside data-narration>[click] [click]</aside>'),
                  level="warning")
     assert any("earlier than its parent" in m for m in w)
+    # Child data-enter inside a stepped parent, and child data-step/data-after inside data-stagger
+    w2 = messages(lesson_html(
+        '<div data-step="1"><p data-enter="fade">inner</p></div>'
+        '<ul id="u" data-step="2" data-stagger="0.1"><li data-step="2">a</li><li data-after="u">b</li></ul>'
+        '<aside data-narration>[click] one. [click] two.</aside>'
+    ), level="warning")
+    assert any("animates invisibly at slide start" in m for m in w2)
+    assert any("data-stagger" in m for m in w2)
+
+
+def test_data_after_validation_and_cue_visibility():
+    # Missing target, self-reference, and cycle are errors
+    err = messages(lesson_html(
+        '<p id="a" data-after="missing">a</p>'
+        '<p id="b" data-after="b">b</p>'
+        '<p id="c" data-after="d">c</p><p id="d" data-after="c">d</p>'
+        '<aside data-narration>Hello.</aside>'
+    ), level="error")
+    assert any('data-after="missing"' in m for m in err)
+    assert any("cannot appear after itself" in m for m in err)
+    assert any("circular dependency" in m for m in err)
+
+    # Double trigger (data-step + data-after), static anchor, and [pulse]/[flash] before target appears
+    warn = messages(lesson_html(
+        '<div id="stat">Static</div>'
+        '<div id="x" data-step="1" data-after="stat">x</div>'
+        '<div id="y" data-step="2">y</div>'
+        '<div id="z" data-after="y">z</div>'
+        '<aside data-narration>[click] [pulse y] First. [flash z] [click] Second.</aside>'
+    ), level="warning")
+    assert any("both" in m and "data-after" in m for m in warn)
+    assert any("already visible from slide start" in m for m in warn)
+    assert any("[pulse y]" in m for m in warn)
+    assert any("[flash z]" in m for m in warn)
+
+    # Magic Move incoming target must not have data-after
+    mm_warn = messages(lesson_html(
+        '<div data-morph-id="box">A</div><aside data-narration>One.</aside>',
+        '<div id="lead" data-enter="fade">L</div><div data-morph-id="box" data-after="lead">A</div>'
+        '<aside data-narration>Two.</aside>',
+    ).replace("<section data-slide><div id=\"lead\"", '<section data-slide data-transition="morph"><div id="lead"'), level="warning")
+    assert any("data-morph-id" in m and "data-after" in m for m in mm_warn)
 
 
 def test_focus_mark_targets():

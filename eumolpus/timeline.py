@@ -21,7 +21,7 @@ from . import normalize as _normalize
 from .tts import Engine
 
 FPS = 30
-VERSION = 8  # 8: slide "fallbacks" (unknown effect/mark names). 7: cue options, in-place effects, [turn]/[scale]/[read], data-emphasis, elastic
+VERSION = 9  # 9: data-after chaining. 8: slide "fallbacks". 7: cue options, in-place effects, [turn]/[scale]/[read], data-emphasis, elastic
 
 # Default length (seconds) of every entrance/exit effect.
 EFFECTS = {
@@ -414,6 +414,74 @@ def schedule(slide: Slide, cues: list[dict], slide_end: float, transition: Optio
     out: list[dict] = []
     own_actions: list[dict] = []  # from data-move / data-morph / data-follow
     own_emphasis: list[dict] = []  # from data-emphasis
+    pending_after: list[tuple] = []  # elements with data-after="id" resolved after their anchor
+    enter_end_by_id: dict[str, tuple[float, Optional[int]]] = {}  # id -> (finish_time, cue_index)
+
+    def _stagger_span(el, duration: float) -> Optional[float]:
+        gap = _num(el.attr("data-stagger"), 0.0, 0.0, 5.0)
+        n = _stagger_count(slide, el) if gap > 0 else 0
+        if n <= 1:
+            return None
+        centre = (el.attr("data-stagger-from") or "").strip().lower() == "center"
+        slots = (n + 1) // 2 if centre else n
+        most = _num(el.attr("data-stagger-max"), STAGGER_MAX, 0.0, 60.0)
+        gap = min(gap, most / (slots - 1)) if slots > 1 else gap
+        return round(duration + gap * (slots - 1), 3)
+
+    def _finalize_element(el, enter: str, exit_: str, ease: str, ease_out: str, step: Optional[int],
+                          events: list[dict]) -> Optional[tuple[float, Optional[int]]]:
+        if not events:
+            return None
+        events.sort(key=lambda e: e["start"])
+        kept, inside = [], False
+        for ev in events:
+            if (ev["type"] == "enter") == inside and kept:
+                continue
+            kept.append(ev)
+            inside = ev["type"] == "enter"
+        for ev in kept:
+            e = ease_out if ev["type"] == "exit" and ease_out in EASES else ease
+            if e in EASES:
+                ev["ease"] = e
+        visible = []
+        first_action_end: Optional[tuple[float, Optional[int]]] = None
+        for ev in kept:
+            if ev["effect"] not in IN_PLACE:
+                visible.append(ev)
+                continue
+            a = _in_place_action(slide, el, ev)
+            if a:
+                own_actions.append(a)
+                if ev["type"] == "enter" and first_action_end is None:
+                    first_action_end = (round(a["start"] + a["duration"], 4), a["cue"])
+        kept = visible
+        emph = (el.attr("data-emphasis") or "").strip().lower()
+        if not kept:
+            if el.id and first_action_end is not None:
+                enter_end_by_id[el.id] = first_action_end
+            return first_action_end
+        for ev in kept:
+            span = _stagger_span(el, ev["duration"])
+            if span is not None:
+                ev["span"] = span
+        if emph in EMPHASIS:
+            for ev in kept:
+                if ev["type"] == "enter":
+                    own_emphasis.append({"key": el.key, "target": el.id, "kind": emph, "cue": ev["cue"],
+                                         "start": round(ev["start"] + ev.get("span", ev["duration"]), 4),
+                                         "duration": EMPHASIS[emph], "times": 1,
+                                         "color": (el.attr("data-mark-color") or "").strip() or None})
+        first_enter = next((ev for ev in kept if ev["type"] == "enter"), None)
+        finish = (round(first_enter["start"] + first_enter.get("span", first_enter["duration"]), 4),
+                  first_enter["cue"]) if first_enter else first_action_end
+        if el.id and finish is not None:
+            enter_end_by_id[el.id] = finish
+        out.append({
+            "key": el.key, "tag": el.tag, "id": el.id, "label": el.label or (el.id or el.tag), "step": step,
+            "enter": enter, "exit": exit_, "events": kept,
+        })
+        return finish
+
     for el in slide.elements:
         if not (el.animated or (el.id and el.id in targets)):
             continue
@@ -426,15 +494,15 @@ def schedule(slide: Slide, cues: list[dict], slide_end: float, transition: Optio
         ease_out = (el.attr("data-ease-out") or "").strip().lower()
         events: list[dict] = []
 
-        def dur(effect: str, kind: str = "enter") -> float:
-            if dur_attr is not None:
-                return _num(dur_attr, EFFECTS[effect], 0.0, 60.0)
+        def dur(effect: str, kind: str = "enter", _dur_attr=dur_attr, _el=el) -> float:
+            if _dur_attr is not None:
+                return _num(_dur_attr, EFFECTS[effect], 0.0, 60.0)
             if effect == "type":
-                return round(min(max(_text_length(source, el) / TYPE_CPS, 0.5), 6.0), 3)
+                return round(min(max(_text_length(source, _el) / TYPE_CPS, 0.5), 6.0), 3)
             if effect in ("words", "words-highlight"):
-                return round(min(max(len(el.text.split()) / WORDS_PS + 0.3, 0.5), 6.0), 3)
+                return round(min(max(len(_el.text.split()) / WORDS_PS + 0.3, 0.5), 6.0), 3)
             if effect == "draw" and kind == "enter":
-                return round(max(EFFECTS["draw"], DRAW_PER_SHAPE * _shape_count(slide, el)), 3)
+                return round(max(EFFECTS["draw"], DRAW_PER_SHAPE * _shape_count(slide, _el)), 3)
             return round(EFFECTS[effect] * (EXIT_FACTOR if kind == "exit" else 1.0), 3)
 
         step = _int(el.attr("data-step"))
@@ -454,65 +522,50 @@ def schedule(slide: Slide, cues: list[dict], slide_end: float, transition: Optio
             ci = clicks[out_step - 1]
             events.append({"type": "exit", "effect": exit_, "start": cues[ci]["time"], "duration": dur(exit_, "exit"),
                            "cue": ci, "delay": 0.0})
+        after_raw = (el.attr("data-after") or "").strip().lstrip("#")
+        if after_raw and not any(e["type"] == "enter" for e in events):
+            pending_after.append((el, after_raw, enter, exit_, delay, ease, ease_out, step, dur(enter), events))
+            continue
         if not any(e["type"] == "enter" for e in events) and (el.attr("data-enter") or el.attr("data-each")) is not None \
                 and step is None:
             # Enters when the slide starts: after the slide's transition, so the viewer sees it.
             events.append({"type": "enter", "effect": enter, "start": lead + delay, "duration": dur(enter),
                            "cue": None, "delay": delay})
-        if not events:
-            continue
-        events.sort(key=lambda e: e["start"])
-        # An element that is already in doesn't enter again (data-step plus a [show] cue): that would restart
-        # its animation and flicker. The same for leaving twice.
-        kept, inside = [], False
-        for ev in events:
-            if (ev["type"] == "enter") == inside and kept:
-                continue
-            kept.append(ev)
-            inside = ev["type"] == "enter"
-        for ev in kept:
-            e = ease_out if ev["type"] == "exit" and ease_out in EASES else ease
-            if e in EASES:
-                ev["ease"] = e
-        # data-move / data-morph / data-follow: the element doesn't appear or leave, it changes in place.
-        visible = []
-        for ev in kept:
-            if ev["effect"] not in IN_PLACE:
-                visible.append(ev)
-                continue
-            a = _in_place_action(slide, el, ev)
-            if a:
-                own_actions.append(a)
-        kept = visible
-        emph = (el.attr("data-emphasis") or "").strip().lower()
-        if emph in EMPHASIS:  # emphasise it right after it has entered
-            for ev in kept:
-                if ev["type"] == "enter":
-                    own_emphasis.append({"key": el.key, "target": el.id, "kind": emph, "cue": ev["cue"],
-                                         "start": round(ev["start"] + ev.get("span", ev["duration"]), 4),
-                                         "duration": EMPHASIS[emph], "times": 1,
-                                         "color": (el.attr("data-mark-color") or "").strip() or None})
-        if not kept:
-            continue
-        gap = _num(el.attr("data-stagger"), 0.0, 0.0, 5.0)
-        n = _stagger_count(slide, el) if gap > 0 else 0
-        if n > 1:  # the whole group takes longer than one child's effect
-            centre = (el.attr("data-stagger-from") or "").strip().lower() == "center"
-            slots = (n + 1) // 2 if centre else n  # from the centre, children at the same distance go together
-            most = _num(el.attr("data-stagger-max"), STAGGER_MAX, 0.0, 60.0)
-            gap = min(gap, most / (slots - 1)) if slots > 1 else gap  # a long list fits in data-stagger-max
-            for ev in kept:
-                ev["span"] = round(ev["duration"] + gap * (slots - 1), 3)
-        if el.attr("data-emphasis") and emph in EMPHASIS:  # the emphasis waits for the whole group
-            for em in own_emphasis:
-                if em["key"] == el.key:
-                    ev = next((e for e in kept if e["type"] == "enter" and e["cue"] == em["cue"]), None)
-                    if ev:
-                        em["start"] = round(ev["start"] + ev.get("span", ev["duration"]), 4)
-        out.append({
-            "key": el.key, "tag": el.tag, "id": el.id, "label": el.label or (el.id or el.tag), "step": step,
-            "enter": enter, "exit": exit_, "events": kept,
-        })
+        _finalize_element(el, enter, exit_, ease, ease_out, step, events)
+
+    # Resolve data-after chains topologically so B enters right after A finishes (+ B's data-delay).
+    if pending_after:
+        pending_ids = {item[0].id for item in pending_after if item[0].id}
+        remaining = list(pending_after)
+        while remaining:
+            progressed = False
+            nxt_remaining = []
+            for item in remaining:
+                el, after_id, enter, exit_, delay, ease, ease_out, step, enter_dur, events = item
+                if after_id in enter_end_by_id:
+                    base_t, base_cue = enter_end_by_id[after_id]
+                    events.append({"type": "enter", "effect": enter, "start": round(base_t + delay, 4),
+                                   "duration": enter_dur, "cue": base_cue, "delay": delay, "after": after_id})
+                    _finalize_element(el, enter, exit_, ease, ease_out, step, events)
+                    progressed = True
+                elif after_id not in pending_ids:
+                    # Target is static (visible from slide start) or missing (checker reports missing id)
+                    events.append({"type": "enter", "effect": enter, "start": round(lead + delay, 4),
+                                   "duration": enter_dur, "cue": None, "delay": delay, "after": after_id})
+                    _finalize_element(el, enter, exit_, ease, ease_out, step, events)
+                    progressed = True
+                else:
+                    nxt_remaining.append(item)
+            if not progressed:
+                # Cycle in data-after (checker reports an error): break safely at slide start
+                for el, after_id, enter, exit_, delay, ease, ease_out, step, enter_dur, events in nxt_remaining:
+                    events.append({"type": "enter", "effect": enter, "start": round(lead + delay, 4),
+                                   "duration": enter_dur, "cue": None, "delay": delay, "after": after_id})
+                    _finalize_element(el, enter, exit_, ease, ease_out, step, events)
+                break
+            remaining = nxt_remaining
+        # Keep document order (by element key) for predictable Studio/storyboard ordering
+        out.sort(key=lambda e: e["key"])
 
     focus: list[dict] = []
     for i, c in enumerate(cues):

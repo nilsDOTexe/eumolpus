@@ -312,12 +312,40 @@ def render_chart(el, gd, sheet: Sheet, env: Env, place: Placement) -> str:
             pass
     series_html: List[str] = []
     ser_ids: List[str] = []
+    meta_series: List[Dict[str, object]] = []
+    meta_cats: List[str] = []
     if pie_like:
-        _pie(groups[0], left, top, right, bottom, colors, env, fmt, base_r, ident, series_html, ser_ids)
+        chart_kind = "doughnut" if first_kind == "doughnutChart" else "pie"
+        _pie(groups[0], left, top, right, bottom, colors, env, fmt, base_r, ident, series_html, ser_ids,
+             meta_cats, meta_series)
     else:
+        horizontal = _v(groups[0], "barDir", "col") == "bar" and first_kind in ("barChart", "bar3DChart")
+        chart_kind = ("bar" if horizontal else "column") if first_kind in ("barChart", "bar3DChart") else (
+            "line" if first_kind in ("lineChart", "line3DChart") else
+            "area" if first_kind in ("areaChart", "area3DChart") else
+            "scatter" if first_kind == "scatterChart" else "radar")
         _xy(groups, plot, left, top, right, bottom, inner_given, colors, env, fmt, base_r, ident, svg, series_html,
-            ser_ids)
-    env.items[-1].paragraphs = ser_ids
+            ser_ids, meta_cats, meta_series)
+    item = env.items[-1]
+    item.paragraphs = ser_ids
+    item.chart_info = {
+        "kind": chart_kind,
+        "title": title_text,
+        "categories": meta_cats[:24],
+        "series": meta_series,
+    }
+    part_texts: Dict[str, str] = {}
+    for ms in meta_series:
+        sid = str(ms["id"])
+        sname = str(ms.get("name") or sid)
+        vals = ms.get("values") or []
+        vpreview = ", ".join(str(v) for v in vals[:8]) + ("…" if len(vals) > 8 else "")
+        part_texts[sid] = f"{sname} ({chart_kind}: {vpreview})" if vpreview else f"{sname} ({chart_kind})"
+    item.part_texts = part_texts
+    if not item.label:
+        item.label = f"{title_text} ({chart_kind} chart)" if title_text else f"{chart_kind} chart"
+    item.full_text = (f"{title_text} · " if title_text else "") + f"{chart_kind} chart: " + "; ".join(part_texts.values())
+    item.full_text = item.full_text[:400]
     if not env.background:
         env.para_map[ident] = ser_ids
     body = "".join(svg + series_html)
@@ -359,13 +387,16 @@ def _num(v) -> Optional[float]:
 
 
 def _pie(group, left, top, right, bottom, colors: Colors, env: Env, fmt: Fmt, base_r: dict, ident: str,
-         out: List[str], ids: List[str]) -> None:
+         out: List[str], ids: List[str], meta_cats: Optional[List[str]] = None,
+         meta_series: Optional[List[Dict[str, object]]] = None) -> None:
     sers = group.findall(C + "ser")
     if not sers:
         return
     ser = sers[0]
     vals = [_num(v) or 0.0 for v in _cache(ser.find(C + "val"))]
     cats = _cache(ser.find(C + "cat"))
+    if meta_cats is not None:
+        meta_cats.extend((c or str(i + 1)) for i, c in enumerate(cats))
     total = sum(v for v in vals if v > 0) or 1.0
     cx, cy = (left + right) / 2, (top + bottom) / 2
     r = max(1.0, min(right - left, bottom - top) / 2)
@@ -377,6 +408,10 @@ def _pie(group, left, top, right, bottom, colors: Colors, env: Env, fmt: Fmt, ba
     lt = _txt(env, colors, base_r, dl.find(C + "txPr") if dl is not None else None, 900)
     sid = f"{ident}-s1"
     ids.append(sid)
+    if meta_series is not None:
+        sname = (_cache(ser.find(C + "tx")) or [None])[0] or "Slices"
+        pairs = [f"{cats[i] if i < len(cats) and cats[i] else i + 1}={vals[i]:g}" for i in range(len(vals)) if vals[i] > 0]
+        meta_series.append({"id": sid, "name": sname, "values": pairs})
     parts = [f'<g id="{sid}">']
     sppr = ser.find(C + "spPr")
     edge = stroke_of([sppr.find(A + "ln")], colors, env.scale) if sppr is not None and sppr.find(A + "ln") is not None \
@@ -425,7 +460,8 @@ def _pie(group, left, top, right, bottom, colors: Colors, env: Env, fmt: Fmt, ba
 
 
 def _xy(groups, plot, left, top, right, bottom, inner_given: bool, colors: Colors, env: Env, fmt: Fmt, base_r: dict,
-        ident: str, svg: List[str], out: List[str], ids: List[str]) -> None:
+        ident: str, svg: List[str], out: List[str], ids: List[str],
+        meta_cats: Optional[List[str]] = None, meta_series: Optional[List[Dict[str, object]]] = None) -> None:
     s = env.scale
     axes = {attr_int(ax.find(C + "axId"), "val", 0): ax for ax in plot if local(ax.tag) in ("catAx", "valAx", "dateAx",
                                                                                              "serAx")}
@@ -446,6 +482,8 @@ def _xy(groups, plot, left, top, right, bottom, inner_given: bool, colors: Color
     n_cat = max([len(cats)] + [len(_cache(ser.find(C + ("yVal" if scatter else "val")))) for _, ser in all_ser]) or 1
     if not cats:
         cats = [str(i + 1) for i in range(n_cat)]
+    if meta_cats is not None:
+        meta_cats.extend((c or str(i + 1)) for i, c in enumerate(cats))
     # value range
     lo, hi = math.inf, -math.inf
     for g, ser in all_ser:
@@ -593,6 +631,10 @@ def _xy(groups, plot, left, top, right, bottom, inner_given: bool, colors: Color
                 idx = attr_int(ser.find(C + "idx"), "val", j) or 0
                 fill, ln = _series_paint(ser, idx, colors, kind)
                 vals = [_num(v) for v in _cache(ser.find(C + "val"))]
+                if meta_series is not None:
+                    sname = (_cache(ser.find(C + "tx")) or [None])[0] or f"Series {k}"
+                    meta_series.append({"id": sid, "name": sname,
+                                        "values": [round(v, 4) if v is not None else None for v in vals]})
                 show_val, _, _, dl = _labels_on(g, ser)
                 lt = _txt(env, colors, base_r, dl.find(C + "txPr") if dl is not None else None, 900)
                 st = stroke_of([ln], colors, s) if ln is not None else None
@@ -653,6 +695,10 @@ def _xy(groups, plot, left, top, right, bottom, inner_given: bool, colors: Color
                 col = css_color(st.paint.color) if st else css_color(fill.color if fill else None)
                 wid = st.width if st else 28575 * s
                 vals = [_num(v) for v in _cache(ser.find(C + ("yVal" if scatter else "val")))]
+                if meta_series is not None:
+                    sname = (_cache(ser.find(C + "tx")) or [None])[0] or f"Series {k}"
+                    meta_series.append({"id": sid, "name": sname,
+                                        "values": [round(v, 4) if v is not None else None for v in vals]})
                 xs = [_num(v) for v in _cache(ser.find(C + "xVal"))] if scatter else []
                 pts = []
                 for i, v in enumerate(vals):

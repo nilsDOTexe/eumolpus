@@ -14,7 +14,7 @@ from .media import Media
 from .ooxml import (A, P, R, REL_AUTHORS, REL_COMMENT_AUTHORS, REL_COMMENTS, REL_LAYOUT, REL_MASTER, REL_NOTES,
                     REL_THEME, NS, Package, PptxError, attr_int, local, resolve_alternate)
 from .shapes import Env, Item, Placement, Sheet, background_css, index_shapes, render_tree, resolve_connections
-from .styles import Colors, Theme, clrmap_of
+from .styles import Colors, Theme, clrmap_of, color_of, css_color
 
 GENERATOR = "Eumolpus PowerPoint import 1"
 BASE_CSS = """/* Converted from PowerPoint: every element sits exactly where it is in the deck. To direct the video,
@@ -52,6 +52,9 @@ class SlideReport:
     transition: Optional[str]
     notes: str
     comments: List[str] = field(default_factory=list)
+    anim_steps: List[dict] = field(default_factory=list)
+    slide_warnings: List[str] = field(default_factory=list)
+    source: str = "pptx"  # "pptx" | "pdf" | "pdf-hybrid"
 
 
 @dataclass
@@ -65,6 +68,8 @@ class Result:
     fonts: List[str] = field(default_factory=list)
     media: int = 0
     media_bytes: int = 0
+    theme_colors: Dict[str, str] = field(default_factory=dict)
+    source_kind: str = "pptx"
 
 
 class Ids:
@@ -105,12 +110,18 @@ def convert(pptx: Path, out_dir: Path, fonts_dir: Optional[Path] = None) -> Resu
     height = 1080
     warnings: List[str] = []
     seen_warnings: Dict[str, List[int]] = {}
+    per_slide_warnings: Dict[int, List[str]] = {}
     current = {"slide": 0}
 
     def warn(msg: str) -> None:
         seen_warnings.setdefault(msg, [])
-        if current["slide"] and current["slide"] not in seen_warnings[msg]:
-            seen_warnings[msg].append(current["slide"])
+        sn = current["slide"]
+        if sn:
+            if sn not in seen_warnings[msg]:
+                seen_warnings[msg].append(sn)
+            sw = per_slide_warnings.setdefault(sn, [])
+            if msg not in sw:
+                sw.append(msg)
 
     media = Media(pkg, out_dir, warn)
     book = fonts.FontBook()
@@ -161,6 +172,13 @@ def convert(pptx: Path, out_dir: Path, fonts_dir: Optional[Path] = None) -> Resu
             if ov is not None:
                 cmap = clrmap_of(ov)
         colors = Colors(theme, cmap)
+        if not result.theme_colors:
+            for cname in ("dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6"):
+                cel = theme.colors.get(cname)
+                if cel is not None:
+                    rgba = color_of(cel, colors)
+                    if rgba is not None:
+                        result.theme_colors[cname] = css_color(rgba)
         tx = master.root.find(P + "txStyles")
         master_text = {
             "title": base_text.apply(tx.find(P + "titleStyle") if tx is not None else None),
@@ -185,9 +203,10 @@ def convert(pptx: Path, out_dir: Path, fonts_dir: Optional[Path] = None) -> Resu
         notes = _notes(pkg, part)
         comments = _comments(pkg, part, comment_authors)
         title = _title(slide) or f"Slide {number}"
-        anims = _animations(root, env.spid_map, env.para_map)
+        anim_steps, anims = _parse_animations(root, env.spid_map, env.para_map, env.para_index_map)
         trans = _transition(root)
-        result.slides.append(SlideReport(number, title, layout.name or "", env.items, anims, trans, notes, comments))
+        result.slides.append(SlideReport(number, title, layout.name or "", env.items, anims, trans, notes, comments,
+                                         anim_steps=anim_steps, slide_warnings=per_slide_warnings.get(number, [])))
         narration = html.escape(notes.replace("[", "(").replace("]", ")"), quote=False)
         sections.append(
             f'<section data-slide id="s{number}" style="{html.escape(bg)}">\n'
@@ -208,7 +227,10 @@ def convert(pptx: Path, out_dir: Path, fonts_dir: Optional[Path] = None) -> Resu
             f'<meta name="generator" content="{GENERATOR}">\n'
             f"<style>\n{(font_css + chr(10)) if font_css else ''}{BASE_CSS}\n</style>\n</head>\n<body>\n"
             + "\n\n".join(sections) + "\n</body>\n</html>\n")
-    from design import stamp  # the skill's scripts folder is on the path
+    try:
+        from ..design import stamp
+    except ImportError:
+        from design import stamp  # standalone skill script path
     result.html_path.write_text(stamp(page), encoding="utf-8")
     return result
 
@@ -340,64 +362,171 @@ def _embedded_fonts(pkg: Package, pres, book: fonts.FontBook, out_dir: Path, war
             book.files.append(fonts.FontFile(family, weight, italic, f"media/fonts/{name}"))
 
 
-# --- PowerPoint's own animations and transitions, for the report --------------------------------------------
+# --- PowerPoint's own animations and transitions, for the report and starter plans --------------------------
 
-def _animations(root, spid_map: Dict[str, str], para_map: Dict[str, List[str]]) -> List[str]:
+def _delay_seconds(ctn) -> float:
+    """Read delay in seconds from a <p:cTn>'s <p:stCondLst><p:cond delay="..."/> (ms -> s)."""
+    st = ctn.find(P + "stCondLst")
+    if st is None:
+        return 0.0
+    for cond in st.findall(P + "cond"):
+        raw = cond.get("delay")
+        if raw and raw.isdigit():
+            return round(int(raw) / 1000.0, 3)
+    return 0.0
+
+
+def _dur_seconds(ctn) -> Optional[float]:
+    """Read duration in seconds from <p:cTn dur="..."> or its first child animation node."""
+    for node in (ctn, *ctn.iter(P + "cTn")):
+        raw = node.get("dur")
+        if raw and raw.isdigit() and int(raw) > 0:
+            return round(int(raw) / 1000.0, 3)
+    return None
+
+
+def _resolve_anim_targets(e, spid_map: Dict[str, str], para_map: Dict[str, List[str]],
+                          para_index_map: Dict[str, Dict[int, str]]) -> List[str]:
+    """Resolve HTML element id(s) targeted by one PowerPoint animation preset node."""
+    tgt = e.find(".//" + P + "spTgt")
+    if tgt is None:
+        return []
+    spid = tgt.get("spid") or ""
+    sub = tgt.find(P + "subSp")
+    if sub is not None and sub.get("spid") and sub.get("spid") in spid_map:
+        spid = sub.get("spid") or spid
+    ident = spid_map.get(spid)
+    if not ident:
+        return [f"shape-{spid}"] if spid else []
+    # Paragraph range: OOXML pRg st..end indexes ALL <a:p> including blank lines!
+    rng = tgt.find(P + "txEl/" + P + "pRg")
+    if rng is not None:
+        st, en = attr_int(rng, "st", 0) or 0, attr_int(rng, "end", 0) or 0
+        idx_map = para_index_map.get(ident)
+        if idx_map:
+            sel = [idx_map[i] for i in range(st, en + 1) if i in idx_map]
+            if sel:
+                return sel
+        paras = para_map.get(ident) or []
+        sel = [p for i, p in enumerate(paras) if st <= i <= en]
+        return sel or [ident]
+    # Chart series/category build target
+    chart_el = tgt.find(P + "oleChartEl")
+    if chart_el is not None and ident in para_map:
+        lvl = attr_int(chart_el, "lvl", None)
+        sers = para_map[ident]
+        if lvl is not None and 0 <= lvl < len(sers):
+            return [sers[lvl]]
+        if lvl is not None and 1 <= lvl <= len(sers):
+            return [sers[lvl - 1]]
+    return [ident]
+
+
+def _parse_animations(root, spid_map: Dict[str, str], para_map: Dict[str, List[str]],
+                      para_index_map: Optional[Dict[str, Dict[int, str]]] = None) -> Tuple[List[dict], List[str]]:
+    """Parse PowerPoint mainSeq preserving click/with/after triggers, delays, durations and exact targets."""
+    para_index_map = para_index_map or {}
     timing = root.find(P + "timing")
     if timing is None:
-        return []
+        return [], []
     main = None
     for ctn in timing.iter(P + "cTn"):
         if ctn.get("nodeType") == "mainSeq":
             main = ctn
             break
     if main is None:
-        return []
-    out = []
+        return [], []
     groups = main.find(P + "childTnLst")
+    if groups is None:
+        return [], []
+
+    steps: List[dict] = []
+    lines: List[str] = []
     click = 0
-    for gi, par in enumerate(groups.findall(P + "par") if groups is not None else []):
-        effects = [c for c in par.iter(P + "cTn") if c.get("presetClass")]
+    for gi, par in enumerate(groups.findall(P + "par")):
+        # Collect preset effects in execution order while preserving parent par's nodeType/delay
+        effects: List[Tuple[object, str, float]] = []
+        par_ctn = par.find(P + "cTn")
+        par_delay = _delay_seconds(par_ctn) if par_ctn is not None else 0.0
+        for sub_ctn in par.iter(P + "cTn"):
+            if sub_ctn.get("presetClass"):
+                ntype = sub_ctn.get("nodeType") or ""
+                dly = _delay_seconds(sub_ctn)
+                effects.append((sub_ctn, ntype, dly))
         if not effects:
             continue
-        first = effects[0].get("nodeType")
-        if gi == 0 and first in ("withEffect", "afterEffect"):
-            when = "at the slide start"
+        first_type = effects[0][1]
+        if first_type in ("withEffect", "afterEffect"):
+            group_trigger = "start" if gi == 0 else ("after" if first_type == "afterEffect" else "with")
+            when = "at the slide start" if gi == 0 else ("after previous" if first_type == "afterEffect" else "with previous")
         else:
             click += 1
+            group_trigger = "click"
             when = f"click {click}"
-        parts = []
-        for e in effects:
-            cls = e.get("presetClass")
+
+        step_items: List[dict] = []
+        parts: List[str] = []
+        for idx, (e, ntype, dly) in enumerate(effects):
+            cls = e.get("presetClass") or ""
             pid = attr_int(e, "presetID", 0) or 0
             sub = attr_int(e, "presetSubtype", 0) or 0
-            tgt = e.find(".//" + P + "spTgt")
-            if tgt is None:
+            targets = _resolve_anim_targets(e, spid_map, para_map, para_index_map)
+            if not targets:
                 continue
-            ident = spid_map.get(tgt.get("spid") or "", f"shape {tgt.get('spid')}")
-            rng = tgt.find(P + "txEl/" + P + "pRg")
-            if rng is not None and ident in para_map:
-                st, en = attr_int(rng, "st", 0) or 0, attr_int(rng, "end", 0) or 0
-                paras = para_map[ident]
-                sel = [p for i, p in enumerate(paras) if st <= i <= en] or [ident]
-                target = ", ".join("#" + p for p in sel)
-            else:
-                target = "#" + ident
+            item_trigger = group_trigger if idx == 0 else ("after" if ntype == "afterEffect" else "with")
+            eff_delay = round(dly + (par_delay if idx == 0 else 0.0), 3)
+            dur = _dur_seconds(e)
+            tgt_str = ", ".join("#" + t for t in targets)
+            suggested = None
             if cls == "entr":
                 name = ENTRANCE.get(pid, f"entrance effect {pid}")
                 if name in ("fly in", "wipe") and sub in DIRECTION:
                     name = f"{name} {DIRECTION[sub]}"
-                hint = SUGGEST.get(name)
-                parts.append(f"{name} {target}" + (f" (≈ {hint})" if hint else ""))
+                suggested = SUGGEST.get(name) or "fade"
+                desc = f"{name} {tgt_str}" + (f" (≈ {suggested})" if SUGGEST.get(name) else "")
             elif cls == "exit":
-                parts.append(f"exit {target}")
+                name = "exit"
+                suggested = "fade"
+                desc = f"exit {tgt_str}"
             elif cls == "emph":
-                parts.append(f"emphasis {target}")
+                name = "emphasis"
+                suggested = "pulse"
+                desc = f"emphasis {tgt_str}"
             elif cls == "path":
-                parts.append(f"motion path {target}")
-        if parts:
-            out.append(f"{when}: " + "; ".join(parts))
-    return out
+                name = "motion path"
+                suggested = "move"
+                desc = f"motion path {tgt_str}"
+            else:
+                name = cls
+                desc = f"{cls} {tgt_str}"
+            prefix = ""
+            if idx > 0:
+                prefix = f"[{item_trigger}" + (f" +{eff_delay:g}s" if eff_delay else "") + "] "
+            elif eff_delay:
+                prefix = f"[+{eff_delay:g}s] "
+            parts.append(prefix + desc)
+            step_items.append({
+                "trigger": item_trigger,
+                "class": cls,
+                "name": name,
+                "effect": suggested,
+                "targets": targets,
+                "delay": eff_delay,
+                "duration": dur,
+            })
+        if step_items:
+            steps.append({
+                "trigger": group_trigger,
+                "click": click if group_trigger == "click" else None,
+                "items": step_items,
+            })
+            lines.append(f"{when}: " + "; ".join(parts))
+    return steps, lines
+
+
+def _animations(root, spid_map: Dict[str, str], para_map: Dict[str, List[str]],
+                para_index_map: Optional[Dict[str, Dict[int, str]]] = None) -> List[str]:
+    return _parse_animations(root, spid_map, para_map, para_index_map)[1]
 
 
 def _transition(root) -> Optional[str]:

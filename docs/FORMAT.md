@@ -130,6 +130,7 @@ Put these on any element inside a slide:
 | Attribute | Meaning |
 |---|---|
 | `data-step="n"` | Hidden until the n-th `[click]`. Several elements may share a step. Needs a value. |
+| `data-after="id"` | Enters automatically right after element `#id` on the same slide finishes entering (+ this element's `data-delay`), inheriting its step/cue. Chains (`A → B → C`) resolve in order without manual delay math. Use instead of `data-step` or `[show]`. |
 | `data-enter="…"` | How it appears (default `fade`). |
 | `data-exit="…"` | How it leaves (default `fade`). |
 | `data-out="n"` | Leaves at the n-th `[click]`. |

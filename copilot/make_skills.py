@@ -5,7 +5,7 @@ leaving three free slots for a user's own brand, glossary or domain skills):
 
   - eumolpus-author.zip  Format reference (docs/FORMAT.md), voices, themes, example lesson, authoring workflow
   - eumolpus-motion.zip  Director's guide (docs/DIRECTION.md), choreography & SVG craft, split pattern modules, svg_helpers.py
-  - eumolpus-pptx.zip    Exact PowerPoint converter (pptx_to_lesson.py, pptximport/, direct.py, design.py)
+  - eumolpus-pptx.zip    Deck Direction Pack & PowerPoint/PDF engine (pptx_to_lesson.py, pdf_to_lesson.py, analyze.py, direct.py, design.py, pdfimport.py, pptximport/)
   - eumolpus-polish.zip  Studio round-trip patching (patch_lesson.py) & animation upgrade playbook
   - eumolpus-verify.zip  Eumolpus's own checker, review, motion profile, storyboard, browser preview & zip packager
 
@@ -34,6 +34,7 @@ UPLOAD = ROOT / "copilot" / "upload"
 SKILL_ORDER = ("eumolpus-author", "eumolpus-motion", "eumolpus-pptx", "eumolpus-polish", "eumolpus-verify")
 SHARED = ["__init__.py", "lesson.py", "narration.py", "check.py", "models.py", "normalize.py", "latex.py",  # standard library
           "review.py", "timeline.py", "tts.py", "page.py", "preview.py"]  # + numpy (review), Playwright (preview)
+DECK_SCRIPTS = ["pptx_to_lesson.py", "pdf_to_lesson.py", "direct.py", "design.py", "analyze.py", "pdfimport.py"]
 RUNTIME = {"runtime.js": "scripts/runtime/runtime.js", "preview.cjs": "scripts/runtime/preview.cjs",
            "runtime.css": "assets/runtime.css.txt"}  # scripts/ takes only scripts
 EXAMPLE = ROOT / "examples" / "forklift-safety"
@@ -144,8 +145,16 @@ def skill_files(skill: Path) -> dict[str, bytes]:
                 files[f"example/{rel.as_posix()}"] = p.read_bytes()
     elif name == "eumolpus-motion":
         files["references/DIRECTION.md"] = (ROOT / "docs" / "DIRECTION.md").read_bytes()
+    elif name == "eumolpus-pptx":
+        deck_root = ROOT / "eumolpus" / "deck"
+        for mod in DECK_SCRIPTS:
+            files[f"scripts/{mod}"] = (deck_root / mod).read_bytes()
+        for p in sorted((deck_root / "pptximport").glob("*.py")):
+            files[f"scripts/pptximport/{p.name}"] = p.read_bytes()
     elif name == "eumolpus-verify":
-        files["scripts/design.py"] = (SKILLS / "eumolpus-pptx" / "scripts" / "design.py").read_bytes()
+        deck_root = ROOT / "eumolpus" / "deck"
+        files["scripts/design.py"] = (deck_root / "design.py").read_bytes()
+        files["scripts/direct.py"] = (deck_root / "direct.py").read_bytes()
         for mod in SHARED:
             files[f"scripts/eumolpus/{mod}"] = (ROOT / "eumolpus" / mod).read_bytes()
         for src_name, target in RUNTIME.items():

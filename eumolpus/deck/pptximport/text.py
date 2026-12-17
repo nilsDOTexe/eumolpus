@@ -342,7 +342,9 @@ def _diff(d: Dict[str, str], base: Dict[str, str]) -> Dict[str, str]:
 
 def render_body(txbody, style: ListStyle, body: dict, tc: TextContext,
                 rect: Optional[Tuple[float, float, float, float]], pid: str, para_ids: List[str],
-                shape_rot: float = 0.0, text_rot_override: Optional[float] = None) -> str:
+                shape_rot: float = 0.0, text_rot_override: Optional[float] = None,
+                para_texts: Optional[Dict[str, str]] = None,
+                para_indices: Optional[Dict[int, str]] = None) -> str:
     """HTML for a text body inside a box (left, top, right, bottom px, relative to the shape).
 
     Without a box (rect None) only the paragraphs are returned, for a table cell that places them itself.
@@ -541,6 +543,11 @@ def render_body(txbody, style: ListStyle, body: dict, tc: TextContext,
         if text_runs:
             ident = f"{pid}-p{len(para_ids) + 1}"
             para_ids.append(ident)
+            if para_texts is not None:
+                p_plain = re.sub(r"\s+", " ", "".join(t for k, _, t, _ in runs if k == "r")).strip()
+                para_texts[ident] = p_plain
+            if para_indices is not None:
+                para_indices[n] = ident
         attrs = f' id="{ident}"' if ident else ""
         out.append(f'<p{attrs} style="{_style(pcss)}">{bullet}{"".join(body_html)}</p>')
     if flow:

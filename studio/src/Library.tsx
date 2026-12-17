@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, urls } from './api';
+import { ImportDeckDialog } from './DeckDialogs';
 import { useServerEvents } from './events';
 import { navigate } from './nav';
 import { SettingsDialog } from './Settings';
@@ -43,6 +44,7 @@ export function Library() {
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deckImport, setDeckImport] = useState<{ pptx?: File | null; pdf?: File | null; fonts?: File[] } | null>(null);
   const [settings, setSettings] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; lesson: LessonSummary } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<LessonSummary | null>(null);
@@ -114,8 +116,16 @@ export function Library() {
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
-        const f = e.dataTransfer.files[0];
-        if (f) importFile(f);
+        const files = Array.from(e.dataTransfer.files);
+        if (!files.length) return;
+        const pptx = files.find((f) => /\.pptx$/i.test(f.name)) ?? null;
+        const pdf = files.find((f) => /\.pdf$/i.test(f.name)) ?? null;
+        const fonts = files.filter((f) => /\.(ttf|otf|woff2?)$/i.test(f.name));
+        if (pptx || pdf) {
+          setDeckImport({ pptx, pdf, fonts });
+          return;
+        }
+        importFile(files[0]);
       }}>
       <header className="topbar">
         <div className="brand"><img src="/favicon.svg" className="brand-logo" width={30} height={30} alt="" />Eumolpus <span className="muted" style={{ fontWeight: 400 }}>Studio</span></div>
@@ -149,6 +159,7 @@ export function Library() {
               ) : <span className="kbd">/</span>}
             </label>
           )}
+          <Button icon="layers" disabled={busy} onClick={() => setDeckImport({})}>Import PPTX / PDF</Button>
           <Button variant="primary" icon="plus" disabled={busy} onClick={pick}>{busy ? 'Importing…' : 'Import lesson'}</Button>
           <input ref={input} type="file" accept=".html,.htm,.zip" hidden
             onChange={(e) => { const f = e.target.files?.[0]; if (f) importFile(f); e.target.value = ''; }} />
@@ -195,8 +206,8 @@ export function Library() {
               {!query && filter === 'all' && (
                 <button type="button" className="import-tile" onClick={pick}>
                   <span className="ico"><Icon name="upload" size={20} /></span>
-                  <b>{busy ? 'Importing…' : 'Drop a lesson here'}</b>
-                  <small>An <code>.html</code> file, or a <code>.zip</code> with its images. Kokoro starts speaking it right away.</small>
+                  <b>{busy ? 'Importing…' : 'Drop a lesson or deck here'}</b>
+                  <small>Drop <code>.html</code> / <code>.zip</code>, or drop PowerPoint <code>.pptx</code> + <code>.pdf</code> to build a Copilot Direction Pack.</small>
                 </button>
               )}
               {shown.map((l) => (
@@ -230,7 +241,7 @@ export function Library() {
           </>
         )}
       </main>
-      {dragging && <div className="drop-overlay"><Icon name="upload" size={40} /><span>Drop .html or .zip to import</span></div>}
+      {dragging && <div className="drop-overlay"><Icon name="upload" size={40} /><span>Drop .html, .zip, .pptx, or .pdf to import</span></div>}
       {menu && (
         <Popover x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <MenuItem onClick={() => { open(menu.lesson); setMenu(null); }}>Open editor</MenuItem>
@@ -245,6 +256,14 @@ export function Library() {
         <ConfirmModal title="Delete lesson" danger confirmLabel="Delete lesson"
           message={<>Delete <strong>{confirmDelete.title}</strong> and all of its rendered videos? This cannot be undone.</>}
           onConfirm={() => remove(confirmDelete)} onCancel={() => setConfirmDelete(null)} />
+      )}
+      {deckImport && (
+        <ImportDeckDialog
+          initialPptx={deckImport.pptx ?? null}
+          initialPdf={deckImport.pdf ?? null}
+          initialFonts={deckImport.fonts ?? []}
+          onClose={() => setDeckImport(null)}
+        />
       )}
       {settings && <SettingsDialog onClose={() => setSettings(false)} />}
     </div>

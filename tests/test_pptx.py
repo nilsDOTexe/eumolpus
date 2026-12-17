@@ -15,11 +15,13 @@ from pathlib import Path
 import pytest
 from conftest import ROOT
 
-SCRIPTS = ROOT / "copilot" / "skills" / "eumolpus-pptx" / "scripts"
+SCRIPTS = ROOT / "eumolpus" / "deck"
 sys.path.insert(0, str(SCRIPTS))
 
+import analyze  # noqa: E402
 import design  # noqa: E402
 import direct  # noqa: E402
+import pdfimport  # noqa: E402
 from pptximport import chart, fonts, geometry, text  # noqa: E402
 from pptximport.convert import convert  # noqa: E402
 from pptximport.ooxml import A, PptxError  # noqa: E402
@@ -566,3 +568,230 @@ def test_compare_puts_each_slide_next_to_its_reference(converted, tmp_path, chro
     assert [m.slide for m in matches] == [1, 2, 3, 4, 5]
     assert matches[0].differs < 0.01 and matches[1].differs > 0.5
     assert (tmp_path / "cmp" / "compare.png").is_file() and matches[0].sheet.is_file()
+
+
+# --- upgraded animations, clustering, DAG ordering, Named Beats, ORDER OK & PDF hybrid -----------------------
+
+def test_pptx_animations_with_after_empty_para_and_chart_series(tmp_path):
+    """_animations() preserves click/with/after triggers, empty-paragraph pRg indices, and oleChartEl builds."""
+    E = 6350
+    slide = f'''<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <p:cSld><p:spTree>
+        <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr/>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="10" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{100*E}" y="{100*E}"/><a:ext cx="{400*E}" cy="{200*E}"/></a:xfrm>
+            <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="DCE6F1"/></a:solidFill></p:spPr>
+          <p:txBody><a:bodyPr/>
+            <a:p><a:r><a:t>First bullet</a:t></a:r></a:p>
+            <a:p><a:endParaRPr/></a:p>
+            <a:p><a:r><a:t>Second bullet after blank line</a:t></a:r></a:p>
+          </p:txBody>
+        </p:sp>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="11" name="Note"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{600*E}" y="{100*E}"/><a:ext cx="{300*E}" cy="{120*E}"/></a:xfrm>
+            <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="E2EFDA"/></a:solidFill></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Follows automatically</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+      </p:spTree></p:cSld>
+      <p:timing><p:tnLst><p:par><p:cTn id="1" nodeType="tmRoot"><p:childTnLst>
+        <p:seq><p:cTn id="2" nodeType="mainSeq"><p:childTnLst>
+          <p:par><p:cTn id="3"><p:childTnLst>
+            <p:par><p:cTn id="4"><p:childTnLst>
+              <p:par><p:cTn id="5" presetID="10" presetClass="entr" nodeType="clickEffect">
+                <p:childTnLst><p:set><p:cBhvr><p:tgtEl><p:spTgt spid="10">
+                  <p:txEl><p:pRg st="2" end="2"/></p:txEl>
+                </p:spTgt></p:tgtEl></p:cBhvr></p:set></p:childTnLst>
+              </p:cTn></p:par>
+              <p:par><p:cTn id="6" presetID="2" presetClass="entr" nodeType="afterEffect">
+                <p:stCondLst><p:cond delay="400"/></p:stCondLst>
+                <p:childTnLst><p:set><p:cBhvr><p:tgtEl><p:spTgt spid="11"/></p:tgtEl></p:cBhvr></p:set></p:childTnLst>
+              </p:cTn></p:par>
+            </p:childTnLst></p:cTn></p:par>
+          </p:childTnLst></p:cTn></p:par>
+        </p:childTnLst></p:cTn></p:seq>
+      </p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>
+    </p:sld>'''
+    deck = _mini_pptx(tmp_path / "anims.pptx", slide)
+    res = convert(deck, tmp_path / "out")
+    sl = res.slides[0]
+    assert len(sl.anim_steps) == 1
+    items = sl.anim_steps[0]["items"]
+    assert len(items) == 2
+    # pRg st=2 maps to the 3rd OOXML paragraph (after empty paragraph at index 1) -> -p2 (not shifted!)
+    assert items[0]["targets"] == ["s1-card-p2"] and items[0]["trigger"] == "click"
+    assert items[1]["targets"] == ["s1-note"] and items[1]["trigger"] == "after" and items[1]["delay"] == pytest.approx(0.4)
+
+
+def test_clustering_dag_order_named_beats_chains_and_order_validation(tmp_path):
+    """Spatial clustering merges ungrouped cards, DAG sorts right-to-left connectors, and validate_order catches bugs."""
+    E = 6350
+    # Deliberately place Card A on the RIGHT and Card B on the LEFT connected A -> B so connector DAG overrides X-order!
+    # Inside Card A, place an ungrouped icon + text box visually inside Card A's rectangle.
+    slide = f'''<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <p:cSld><p:spTree>
+        <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr/>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="2" name="Slide Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{80*E}" y="{40*E}"/><a:ext cx="{800*E}" cy="{90*E}"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Causal Flow</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="10" name="Card A Bg"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{1100*E}" y="{300*E}"/><a:ext cx="{500*E}" cy="{320*E}"/></a:xfrm>
+            <a:prstGeom prst="roundRect"/><a:solidFill><a:srgbClr val="DCE6F1"/></a:solidFill></p:spPr>
+        </p:sp>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="11" name="Card A Label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{1140*E}" y="{340*E}"/><a:ext cx="{420*E}" cy="{180*E}"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Step One Source</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="20" name="Card B"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{200*E}" y="{300*E}"/><a:ext cx="{500*E}" cy="{320*E}"/></a:xfrm>
+            <a:prstGeom prst="roundRect"/><a:solidFill><a:srgbClr val="E2EFDA"/></a:solidFill></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>Step Two Target</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+        <p:cxnSp>
+          <p:nvCxnSpPr><p:cNvPr id="30" name="Flow Arrow"/><p:cNvCxnSpPr><a:stCxn id="10" idx="1"/><a:endCxn id="20" idx="3"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr>
+          <p:spPr><a:xfrm><a:off x="{700*E}" y="{460*E}"/><a:ext cx="{400*E}" cy="0"/></a:xfrm>
+            <a:prstGeom prst="straightConnector1"/>
+            <a:ln w="25400"><a:solidFill><a:srgbClr val="2F5597"/></a:solidFill><a:tailEnd type="triangle"/></a:ln>
+          </p:spPr>
+        </p:cxnSp>
+      </p:spTree></p:cSld>
+    </p:sld>'''
+    deck = _mini_pptx(tmp_path / "causal.pptx", slide)
+    out_dir = tmp_path / "out"
+    res = convert(deck, out_dir)
+    pack = analyze.build_direction_pack(res, tmp_path / "pack")
+    brief = pack["brief"]
+    s1 = brief["slides"][0]
+
+    # Card A Bg and Card A Label must be grouped into the SAME cluster
+    card_a_cluster = next(c for c in s1["clusters"] if "s1-card-a-bg" in c["member_ids"])
+    assert "s1-card-a-label" in card_a_cluster["member_ids"]
+    card_b_cluster = next(c for c in s1["clusters"] if "s1-card-b" in c["member_ids"])
+    # Connector DAG puts Card A BEFORE Card B even though Card A is on the right!
+    order_ids = [c["id"] for c in s1["clusters"]]
+    assert order_ids.index(card_a_cluster["id"]) < order_ids.index(card_b_cluster["id"])
+    assert any(card_b_cluster["id"] in step.get("chain", []) and "s1-flow-arrow" in step.get("chain", [])
+               for step in s1["recommended_flow"])
+    assert (tmp_path / "pack" / "direction-pack.zip").is_file()
+    assert (tmp_path / "pack" / "lesson-skeleton.html").is_file()
+    assert (tmp_path / "pack" / "slides-annotated.png").is_file()
+
+    # Good Named-Beat + Cluster + Chain plan (canonical dict style) passes DESIGN KEPT, ORDER OK, and CHECK OK
+    good_plan = {
+        "lesson": {"data-fps": "60", "data-transition": "fade"},
+        "slides": {
+            "1": {
+                "beats": {
+                    "src": {"show": [card_a_cluster["id"]], "enter": "slide-up"},
+                    "flow": {"chain": ["s1-flow-arrow", card_b_cluster["id"]], "enter": "slide-up"},
+                },
+                "narration": f"Look at the flow. [beat:src] Source starts first, [mark {card_a_cluster['id']}] clearly. [beat:flow] Then it connects to target.",
+            }
+        },
+    }
+    html_src = res.html_path.read_text(encoding="utf-8")
+    directed, _ = direct.apply(html_src, good_plan, brief=brief)
+    assert design.verify(directed) == []
+    assert direct.validate_order(directed, brief) == []
+    assert 'data-after="s1-flow-arrow"' in directed
+    assert 'id="s1-flow-arrow"' in directed and 'data-enter="draw"' in directed
+    assert f"[mark {card_a_cluster['anchor_id']}]" in directed
+    assert "[beat:" not in directed
+    out_html = out_dir / "directed.html"
+    out_html.write_text(directed, encoding="utf-8")
+    assert check_file(out_html).ok
+
+    # Also verify list-style beats normalization works identically
+    list_plan = {
+        "slides": {
+            "1": {
+                "beats": [
+                    {"id": "src", "show": [card_a_cluster["id"]], "enter": "slide-up"},
+                    {"id": "flow", "chain": ["s1-flow-arrow", card_b_cluster["id"]], "enter": "slide-up"},
+                ],
+                "narration": "Flow. [beat:src] Source. [beat:flow] Target.",
+            }
+        }
+    }
+    list_directed, _ = direct.apply(html_src, list_plan, brief=brief)
+    assert design.verify(list_directed) == [] and direct.validate_order(list_directed, brief) == []
+
+    # Bad plan: orphan floating text (label on step 1, background rect on step 2) + connector before source!
+    bad_plan = {
+        "slides": {
+            "1": {
+                "elements": {
+                    "s1-card-a-label": {"data-step": 1, "data-enter": "fade"},
+                    "s1-flow-arrow": {"data-step": 1, "data-enter": "grow-right"},
+                    "s1-card-a-bg": {"data-step": 2, "data-enter": "fade"},
+                    "s1-card-b": {"data-step": 2, "data-enter": "fade"},
+                },
+                "narration": "[click] First. [click] Second.",
+            }
+        }
+    }
+    bad_html, _ = direct.apply(html_src, bad_plan, brief=brief)
+    issues = direct.validate_order(bad_html, brief)
+    assert any("s1-card-a-label" in i and "s1-card-a-bg" in i for i in issues), issues
+    assert any("s1-flow-arrow" in i and "before its source" in i for i in issues), issues
+    assert any("s1-flow-arrow" in i and "draw" in i for i in issues), issues
+
+
+def test_pdf_guided_cinema_and_hybrid_fallback(tmp_path):
+    """PDF Guided Cinema builds valid lessons from slide PNG zips, and hybrid fallback upgrades degraded slides."""
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    # Build a 2-page PNG zip acting as a rendered PDF reference
+    ref_zip = tmp_path / "slides.zip"
+    with zipfile.ZipFile(ref_zip, "w") as z:
+        for i, col in enumerate(("#eef4fb", "#fdf3e7"), 1):
+            p = tmp_path / f"slide-{i:02d}.png"
+            Image.new("RGB", (960, 540), col).save(p)
+            z.write(p, f"slide-{i:02d}.png")
+
+    pdf_out = tmp_path / "pdf_lesson"
+    pdf_res = pdfimport.convert_pdf(ref_zip, pdf_out)
+    assert len(pdf_res.slides) == 2 and pdf_res.source_kind == "pdf"
+    pdf_html = pdf_res.html_path.read_text(encoding="utf-8")
+    assert design.verify(pdf_html) == []
+    assert check_file(pdf_res.html_path).ok
+
+    # Hybrid fallback: create a 1-slide PPTX with a degradation warning (e.g., EMF) and upgrade via ref image
+    E = 6350
+    slide = f'''<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <p:cSld><p:spTree>
+        <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr/>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="{80*E}" y="{40*E}"/><a:ext cx="{600*E}" cy="{90*E}"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+          <p:txBody><a:bodyPr/><a:p><a:r><a:t>SmartArt Slide</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+      </p:spTree></p:cSld>
+    </p:sld>'''
+    deck = _mini_pptx(tmp_path / "degraded.pptx", slide)
+    hyb_out = tmp_path / "hyb"
+    hyb_res = convert(deck, hyb_out)
+    hyb_res.slides[0].slide_warnings.append("a SmartArt diagram had no saved drawing.")
+    one_zip = tmp_path / "one.zip"
+    with zipfile.ZipFile(one_zip, "w") as z:
+        z.write(tmp_path / "slide-01.png", "slide-01.png")
+    ref_imgs, fallbacks = pdfimport.hybrid_upgrade_pptx(hyb_res, one_zip, hyb_out, auto_fallback=True)
+    assert len(ref_imgs) == 1 and fallbacks == [1]
+    assert hyb_res.slides[0].source == "pdf-hybrid"
+    upgraded_html = hyb_res.html_path.read_text(encoding="utf-8")
+    assert "pdf-fallback-s01.png" in upgraded_html
+    assert design.verify(upgraded_html) == []
+    assert check_file(hyb_res.html_path).ok

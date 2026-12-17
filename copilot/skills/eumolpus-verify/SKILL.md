@@ -13,7 +13,8 @@ Find this skill's folder: the folder containing this `SKILL.md` (if needed, sear
 
 | File | Purpose |
 |---|---|
-| `scripts/check_lesson.py` | Runs validation, design guard (for PPTX), pacing review, motion craft profile, storyboard, browser preview, PDF comparison, and `--zip` packaging |
+| `scripts/check_lesson.py` | Runs validation, design guard (`DESIGN KEPT`), reveal-order guard (`ORDER OK`), pacing review, motion craft profile, storyboard, browser preview, PDF comparison, and `--zip` packaging |
+| `scripts/design.py` + `scripts/direct.py` | Design fingerprint verifier and element reveal-order validator (`validate_order`) |
 | `scripts/eumolpus/` | Eumolpus's own parser, checker, timing estimator, review, and preview engine |
 | `scripts/runtime/` + `assets/runtime.css.txt` | Eumolpus's deterministic browser runtime used for `--preview` and `--reference` |
 
@@ -27,7 +28,15 @@ r = subprocess.run([sys.executable, f"{verify_skill}/scripts/check_lesson.py", "
 print(r.stdout, r.stderr)
 ```
 
-For a converted PowerPoint deck where the user also attached a PDF export or PNG slides, add `"--reference", "deck.pdf"`.
+For a **Studio Direction Pack** skeleton (`directed-skeleton.html` compiled from `pack/lesson-skeleton.html` + `plan.json`), run with `--skeleton` and `--brief`:
+```python
+r = subprocess.run([sys.executable, f"{verify_skill}/scripts/check_lesson.py", "directed-skeleton.html",
+                    "--skeleton", "--brief", "pack/deck-brief.json", "--storyboard"], capture_output=True, text=True)
+print(r.stdout, r.stderr)
+```
+*(`--skeleton` checks HTML, cues, `data-after` chains, `DESIGN KEPT`, `ORDER OK`, pacing review, and storyboard without failing on local `media/` files that stay inside Eumolpus Studio.)*
+
+For a standalone converted PowerPoint deck where the user also attached a PDF export or PNG slides, add `"--brief", "lesson/direction-pack/deck-brief.json"` and `"--reference", "deck.pdf"`.
 
 ## Step 2: Read every section of the output and iterate
 
@@ -36,7 +45,7 @@ For a converted PowerPoint deck where the user also attached a PDF export or PNG
 1. **Structural & Cue Check (`CHECK OK` / `CHECK FAILED`):**
    - Fix **every** `ERROR` and re-run until `CHECK OK` prints.
    - Fix every `WARNING` unless there is a clear, deliberate reason (e.g., an intentional silent pause slide).
-   - For converted PowerPoint decks, confirm **`DESIGN KEPT`**. If `DESIGN CHANGED` appears, re-convert with `eumolpus-pptx` and re-apply `plan.json` via `direct.py` (use `--accept-design` only when the user explicitly asked for a design change).
+   - For converted PowerPoint/PDF decks, confirm **`DESIGN KEPT`** and **`ORDER OK`** (when `--brief deck-brief.json` is passed). If `ORDER WARNING` appears (orphan floating text before its card, or a connector firing before its source/after its target), fix the beat/cluster order in `plan.json` and re-run `direct.py`. If `DESIGN CHANGED` appears, re-apply `plan.json` onto a clean `lesson-skeleton.html` / conversion via `direct.py` (use `--accept-design` only when the user explicitly asked for a design change).
 2. **Director's Review (`REVIEW OK` or `TIP` lines):**
    - Flags dead air (`>= 12 s` static), late first change (`>= 7 s`), crowded `[click]`s (`< 1 s`), animations still running at the next step, busy slides (`> 3` motion families), too many steps (`> 6`), long slides (`> 75 s` or `> 150` words), bullet-list fatigue, missing transitions, excessive marks/emphasis, or missing pointing.
    - Fix every tip you cannot clearly justify.

@@ -168,6 +168,9 @@ export interface Meta {
   created: number;
   updated: number;
   filename: string;
+  sourceKind?: string;
+  pdfAttached?: boolean;
+  fallbackSlides?: number[];
 }
 
 export interface RenderInfo {
@@ -202,6 +205,7 @@ export interface LessonState {
   transition: string | null;
   transitionDuration: string | null;
   hasFiles: boolean;
+  hasDirectionPack?: boolean;
   /** Version of the slide pictures (null until they exist). */
   slideThumbs: number | null;
   label?: string;
@@ -244,6 +248,45 @@ export interface UploadDiff {
     }[];
     files: { path: string; change: string }[];
   };
+  summary?: string[];
+  designKept?: boolean;
+  orderIssues?: string[];
+  checkIssues?: Issue[];
+}
+
+export interface DeckImportResult {
+  id: string;
+  title: string;
+  slides: number;
+  sourceKind: string;
+  pdfAttached: boolean;
+  fallbackSlides: number[];
+  warnings: string[];
+  fonts: string[];
+  hasOverview: boolean;
+}
+
+export interface DirectionPackSlide {
+  number: number;
+  title: string;
+  source: string;
+  clusters: number;
+  connections: number;
+  hasAnimations: boolean;
+  comments: number;
+}
+
+export interface DirectionPackInfo {
+  available: boolean;
+  sourceKind?: string;
+  pdfAttached?: boolean;
+  fallbackSlides?: number[];
+  fonts?: string[];
+  warnings?: string[];
+  themeColors?: Record<string, string>;
+  slides?: DirectionPackSlide[];
+  hasOverview?: boolean;
+  prompt?: string;
 }
 
 export interface CssAnimation {
@@ -279,7 +322,7 @@ export type EditCommand =
   | { op: 'removePassage'; slide: number; passage: number }
   | { op: 'setSlideAttr'; slide: number; name: 'lead-in' | 'tail' | 'voice' | 'speed' | 'transition' | 'transition-duration' | 'skip'; value: string | number | null }
   | { op: 'setLessonAttr'; name: 'voice' | 'speed' | 'transition' | 'transition-duration' | 'fps'; value: string | number | null }
-  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step' | 'mark' | 'mark-color' | 'ambient' | 'morph-id'; value: string | number | null }
+  | { op: 'setElementAttr'; key: number; name: 'duration' | 'delay' | 'enter' | 'exit' | 'out' | 'step' | 'after' | 'mark' | 'mark-color' | 'ambient' | 'morph-id'; value: string | number | null }
   | { op: 'setElementText'; key: number; text: string }
   | { op: 'moveSlide'; from: number; to: number }
   | { op: 'duplicateSlide'; slide: number }

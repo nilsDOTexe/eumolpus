@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-ANIM_ATTRS = ("data-step", "data-out", "data-enter", "data-exit", "data-duration", "data-delay", "data-each")
+ANIM_ATTRS = ("data-step", "data-out", "data-enter", "data-exit", "data-duration", "data-delay", "data-each",
+              "data-after")
 DEFAULT_SIZE = (1920, 1080)
 HIDE_RE = re.compile(r"(?<![\w-])display\s*:\s*none", re.I)
 INVISIBLE_RE = re.compile(r"(?<![\w-])visibility\s*:\s*hidden", re.I)

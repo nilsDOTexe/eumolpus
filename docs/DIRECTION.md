@@ -110,9 +110,7 @@ Find the row for each slide's content; the pattern number is the slide in `patte
 | `words-highlight` | like `words`, newest word lit | A rule or warning | Next to another word effect |
 | `appear` | an instant switch | A screen or display changing state | Normal content (it looks like a glitch) |
 
-`data-delay` staggers elements of one step by hand; `data-stagger` on a parent brings its children in one after
-another (`data-each` names their effect, `data-stagger-of` picks which descendants, `data-stagger-from="last"`
-or `"center"` changes the order, `data-stagger-max` lets a long group take more than 1.5 s).
+`data-after="id"` chains an element to enter right after `#id` finishes (no manual `data-delay` math: Box A → Connector `data-after="box-a"` → Box B `data-after="conn-1"`); `data-delay` adds an optional gap; `data-stagger` on a parent brings its children in one after another (`data-each` names their effect, `data-stagger-of` picks which descendants, `data-stagger-from="last"` or `"center"` changes the order, `data-stagger-max` lets a long group take more than 1.5 s).
 
 ### Changes in place (the element stays visible)
 

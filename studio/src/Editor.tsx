@@ -4,6 +4,7 @@ import { Clock, PLAYBACK_RATES, useClock } from './clock';
 import { useServerEvents, type Speaking } from './events';
 import { navigate } from './nav';
 import { CheckPanel, HistoryPanel, Inspector, NarrationPanel, PronunciationDialog, RendersPanel, UploadDialog } from './Panels';
+import { DirectionPackDialog } from './DeckDialogs';
 import { ExportDialog } from './ExportDialog';
 import { Preview } from './Preview';
 import { ReviewModal, loadReviewNotes, saveReviewNotes } from './ReviewModal';
@@ -64,6 +65,7 @@ export function Editor({ id }: { id: string }) {
   const [upload, setUpload] = useState<UploadDiff | null>(null);
   const [say, setSay] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [packOpen, setPackOpen] = useState(() => new URLSearchParams(window.location.search).get('pack') === '1');
   const [reviewOpen, setReviewOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -200,6 +202,12 @@ export function Editor({ id }: { id: string }) {
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setNotFound(true);
       else toast((e as Error).message, 'error');
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('pack') === '1') {
+      window.history.replaceState(null, '', window.location.pathname);
     }
   }, [id]);
 
@@ -442,8 +450,8 @@ export function Editor({ id }: { id: string }) {
         e.preventDefault();
         setDraggingFile(false);
         const f = e.dataTransfer.files[0];
-        if (f && /\.(html?|zip)$/i.test(f.name)) chooseUpload(f);
-        else if (f) toast('Drop an .html lesson file or a .zip package.', 'error');
+        if (f && /\.(html?|zip|json)$/i.test(f.name)) chooseUpload(f);
+        else if (f) toast('Drop an .html lesson, a .zip package, or a Copilot plan.json.', 'error');
       }}>
       <header className="topbar">
         <div className="tb-left">
@@ -477,12 +485,17 @@ export function Editor({ id }: { id: string }) {
           <Button icon="redo" variant="ghost" tip="Redo · Ctrl Shift Z" disabled={!state.history.redo || busy} onClick={() => step(1)} />
           <ThemeButton />
           <span className="vsep" />
+          {state.hasDirectionPack && (
+            <Button icon="layers" tip="Download Direction Pack for Copilot or apply plan.json" onClick={() => setPackOpen(true)}>
+              Copilot Pack
+            </Button>
+          )}
           <Button icon="play" tip="Full-screen review with timestamped notes for Copilot" disabled={!tl} onClick={() => setReviewOpen(true)}>
             Review{reviewNotes.filter((n) => !n.done).length > 0 && <span className="badge warn">{reviewNotes.filter((n) => !n.done).length}</span>}
           </Button>
           <Button icon="download" tip="The lesson with your edits, and a message for Copilot" onClick={() => setExporting(true)}>Export</Button>
-          <Button icon="upload" tip="Upload a new version from Copilot" onClick={() => fileInput.current?.click()}>Upload</Button>
-          <input ref={fileInput} type="file" accept=".html,.htm,.zip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f); e.target.value = ''; }} />
+          <Button icon="upload" tip="Upload a new HTML, zip, or Copilot plan.json" onClick={() => fileInput.current?.click()}>Upload</Button>
+          <input ref={fileInput} type="file" accept=".html,.htm,.zip,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) chooseUpload(f); e.target.value = ''; }} />
           <Button icon="film" variant="primary" className="tip-left" tip={errors ? 'Fix the errors in Check first' : 'Make the video'} onClick={() => setTab('renders')} disabled={!tl}>
             {renderJob ? (renderJob.message === 'Cancelling…' ? 'Cancelling…' : `Rendering ${Math.round(renderJob.progress * 100)}%`) : 'Render'}
           </Button>
@@ -602,8 +615,9 @@ export function Editor({ id }: { id: string }) {
           {state.issues.filter((i) => i.level === 'error').length > 0 && <div style={{ width: 'min(520px, 100%)' }}><CheckPanel issues={state.issues} layout={[]} tl={null} onGo={() => null} /></div>}
         </div>
       )}
-      {draggingFile && <div className="drop-overlay"><Icon name="upload" size={40} /><span>Drop .html or .zip to upload a new version</span></div>}
+      {draggingFile && <div className="drop-overlay"><Icon name="upload" size={40} /><span>Drop .html, .zip, or plan.json to upload a new version</span></div>}
       {upload && <UploadDialog lessonId={id} upload={upload} onClose={() => setUpload(null)} onApplied={(s) => { setDrafts({}); setState(s); setNarrateJob(anchorJob(s.narrating)); setVersion((v) => v + 1); }} />}
+      {packOpen && <DirectionPackDialog id={id} onClose={() => setPackOpen(false)} onStaged={(diff) => setUpload(diff)} />}
       {exporting && <ExportDialog id={id} state={state} layout={report.layout} notes={reviewNotes} onClose={() => setExporting(false)} />}
       {reviewOpen && tl && (
         <ReviewModal lessonId={id} version={tl.inputs} tl={tl} clock={clock}

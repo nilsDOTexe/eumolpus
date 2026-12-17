@@ -13,20 +13,21 @@ import json
 import re
 import os
 import shutil
+import tempfile
 import threading
 import time
 import wave
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from .. import __version__, models
-from ..check import check, timing_issues
+from ..check import check, check_source, timing_issues
 from ..edit import EditError, apply
 from ..lesson import LessonError
 from ..page import build_page, csp, new_nonce, runtime_file
@@ -47,7 +48,7 @@ from ..terms import describe, find_terms, unreviewed
 from ..timeline import apply_lexicon
 from ..tts import Engine, FakeEngine
 from .jobs import EventBus, JobContext, JobManager
-from .library import Library, LibraryError, UserSettings, read_upload
+from .library import Library, LibraryError, Package, UserSettings, read_upload
 
 STATIC = Path(__file__).with_name("static")
 HEIGHTS = {720: "720p", 1080: "1080p", 2160: "4K"}
@@ -201,6 +202,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
                            "message": f"{len(open_terms)} acronym(s) without a pronunciation decision: {names}. "
                                       "Check how Kokoro says them in the Words tab."})
         live_narrate = _active_narrating(lesson_id)
+        pack_dir = p.state / "direction-pack"
         return {
             "meta": lib.meta(lesson_id), "issues": issues, "timeline": tl,
             "staleTimeline": p.last_timeline() if tl is None and live_narrate is not None else None,
@@ -212,6 +214,7 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
             "slideThumbs": slide_thumbs(lesson_id, p, tl, source=source),
             "hasFiles": bool(referenced_files(p.folder, lesson)),
             "transitionDuration": lesson.setting(None, "transition-duration"),
+            "hasDirectionPack": (pack_dir / "deck-brief.json").is_file(),
         }
 
     def thumbs_manifest(p) -> dict:
@@ -544,6 +547,298 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
         changed(lesson_id)
         return {"id": lesson_id}
 
+    @app.post("/api/lessons/import-deck")
+    async def import_deck(
+        pptx: Optional[UploadFile] = File(None),
+        pdf: Optional[UploadFile] = File(None),
+        fonts: List[UploadFile] = File(default=[]),
+        mode: str = Form("hybrid"),
+    ):
+        """Import a PowerPoint (.pptx), PDF (.pdf), or PPTX+PDF pair and build the Studio Direction Pack."""
+        from ..deck import (
+            PdfError,
+            PptxError,
+            build_direction_pack,
+            convert_pdf,
+            convert_pptx,
+            hybrid_upgrade_pptx,
+        )
+        from ..preview import PreviewUnavailable, preview as render_preview
+        from ..review import estimate
+
+        if pptx is None and pdf is None:
+            raise HTTPException(400, "Attach at least a PowerPoint (.pptx) or PDF (.pdf) file.")
+        if mode not in ("hybrid", "exact-ooxml", "pdf-cinema"):
+            raise HTTPException(400, "mode must be 'hybrid', 'exact-ooxml', or 'pdf-cinema'.")
+        if pptx is not None:
+            ext = Path(pptx.filename or "").suffix.lower()
+            if ext in (".ppt", ".pps", ".key", ".odp"):
+                raise HTTPException(400, f"{pptx.filename} is not a .pptx file. Save it as .pptx in PowerPoint first.")
+            if ext != ".pptx":
+                raise HTTPException(400, "PowerPoint upload must be a .pptx file.")
+        if pdf is not None:
+            ext = Path(pdf.filename or "").suffix.lower()
+            if ext not in (".pdf", ".zip"):
+                raise HTTPException(400, "PDF upload must be a .pdf file (or a .zip of slide PNGs).")
+
+        def _run_import() -> dict:
+            with tempfile.TemporaryDirectory(prefix="eumolpus-deck-") as tmp:
+                tdir = Path(tmp)
+                out_dir = tdir / "converted"
+                pptx_path = None
+                pdf_path = None
+                fonts_dir = None
+
+                if pptx is not None:
+                    pptx_path = tdir / (Path(pptx.filename or "deck.pptx").name or "deck.pptx")
+                    with open(pptx_path, "wb") as f:
+                        shutil.copyfileobj(pptx.file, f)
+                if pdf is not None:
+                    pdf_path = tdir / (Path(pdf.filename or "deck.pdf").name or "deck.pdf")
+                    with open(pdf_path, "wb") as f:
+                        shutil.copyfileobj(pdf.file, f)
+                if fonts:
+                    fonts_dir = tdir / "fonts"
+                    fonts_dir.mkdir(parents=True, exist_ok=True)
+                    for ff in fonts:
+                        fname = Path(ff.filename or "").name
+                        if fname and Path(fname).suffix.lower() in (".ttf", ".otf", ".woff", ".woff2"):
+                            with open(fonts_dir / fname, "wb") as out_f:
+                                shutil.copyfileobj(ff.file, out_f)
+
+                fallback_slides: List[int] = []
+                base_images: dict[int, Path] = {}
+                pdf_attached = False
+
+                if mode == "pdf-cinema" or (pptx_path is None and pdf_path is not None):
+                    if pdf_path is None:
+                        raise HTTPException(400, "PDF file is required for pdf-cinema mode.")
+                    res = convert_pdf(pdf_path, out_dir)
+                    pdf_attached = True
+                    for s in res.slides:
+                        p_img = out_dir / "media" / f"pdf-slide-{s.number:02d}.png"
+                        if p_img.is_file():
+                            base_images[s.number] = p_img
+                else:
+                    assert pptx_path is not None
+                    res = convert_pptx(pptx_path, out_dir, fonts_dir)
+                    if pdf_path is not None:
+                        try:
+                            ref_imgs, fallback_slides = hybrid_upgrade_pptx(
+                                res, pdf_path, out_dir, auto_fallback=(mode == "hybrid")
+                            )
+                            base_images = {i: p for i, p in enumerate(ref_imgs, 1)}
+                            pdf_attached = True
+                        except PdfError as e:
+                            res.warnings.append(f"Attached PDF could not be rasterized ({e}); using OOXML slides.")
+
+                # Package converted HTML + media/ into a Studio Library lesson
+                html_src = res.html_path.read_text(encoding="utf-8")
+                files: dict[str, bytes] = {}
+                media_root = out_dir / "media"
+                if media_root.is_dir():
+                    for mf in sorted(media_root.rglob("*")):
+                        if mf.is_file():
+                            files[mf.relative_to(out_dir).as_posix()] = mf.read_bytes()
+                src_name = (pptx_path or pdf_path).stem if (pptx_path or pdf_path) else "deck"
+                pkg = Package(f"{src_name}.html", html_src, files)
+                lesson_id = lib.create(pkg)
+                proj = lib.project(lesson_id)
+
+                # When no PDF renders are present, try real Chromium frames for crisp annotated maps
+                if not base_images:
+                    try:
+                        l_obj = proj.lesson()
+                        est_tl = estimate(l_obj)
+                        pv_dir = tdir / "pv"
+                        pv = render_preview(l_obj, est_tl, proj.folder, pv_dir, width=960, per_slide=1, keep_frames=True)
+                        for sh in pv.shots:
+                            if sh.path.is_file():
+                                base_images[sh.slide] = sh.path
+                    except (PreviewUnavailable, Exception):
+                        pass
+
+                # Build Direction Pack directly inside the lesson's .eumolpus/direction-pack folder
+                pack_dir = proj.state / "direction-pack"
+                shutil.rmtree(pack_dir, ignore_errors=True)
+                # Point res.html_path to the live lesson HTML so lesson-skeleton.html matches byte-for-byte
+                res.html_path = proj.folder / "lesson.html"
+                title = lib.meta(lesson_id).get("title") or src_name
+                pack = build_direction_pack(
+                    res, pack_dir, base_images=base_images, fallback_slides=fallback_slides,
+                    pdf_attached=pdf_attached, lesson_title=title,
+                )
+                lib.touch(
+                    lesson_id,
+                    sourceKind=res.source_kind,
+                    pdfAttached=pdf_attached,
+                    fallbackSlides=fallback_slides,
+                    deckWarnings=res.warnings,
+                    deckFonts=res.fonts,
+                    hasDirectionPack=True,
+                )
+                return {
+                    "id": lesson_id,
+                    "title": title,
+                    "slides": len(res.slides),
+                    "sourceKind": res.source_kind,
+                    "pdfAttached": pdf_attached,
+                    "fallbackSlides": fallback_slides,
+                    "warnings": res.warnings,
+                    "fonts": res.fonts,
+                    "hasOverview": bool(pack.get("overview_path")),
+                }
+
+        try:
+            info = await run_in_threadpool(_run_import)
+        except (PptxError, PdfError, LibraryError, LessonError) as e:
+            fail(e)
+        jobs.submit("narrate", info["id"])
+        changed(info["id"])
+        return info
+
+    @app.get("/api/lessons/{lesson_id}/direction-pack")
+    def get_direction_pack(lesson_id: str):
+        p = project(lesson_id)
+        pack_dir = p.state / "direction-pack"
+        brief_path = pack_dir / "deck-brief.json"
+        if not brief_path.is_file():
+            return {"available": False}
+        brief = json.loads(brief_path.read_text(encoding="utf-8"))
+        prompt_path = pack_dir / "copilot-prompt.txt"
+        prompt = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
+        slides_summary = [
+            {
+                "number": s["number"],
+                "title": s["title"],
+                "source": s.get("source", "pptx"),
+                "clusters": len(s.get("clusters", [])),
+                "connections": len(s.get("connections", [])),
+                "hasAnimations": bool(s.get("anim_steps")),
+                "comments": len(s.get("comments", [])),
+            }
+            for s in brief.get("slides", [])
+        ]
+        return {
+            "available": True,
+            "sourceKind": brief.get("source_kind", "pptx"),
+            "pdfAttached": bool(brief.get("pdf_attached")),
+            "fallbackSlides": brief.get("pdf_fallback_slides", []),
+            "fonts": brief.get("fonts", []),
+            "warnings": brief.get("warnings", []),
+            "themeColors": brief.get("theme_colors", {}),
+            "slides": slides_summary,
+            "hasOverview": (pack_dir / "slides-annotated.png").is_file(),
+            "prompt": prompt,
+        }
+
+    @app.get("/api/lessons/{lesson_id}/direction-pack/download")
+    def download_direction_pack(lesson_id: str, file: str = "zip", slide: Optional[int] = None):
+        p = project(lesson_id)
+        pack_dir = p.state / "direction-pack"
+        if not pack_dir.is_dir():
+            raise HTTPException(404, "No Direction Pack available for this lesson.")
+        if slide is not None:
+            mp = pack_dir / "maps" / f"slide-{int(slide):02d}.png"
+            if not mp.is_file():
+                raise HTTPException(404, f"No annotated map for slide {slide}.")
+            return FileResponse(mp, media_type="image/png", headers={"Cache-Control": "no-cache"})
+        mapping = {
+            "zip": (pack_dir / "direction-pack.zip", "application/zip", f"{lesson_id}-direction-pack.zip", True),
+            "brief": (pack_dir / "deck-brief.json", "application/json", "deck-brief.json", True),
+            "map": (pack_dir / "slides-annotated.png", "image/png", "slides-annotated.png", False),
+            "starter": (pack_dir / "starter-plan.json", "application/json", "starter-plan.json", True),
+            "prompt": (pack_dir / "copilot-prompt.txt", "text/plain; charset=utf-8", "copilot-prompt.txt", True),
+            "skeleton": (pack_dir / "lesson-skeleton.html", "text/html; charset=utf-8", "lesson-skeleton.html", True),
+        }
+        entry = mapping.get(file)
+        if entry is None:
+            raise HTTPException(400, "Unknown Direction Pack file.")
+        path, media_type, fname, as_attach = entry
+        if not path.is_file():
+            raise HTTPException(404, f"{fname} is not available for this lesson.")
+        headers = {"Cache-Control": "no-cache"}
+        if as_attach:
+            headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+        return FileResponse(path, media_type=media_type, headers=headers)
+
+    @app.post("/api/lessons/{lesson_id}/apply-plan")
+    async def apply_direction_plan(lesson_id: str, request: Request):
+        """Compile a Copilot beat/cluster plan.json onto this lesson, validate DESIGN KEPT + ORDER OK, and stage or apply."""
+        from ..deck import PlanError, apply as apply_plan, validate_order, verify as verify_design
+
+        p = project(lesson_id)
+        d = await body(request)
+        raw_plan = d.get("plan")
+        if isinstance(raw_plan, str):
+            try:
+                plan = json.loads(raw_plan)
+            except json.JSONDecodeError as e:
+                raise HTTPException(400, f"Invalid JSON in plan: {e}") from None
+        elif isinstance(raw_plan, dict):
+            plan = raw_plan
+        elif isinstance(d, dict) and ("slides" in d or "lesson" in d):
+            plan = {k: v for k, v in d.items() if k in ("lesson", "slides")}
+        else:
+            raise HTTPException(400, "Provide a valid plan.json object under 'plan'.")
+
+        stage_only = bool(d.get("stage", True))
+        brief_path = p.state / "direction-pack" / "deck-brief.json"
+        brief = json.loads(brief_path.read_text(encoding="utf-8")) if brief_path.is_file() else None
+
+        def _compile():
+            src = p.source()
+            before = verify_design(src)
+            out, summary = apply_plan(src, plan, brief=brief)
+            after = verify_design(out)
+            if after and not before:
+                raise PlanError(f"This plan would alter the converted design ({', '.join(after)}).")
+            order_issues = validate_order(out, brief)
+            chk = check_source(out, p.folder)
+            return out, summary, (not after), order_issues, chk.to_json()
+
+        try:
+            out, summary, design_kept, order_issues, check_issues = await run_in_threadpool(_compile)
+        except (PlanError, LessonError) as e:
+            fail(e)
+
+        if stage_only:
+            try:
+                staged = await run_in_threadpool(lib.stage_upload, lesson_id, Package("plan.json", out, {}))
+            except (LibraryError, LessonError) as e:
+                fail(e)
+            return {
+                **staged,
+                "summary": summary,
+                "designKept": design_kept,
+                "orderIssues": order_issues,
+                "checkIssues": check_issues,
+            }
+
+        # Direct apply with history & Kokoro re-narration
+        def _apply_direct():
+            with p.lock:
+                old = p.source()
+                p.save_source(out)
+                try:
+                    with speaking_session(lesson_id) as report:
+                        narrate_or_422(p, report)
+                except BaseException:
+                    p.save_source(old)
+                    raise
+                lib.history(lesson_id).record(out, "Applied Copilot direction plan", "edit")
+            lib.touch(lesson_id)
+
+        await run_in_threadpool(_apply_direct)
+        changed(lesson_id)
+        return {
+            "state": lesson_state(lesson_id),
+            "summary": summary,
+            "designKept": design_kept,
+            "orderIssues": order_issues,
+            "checkIssues": check_issues,
+        }
+
     @app.get("/api/lessons/{lesson_id}")
     def get_lesson(lesson_id: str):
         state = lesson_state(lesson_id)
@@ -631,9 +926,33 @@ def create_app(home: Path, engine: Engine) -> FastAPI:
     # --- re-upload -----------------------------------------------------------------------------
     @app.post("/api/lessons/{lesson_id}/upload")
     async def stage_upload(lesson_id: str, file: UploadFile = File(...)):
-        project(lesson_id)
+        p = project(lesson_id)
+        fname = file.filename or "lesson.html"
+        if fname.lower().endswith(".json"):
+            from ..deck import PlanError, apply as apply_plan, validate_order, verify as verify_design
+
+            def _stage_plan():
+                raw = file.file.read().decode("utf-8-sig")
+                plan = json.loads(raw)
+                brief_path = p.state / "direction-pack" / "deck-brief.json"
+                brief = json.loads(brief_path.read_text(encoding="utf-8")) if brief_path.is_file() else None
+                src = p.source()
+                before = verify_design(src)
+                out, summary = apply_plan(src, plan, brief=brief)
+                after = verify_design(out)
+                if after and not before:
+                    raise PlanError(f"This plan would alter the converted design ({', '.join(after)}).")
+                staged = lib.stage_upload(lesson_id, Package(fname, out, {}))
+                return {**staged, "summary": summary, "designKept": not after, "orderIssues": validate_order(out, brief)}
+
+            try:
+                return await run_in_threadpool(_stage_plan)
+            except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                raise HTTPException(400, f"{fname} is not valid UTF-8 JSON: {e}") from None
+            except (PlanError, LibraryError, LessonError) as e:
+                fail(e)
         try:  # file.file is spooled to disk by Starlette: a large zip is never read into memory whole
-            pkg = await run_in_threadpool(read_upload, file.filename or "lesson.html", file.file)
+            pkg = await run_in_threadpool(read_upload, fname, file.file)
             return await run_in_threadpool(lib.stage_upload, lesson_id, pkg)
         except (LibraryError, LessonError) as e:
             fail(e)

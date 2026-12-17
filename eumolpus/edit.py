@@ -22,7 +22,8 @@ class EditError(ValueError):
 
 SLIDE_ATTRS = {"lead-in", "tail", "voice", "speed", "transition", "transition-duration", "skip"}
 LESSON_ATTRS = {"voice", "speed", "transition", "transition-duration", "fps"}
-ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step", "mark", "mark-color", "ambient", "morph-id"}
+ELEMENT_ATTRS = {"duration", "delay", "enter", "exit", "out", "step", "after", "mark", "mark-color", "ambient",
+                 "morph-id"}
 
 
 # Edits that may go together in one "batch" (one undo step, one narration): settings only, so the
@@ -417,6 +418,11 @@ def _value(cmd: dict, name: str) -> Optional[str]:
     if name == "ambient":
         if v not in AMBIENT:
             raise EditError(f"Unknown ambient motion {v!r}.")
+        return v
+    if name == "after":
+        v = str(v).strip().lstrip("#")
+        if not re.fullmatch(r"[A-Za-z_][\w:.-]{0,80}", v):
+            raise EditError("after must be the id of another element on this slide.")
         return v
     if name == "morph-id":
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", str(v)):

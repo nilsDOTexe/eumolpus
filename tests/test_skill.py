@@ -46,10 +46,11 @@ def test_all_skills_contents_and_agent_builder_limits():
             "patterns/openings-closings.html", "patterns/data-charts.html", "patterns/processes-systems.html",
             "patterns/comparisons-rules.html", "patterns/advanced-motion.html"} <= set(all_files["eumolpus-motion"])
     assert {"SKILL.md", "LICENSE.txt", "references/pptx-directing.md", "scripts/pptx_to_lesson.py",
+            "scripts/pdf_to_lesson.py", "scripts/analyze.py", "scripts/pdfimport.py",
             "scripts/direct.py", "scripts/design.py"} <= set(all_files["eumolpus-pptx"])
     assert {"SKILL.md", "LICENSE.txt", "references/upgrade-playbook.md",
             "scripts/patch_lesson.py"} <= set(all_files["eumolpus-polish"])
-    assert {"SKILL.md", "LICENSE.txt", "scripts/check_lesson.py", "scripts/design.py",
+    assert {"SKILL.md", "LICENSE.txt", "scripts/check_lesson.py", "scripts/design.py", "scripts/direct.py",
             "scripts/eumolpus/check.py", "scripts/eumolpus/review.py", "scripts/eumolpus/preview.py",
             "scripts/runtime/runtime.js", "assets/runtime.css.txt",
             "scripts/runtime/preview.cjs"} <= set(all_files["eumolpus-verify"])
@@ -107,7 +108,8 @@ def test_agent_instructions_fit_and_match_the_builder_prompt():
     assert len(text) < 8000
     assert text.strip() in (ROOT / "copilot" / "agent-builder-prompt.md").read_text(encoding="utf-8")
     for token in (*SKILL_NAMES, "--storyboard", "--preview", "storyboard table", "DESIGN KEPT", "PRESERVED OK",
-                  "data-fps", "data-morph-id", "data-ambient"):
+                  "data-fps", "data-morph-id", "data-ambient", "MANDATORY 3-INPUT GATE",
+                  "direction-pack.zip", "deck-brief.json", "slides-annotated.png", "plan.json", "ORDER OK", "data-after"):
         assert token in text, token
 
 
@@ -363,3 +365,35 @@ def test_svg_helpers_diagram_graph_builds_valid_routed_svg(tmp_path):
     ), encoding="utf-8")
     code, out, _ = run_checker(tmp_path, f, "--no-review")
     assert code == 0 and "CHECK OK" in out, out
+
+
+def test_checker_skeleton_and_order_ok_on_direction_pack(tmp_path):
+    """eumolpus-pptx + eumolpus-verify validate a Studio Direction Pack skeleton without media/ on disk."""
+    from eumolpus.deck import build_direction_pack, convert_pptx
+
+    pptx_dir = tmp_path / "pptx_skill"
+    with zipfile.ZipFile(ZIPS["eumolpus-pptx"]) as z:
+        z.extractall(pptx_dir)
+
+    conv_dir = tmp_path / "conv"
+    res = convert_pptx(ROOT / "tests" / "fixtures" / "features.pptx", conv_dir)
+    pack_dir = tmp_path / "pack"
+    build_direction_pack(res, pack_dir)
+
+    # Copy ONLY direction-pack.zip into an isolated folder (no media/ files on disk!)
+    iso = tmp_path / "iso"
+    iso.mkdir()
+    with zipfile.ZipFile(pack_dir / "direction-pack.zip") as z:
+        z.extractall(iso)
+
+    directed = iso / "directed-skeleton.html"
+    r = subprocess.run([
+        sys.executable, "-I", "-S", str(pptx_dir / "scripts" / "direct.py"),
+        str(iso / "lesson-skeleton.html"), str(iso / "starter-plan.json"),
+        "--brief", str(iso / "deck-brief.json"),
+        "--out", str(directed), "--check",
+    ], capture_output=True, text=True)
+    assert r.returncode == 0 and "DESIGN KEPT" in r.stdout and "ORDER OK" in r.stdout, r.stdout + r.stderr
+
+    code, out, _ = run_checker(tmp_path, directed, "--skeleton", "--brief", iso / "deck-brief.json", "--storyboard")
+    assert code == 0 and "DESIGN KEPT" in out and "ORDER OK" in out and "CHECK OK" in out, out

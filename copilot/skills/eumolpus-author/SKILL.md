@@ -31,7 +31,7 @@ Before planning, make sure you know:
 4. **Source material** (attached docs, notes, URLs pasted as text, or general topic).
 5. **Brand look** (optional: company colors, font files `.ttf`/`.otf`/`.woff2`, logo file).
 
-Ask **only** for what is truly missing, all in **one concise message**. If the user attached a `.pptx` file, **do not** run this workflow — switch immediately to the **`eumolpus-pptx`** skill. If the user uploaded an existing `lesson.html` (or Studio `.zip`) to edit or improve, switch to **`eumolpus-polish`**.
+Ask **only** for what is truly missing, all in **one concise message**. If the user attached or mentions a PowerPoint (`.pptx`/`.ppt`) or PDF slide deck (`.pdf` slides), **do not** run this workflow — switch immediately to the **`eumolpus-pptx`** skill (which enforces the 3-input gate: `.pptx` + `.pdf` + Studio's `direction-pack.zip`). If the user uploaded an existing `lesson.html` (or Studio `.zip`) to edit or improve, switch to **`eumolpus-polish`**.
 
 ## Step 2: Plan as a storyboard (and wait for approval)
 
@@ -98,10 +98,10 @@ Build the lesson using a clean modular Python script in the code interpreter:
 - Exactly one `<aside data-narration>` per slide.
 - `data-step` numbers start at `1` without gaps (`1, 2, 3…`), matching the exact count of `[click]` cues on that slide.
 - Every cue target `id` exists on the same slide, starts with a letter or `_`, uses only `[A-Za-z0-9_.:-]`, and is unique per slide (prefer unique IDs across the whole lesson, e.g., `s3-kpi`, `s5-arrow2`).
-- Use either `data-step` OR `[show id]` on an element — never both.
-- A child's `data-step` must never be lower than its parent's.
+- Use either `data-step`, `[show id]`, OR `data-after="prev-id"` on an element — never combine them on the same element. Use `data-after="prev-id"` whenever element B must enter immediately after element A finishes (e.g., box → arrow `draw` → next box), with optional `data-delay` as a gap.
+- A child's `data-step` must never be lower than its parent's, and never put `data-step` or `data-after` on a child inside `data-stagger`.
 - `[mark]`, `[focus]`, `[pan]`, `[pulse]`, `[shake]`, `[flash]`, `[move]`, `[turn]`, `[scale]`, `[travel]`, `[morph]`, `[read]` targets must already be visible when the cue fires.
-- Magic Move: incoming elements sharing `data-morph-id` with the previous slide must be visible from slide start (no `data-step`, `data-enter`, or `[show]`).
+- Magic Move: incoming elements sharing `data-morph-id` with the previous slide must be visible from slide start (no `data-step`, `data-enter`, `data-after`, or `[show]`).
 - **Strictly offline & deterministic:** No `<script>`, no external URLs (`https://...`), no web fonts, no `<iframe>`/`<video>`/`<canvas>`/GIFs, no SVG SMIL `<animate>` for cues, no `text-transform: uppercase` on Greek letters (`π`), no copied KaTeX/MathJax HTML (use `<math>` MathML or inline SVG; LaTeX only where MathML would be verbose). Put any local image/font files in `media/` or `fonts/` with relative paths.
 
 ## Step 6: Verify & deliver

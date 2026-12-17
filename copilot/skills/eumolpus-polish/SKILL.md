@@ -7,7 +7,7 @@ description: Edits, updates, round-trips and upgrades existing Eumolpus lesson H
 
 When a user uploads an existing `lesson.html` (or `.zip` exported from Eumolpus Studio), **that uploaded file is the single source of truth**—never edit an older version from earlier in the chat, and **never** regenerate the whole file from scratch.
 
-Eumolpus Studio stores the user's careful timeline work directly inside the HTML: shifted cue offsets (`[click +0.3]`, `[show tip -0.4]`), `[pause]`, `[voice]`, `[speed]`, `[mark]`, `[word](/phonemes/)`, `data-duration`, `data-delay`, `data-lead-in`, `data-tail`, `data-transition`, `data-transition-duration`, `data-mark`, `data-mark-color`, `data-mark-fit`, `data-ambient`, `data-morph-id`, `data-fps`, `data-decimal`, and `data-skip`. **Every single one of these must survive untouched in every slide you did not change.**
+Eumolpus Studio stores the user's careful timeline work directly inside the HTML: shifted cue offsets (`[click +0.3]`, `[show tip -0.4]`), `[pause]`, `[voice]`, `[speed]`, `[mark]`, `[word](/phonemes/)`, `data-duration`, `data-delay`, `data-after`, `data-lead-in`, `data-tail`, `data-transition`, `data-transition-duration`, `data-mark`, `data-mark-color`, `data-mark-fit`, `data-ambient`, `data-morph-id`, `data-fps`, `data-decimal`, and `data-skip`. **Every single one of these must survive untouched in every slide you did not change.**
 
 ## Files in this skill
 
@@ -44,7 +44,7 @@ When the user pasted the message from **Studio → Export**, it may include up t
    Map each note to its exact slide and spoken phrase in the storyboard!
 3. **`Please change this`:** The user's explicit edit or upgrade request.
 
-**Check if this is a converted PowerPoint deck!** Look for `PowerPoint import` in `inspect` output. If so, **do not alter its visual design** unless the user explicitly asked for a design change—use **`eumolpus-pptx`**'s `direct.py` instead of hand-editing layout/styles!
+**Check if this is a converted PowerPoint or PDF deck!** Look for `Deck import` in `inspect` output. If so, **do not alter its visual design** unless the user explicitly asked for a design change—use **`eumolpus-pptx`**'s `direct.py` (`plan.json`) instead of hand-editing layout/styles!
 
 ## Step 3: Edit ONLY the target slides with `patch_lesson.py`
 

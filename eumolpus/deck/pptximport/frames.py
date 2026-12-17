@@ -85,10 +85,12 @@ def render_diagram(el, gd, sheet: Sheet, env: Env, place: Placement) -> str:
                             flip_h=eff_fh, flip_v=eff_fv, gw=rect[2], gh=rect[3],
                             rotated=place.rotated or abs(eff_rot) > 1e-4)
     env.depth += 1
+    env.parent_stack.append(ident)
     try:
         index_shapes(tree, sheet, env, inner_place)
         inner = render_tree(tree, sheet, env, inner_place)
     finally:
+        env.parent_stack.pop()
         env.depth -= 1
     return tag + _wrap(eff_rot, False, False, inner) + "</div>"
 
@@ -226,11 +228,13 @@ def render_table(el, tbl, sheet: Sheet, env: Env, place: Placement) -> str:
         tbl_fill = paint_of(fill_element(tpr), env.colors)
     html_rows = []
     row_ids = []
+    row_texts: Dict[str, str] = {}
     for ri, tr in enumerate(rows):
         h = float(attr_int(tr, "h", 0) or 0) * s
         rid = f"{ident}-r{ri + 1}"
         row_ids.append(rid)
         cells = []
+        cell_plain: List[str] = []
         ci = 0
         for tc in tr.findall(A + "tc"):
             if attr_bool(tc, "hMerge", False) or attr_bool(tc, "vMerge", False):
@@ -323,14 +327,22 @@ def render_table(el, tbl, sheet: Sheet, env: Env, place: Placement) -> str:
                 paras: List[str] = []
                 content = text.render_body(tb, style, text.merge_body({}, tb.find(A + "bodyPr")), tc_ctx, None,
                                            f"{rid}-c{ci + 1}", paras)
+                c_txt = " ".join(ln.strip() for ln in text.plain_text(tb) if ln.strip())
+                if c_txt:
+                    cell_plain.append(c_txt)
             else:
                 content = ""
             attrs = (f' colspan="{span}"' if span > 1 else "") + (f' rowspan="{rspan}"' if rspan > 1 else "")
             cells.append(f'<td{attrs} style="{html.escape(";".join(css))}">{content}</td>')
             ci += span
+        if cell_plain:
+            row_texts[rid] = " | ".join(cell_plain)[:240]
         html_rows.append(f'<tr id="{rid}" style="height:{_f(h)}px">{"".join(cells)}</tr>')
     colgroup = "".join(f'<col style="width:{_f(w)}px">' for w in cols)
     env.items[-1].paragraphs = row_ids
+    env.items[-1].part_texts = row_texts
+    if row_texts:
+        env.items[-1].full_text = "; ".join(row_texts.values())[:400]
     if not env.background:
         env.para_map[ident] = row_ids
     table = (f'<table class="pp-tbl" style="width:{_f(sum(cols))}px"><colgroup>{colgroup}</colgroup>'

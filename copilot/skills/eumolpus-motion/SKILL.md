@@ -38,7 +38,7 @@ Great videos never feel chaotic and never feel dead. Direct every lesson across 
 2. **Mid-level narrative choreography (within each slide):**
    - **One primary motion family per slide** for content (`slide-up`, `wipe`, `grow`, `draw`, or `fade`), plus **at most one semantic accent** (`count`, `pop`, `morph`, `words`, or `travel`). Never combine more than 3 non-fade motion families on one slide.
    - **Consistency across the deck:** Every card enters the same way (`slide-up`), every bar grows up (`grow-up` + `spring`), every diagram draws (`draw`), every key figure counts (`count`).
-   - **Beat cadence:** Trigger a visual change every **3 to 8 seconds** (never > 12 s of stillness; never two `[click]`s < 1 s apart). Make sure every animation finishes before the next `[click]` fires.
+   - **Beat cadence & sequential order (`data-after`):** Trigger a visual change every **3 to 8 seconds** (never > 12 s of stillness; never two `[click]`s < 1 s apart). Whenever element B must follow element A inside one beat (e.g., card → connector `draw` → next card, or title → subtitle), use `data-after="elem-a-id"` (with optional `data-delay` gap) instead of hand-calculating `data-delay` sums. Make sure every animation and chain finishes before the next `[click]` fires.
 3. **Micro-accents & subtle life (pointing + polish):**
    - When the narration refers back to something already visible, point at it with `[mark id]` (underline for phrases, highlight for terms, box for cards/regions, circle for numbers/icons — max 3 per slide).
    - Use `[pulse]` ("this one"), `[flash]` ("alert / look now"), or `[shake]` ("wrong / broken" only) at most twice per slide.
@@ -80,7 +80,7 @@ Pick the exact treatment for every slide in your storyboard:
 
 1. **Magic Move (`data-transition="morph"` + `data-morph-id`):**
    - Put the exact same `data-morph-id="card-sort"` on the outgoing element (Slide N) and its transformed counterpart (Slide N+1), and set `data-transition="morph" data-lead-in="0.9"` on Slide N+1.
-   - **Critical rule:** The incoming `data-morph-id` element MUST be visible at slide start — **never** put `data-step`, `data-enter`, or `[show]` on it, or it will be transparent (`opacity: 0`) during the morph!
+   - **Critical rule:** The incoming `data-morph-id` element MUST be visible at slide start — **never** put `data-step`, `data-enter`, `data-after`, or `[show]` on it, or it will be transparent (`opacity: 0`) during the morph!
    - Keep each `data-morph-id` unique on a slide. Morph 1–3 hero elements (a card, title badge, or diagram container) so the eye immediately tracks the continuity.
 2. **Use `svg_helpers.py` for precision graphics:**
    - Never guess bar heights, donut circumference math, line-chart pixel coordinates, or 2D box-and-connector anchor points by hand! Import `svg_helpers` from this skill's `scripts/` folder inside your Python builder script:

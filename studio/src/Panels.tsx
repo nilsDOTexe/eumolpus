@@ -796,10 +796,34 @@ export function UploadDialog({ lessonId, upload, onClose, onApplied }: {
       setBusy(false);
     }
   };
+  const orderIssues = upload.orderIssues ?? [];
+  const checkErrors = (upload.checkIssues ?? []).filter((i) => i.level === 'error');
   return (
-    <Modal title="Upload new version" onClose={cancel} wide
-      footer={<><div className="grow" /><Button onClick={cancel}>Cancel</Button><Button variant="primary" disabled={busy} onClick={apply}>Apply new version</Button></>}>
+    <Modal title={upload.designKept !== undefined ? 'Apply Copilot direction plan' : 'Upload new version'} onClose={cancel} wide
+      footer={<><div className="grow" /><Button onClick={cancel}>Cancel</Button><Button variant="primary" disabled={busy} onClick={apply}>{upload.designKept !== undefined ? 'Apply plan' : 'Apply new version'}</Button></>}>
       <p>{d.before === d.after ? `${d.after} slides` : `${d.before} → ${d.after} slides`}{d.title ? ` · “${d.title}”` : ''}. Your current version stays in the history.</p>
+      {upload.designKept !== undefined && (
+        <div className="row gap-s" style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+          <span className={`pill ${upload.designKept ? 'ok' : 'warn'}`}>
+            <Icon name={upload.designKept ? 'check' : 'warn'} size={12} /> {upload.designKept ? 'Design kept' : 'Design changed'}
+          </span>
+          <span className={`pill ${orderIssues.length === 0 ? 'ok' : 'warn'}`}>
+            <Icon name={orderIssues.length === 0 ? 'check' : 'warn'} size={12} /> {orderIssues.length === 0 ? 'Order OK' : `${orderIssues.length} order warning${orderIssues.length === 1 ? '' : 's'}`}
+          </span>
+          {checkErrors.length > 0 && (
+            <span className="pill bad"><Icon name="error" size={12} /> {checkErrors.length} check error{checkErrors.length === 1 ? '' : 's'}</span>
+          )}
+        </div>
+      )}
+      {orderIssues.length > 0 && (
+        <div className="note note-warn" style={{ marginBottom: 10 }}>
+          <Icon name="warn" size={15} />
+          <div>
+            <b>Element order notice:</b>
+            <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>{orderIssues.map((msg, i) => <li key={i}>{msg}</li>)}</ul>
+          </div>
+        </div>
+      )}
       {d.slides.length === 0 && d.files.length === 0 && <p className="hint">Nothing changed.</p>}
       <div className="diff">
         {d.slides.map((s) => (

@@ -1,5 +1,5 @@
 import type {
-  EditCommand, HistoryEntry, Job, LessonState, LessonSummary, RenderInfo, Term, UploadDiff, Voice,
+  DeckImportResult, DirectionPackInfo, EditCommand, HistoryEntry, Job, LessonState, LessonSummary, RenderInfo, Term, UploadDiff, Voice,
 } from './types';
 
 export class ApiError extends Error {
@@ -59,6 +59,17 @@ export const api = {
   },
   lessons: () => call<LessonSummary[]>('GET', '/api/lessons'),
   create: (file: File) => call<{ id: string }>('POST', '/api/lessons', upload(file)),
+  importDeck: (opts: { pptx?: File; pdf?: File; fonts?: File[]; mode?: 'hybrid' | 'exact-ooxml' | 'pdf-cinema' }) => {
+    const f = new FormData();
+    if (opts.pptx) f.append('pptx', opts.pptx);
+    if (opts.pdf) f.append('pdf', opts.pdf);
+    for (const font of opts.fonts ?? []) f.append('fonts', font);
+    f.append('mode', opts.mode ?? (opts.pptx ? 'hybrid' : 'pdf-cinema'));
+    return call<DeckImportResult>('POST', '/api/lessons/import-deck', f);
+  },
+  directionPack: (id: string) => call<DirectionPackInfo>('GET', `${L(id)}/direction-pack`),
+  applyPlan: (id: string, plan: unknown, stage = true) =>
+    call<UploadDiff>('POST', `${L(id)}/apply-plan`, { plan, stage }),
   lesson: (id: string) => call<LessonState>('GET', L(id)),
   remove: (id: string) => call('DELETE', L(id)),
   // `base` is the timeline's `inputs` hash the client is looking at; the server answers 409 if the lesson moved on.
@@ -93,4 +104,6 @@ export const urls = {
   renderFile: (id: string, rid: string, name: string, download = false) =>
     `${L(id)}/renders/${rid}/${encodeURIComponent(name)}${download ? '?download=1' : ''}`,
   historyVersion: (id: string, vid: number) => `${L(id)}/history/${vid}`,
+  directionPack: (id: string, file: 'zip' | 'brief' | 'map' | 'starter' | 'prompt' | 'skeleton', slide?: number) =>
+    `${L(id)}/direction-pack/download?${slide != null ? `slide=${slide}` : `file=${file}`}`,
 };

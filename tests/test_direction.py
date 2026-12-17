@@ -275,3 +275,19 @@ def test_preview_unavailable_without_a_browser(tmp_path, monkeypatch):
 def test_lesson_title_joins_a_heading_across_br():
     lesson = parse_lesson(lesson_html("<h1>Safe<br>lifting</h1><h2>Not this</h2>", "<h2>Second</h2><h3>No</h3>"))
     assert [s.title for s in lesson.slides] == ["Safe lifting", "Second"]
+
+
+def test_review_catches_delayed_or_chained_overlap_and_storyboard_shows_after():
+    s = (
+        '<div id="box1" data-step="1" data-enter="slide-up" data-duration="0.6">One</div>'
+        '<div id="box2" data-after="box1" data-delay="1.8" data-enter="slide-up" data-duration="0.6">Two</div>'
+        '<div id="box3" data-step="2" data-enter="slide-up">Three</div>'
+        '<aside data-narration>[click] One two three four five. [click] Next point arrives.</aside>'
+    )
+    lesson = parse_lesson(lesson_html('<h1 data-enter="fade">T</h1><aside data-narration>Hi.</aside>', s))
+    tl = estimate(lesson)
+    tips = [str(t) for t in review(lesson, tl)]
+    assert any("still animating" in t and "Two" in t for t in tips), tips
+    sb = "\n".join(storyboard(tl, lesson))
+    assert "after #box1" in sb
+    assert sb.index("One") < sb.index("Two")

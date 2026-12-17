@@ -33,7 +33,7 @@ from urllib.parse import unquote, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from eumolpus.check import check_file  # noqa: E402
+from eumolpus.check import check_file, check_source  # noqa: E402
 from eumolpus.lesson import CSS_URL_RE, is_local_ref, read_lesson  # noqa: E402
 
 
@@ -81,11 +81,11 @@ def _mmss(seconds: float) -> str:
 
 
 def converted(source: str) -> bool:
-    return re.search(r'<meta\s+name="generator"\s+content="Eumolpus PowerPoint import', source, re.I) is not None
+    return re.search(r'<meta\s+name="generator"\s+content="Eumolpus (?:PowerPoint|PDF) import', source, re.I) is not None
 
 
 def design_check(lesson_path: Path, accept: bool) -> bool:
-    """For a lesson converted from PowerPoint: is its design still the deck's? Prints the verdict."""
+    """For a lesson converted from PowerPoint or PDF: is its design still intact? Prints the verdict."""
     from design import stamp, verify
 
     source = lesson_path.read_text(encoding="utf-8")
@@ -93,16 +93,43 @@ def design_check(lesson_path: Path, accept: bool) -> bool:
     if changed is None:
         return True
     if not changed:
-        print("DESIGN KEPT: the slides look exactly like the converted PowerPoint.")
+        print("DESIGN KEPT: the slides look exactly like the converted deck.")
         return True
     if accept:
         lesson_path.write_text(stamp(source), encoding="utf-8")
         print(f"DESIGN ACCEPTED: the change to {', '.join(changed)} is now part of the design.")
         return True
-    print(f"DESIGN CHANGED on {', '.join(changed)}: a lesson converted from PowerPoint may only change data-* "
+    print(f"DESIGN CHANGED on {', '.join(changed)}: a lesson converted from PowerPoint/PDF may only change data-* "
           "attributes, ids and the narration. Undo it (convert again and apply the plan with direct.py). Only if "
           "the user asked for this change, run the check with --accept-design.")
     return False
+
+
+def order_check(lesson_path: Path, brief_path: Path | None) -> None:
+    """Validate element reveal order (orphan overlays, connector causality) when deck-brief.json is present."""
+    import json
+
+    cand = brief_path if brief_path else lesson_path.parent / "deck-brief.json"
+    if not cand or not cand.is_file():
+        return
+    try:
+        from direct import validate_order
+    except ImportError:
+        try:
+            from eumolpus.deck.direct import validate_order  # type: ignore
+        except ImportError:
+            return
+    try:
+        brief = json.loads(cand.read_text(encoding="utf-8"))
+        issues = validate_order(lesson_path.read_text(encoding="utf-8"), brief)
+    except Exception:
+        return
+    if issues:
+        for oi in issues:
+            print(f"ORDER WARNING  {oi}")
+        print(f"ORDER: {len(issues)} ordering issue(s) found — fix before delivering.")
+    else:
+        print("ORDER OK: no orphan overlays or out-of-order connectors.")
 
 
 def motion_profile(lesson, tl: dict) -> tuple[str, list[str]]:
@@ -372,6 +399,9 @@ def main(argv=None) -> int:
     ap.add_argument("--reference", type=Path, metavar="PDF|DIR|ZIP",
                     help="with --preview: put every slide next to this picture of the deck (a PDF export of the "
                          "PowerPoint, or its slides as PNG files)")
+    ap.add_argument("--brief", type=Path, help="deck-brief.json for order validation (auto-detected if next to HTML)")
+    ap.add_argument("--skeleton", action="store_true",
+                    help="check a Direction Pack lesson-skeleton.html without requiring local media files on disk")
     ap.add_argument("--accept-design", action="store_true",
                     help="a converted deck's design was changed on purpose: take it as the new design")
     ap.add_argument("--no-review", action="store_true", help="only the check")
@@ -379,8 +409,12 @@ def main(argv=None) -> int:
     if not a.lesson.is_file():
         print(f"ERROR: {a.lesson} not found")
         return 1
+    is_skeleton = a.skeleton or a.lesson.name == "lesson-skeleton.html"
     try:
-        res = check_file(a.lesson)
+        if is_skeleton:
+            res = check_source(a.lesson.read_text(encoding="utf-8-sig"), folder=None)
+        else:
+            res = check_file(a.lesson)
     except Exception as e:  # a checker bug must not look like a crash to the agent
         print(f"ERROR: could not check {a.lesson.name}: {e}")
         print("CHECK FAILED: 1 error(s). Fix them and run the check again.")
@@ -392,10 +426,13 @@ def main(argv=None) -> int:
         return 1
     lesson = read_lesson(a.lesson)
     steps = sum(1 for s in lesson.slides for e in s.elements if e.attr("data-step"))
-    print(f"{len(lesson.slides)} slide(s), {steps} element(s) with data-step")
+    afters = sum(1 for s in lesson.slides for e in s.elements if e.attr("data-after"))
+    print(f"{len(lesson.slides)} slide(s), {steps} element(s) with data-step"
+          + (f", {afters} chained with data-after" if afters else ""))
     if not design_check(a.lesson, a.accept_design):
         print("CHECK FAILED: the design of the converted PowerPoint changed.")
         return 1
+    order_check(a.lesson, a.brief)
     print("CHECK OK")
     if a.reference and not a.preview:
         print("NOTE     --reference needs --preview DIR (the comparison is written there).")

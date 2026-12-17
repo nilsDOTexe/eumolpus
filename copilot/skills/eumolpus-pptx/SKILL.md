@@ -1,132 +1,187 @@
 ---
 name: eumolpus-pptx
-description: Converts a user's PowerPoint deck (.pptx) into a Eumolpus lesson preserving every slide's exact layout, colors, fonts, shapes, tables, charts and pictures, then directs rich animations, timing and English narration using direct.py without touching the design (DESIGN KEPT). Use whenever the user attaches a PowerPoint presentation (.pptx or .ppt) to turn into a narrated training video.
+description: Directs PowerPoint (.pptx) and PDF slide decks into narrated Eumolpus training videos using Eumolpus Studio's Direction Pack (direction-pack.zip, deck-brief.json, slides-annotated.png), Named Beats, visual clusters (C0..Ck) and causal chains via direct.py (DESIGN KEPT + ORDER OK). Enforces the 3-input gate (.pptx + .pdf + Studio Direction Pack) before directing. Use whenever the user attaches or mentions a PowerPoint (.pptx/.ppt) or PDF slide deck.
 ---
 
-# Eumolpus PowerPoint Converter & Director
+# Eumolpus Deck Director (PowerPoint & PDF + Studio Direction Pack)
 
-When the user gives you a PowerPoint presentation, **the deck IS the design**. Every slide's position, colors, fonts, logos, pictures, shapes, tables, charts, and slide text stay exactly as in PowerPoint. You never rebuild, restyle, reword, move, add, or remove anything on the slides (not even for layout remarks) unless the user explicitly asks you to change the design.
+When the user gives you a PowerPoint or PDF presentation, **the deck IS the design**. Every slide's position, colors, fonts, logos, pictures, shapes, tables, charts, and slide text stay locked unless the user explicitly asks to rebuild the deck.
 
-You add **only** animations (`data-*`), `wrap` spans for pointing, timing, and spoken English narration—strictly via `direct.py`—and `eumolpus-verify` confirms `DESIGN KEPT`.
+You add **only** animations (`data-*`), `wrap` spans for pointing, timing, and spoken English narration—compiled cleanly via `direct.py`—so `eumolpus-verify` confirms **`DESIGN KEPT`**, **`ORDER OK`**, and **`CHECK OK`**.
+
+## MANDATORY 3-INPUT GATE (Check First — Do Not Skip!)
+
+Before reading scripts, proposing a storyboard, or writing a `plan.json`, verify what the user attached:
+
+- **For a PowerPoint deck (`.pptx` / `.ppt`):** Require **ALL THREE**:
+  1. **`.pptx`** — the PowerPoint presentation (if `.ppt`, `.pps`, `.odp`, or `.key`, ask them to save as `.pptx` in PowerPoint first).
+  2. **`.pdf`** — PowerPoint's own PDF export (**File → Save as PDF**) so you can see the true rendered slides and Studio can fall back cleanly on SmartArt/3D/degraded slides.
+  3. **Studio Direction Pack** — **`direction-pack.zip`** (or `deck-brief.json` + `slides-annotated.png`), generated in **Eumolpus Studio → Import PPTX / PDF → Copilot Pack → Download**.
+- **For a PDF-only slide deck (no `.pptx`):** Require **BOTH**:
+  1. **`.pdf`** — the PDF slide deck.
+  2. **Studio Direction Pack** — **`direction-pack.zip`** (or `deck-brief.json` + `slides-annotated.png`).
+
+### If any required attachment is missing — STOP!
+Do **not** guess element order from a bare `.pptx` or `.pdf`. Reply concisely in the user's language with a checklist and the 3 quick steps:
+
+> To guarantee accurate element reveal order and visual fidelity, please attach all 3 files:
+> - `[✓ / ✗]` Your PowerPoint deck (`.pptx`)
+> - `[✓ / ✗]` PowerPoint's PDF export (`.pdf` — via **File → Save as PDF**)
+> - `[✓ / ✗]` Eumolpus Studio's Direction Pack (`direction-pack.zip`)
+>
+> **How to get the Direction Pack in 30 seconds:**
+> 1. In PowerPoint, export your deck as PDF (**File → Save as PDF**).
+> 2. Open **Eumolpus Studio** → click **Import PPTX / PDF** → attach both your `.pptx` and `.pdf` (plus any brand `.ttf`/`.otf` fonts) → click **Import & build Direction Pack**.
+> 3. Download **`direction-pack.zip`** from Studio's **Copilot Pack** dialog and attach all 3 files here.
+
+*(Only if the user explicitly confirms they do not have Eumolpus Studio available right now, follow the **Standalone Fallback** at the bottom of this file.)*
 
 ## Files in this skill
 
-Find this skill's folder: the folder containing this `SKILL.md` (if needed, search the filesystem for `pptx_to_lesson.py`).
+Find this skill's folder: the folder containing this `SKILL.md` (if needed, search the filesystem for `direct.py`).
 
 | File | Purpose |
 |---|---|
-| `scripts/pptx_to_lesson.py` | Converts `.pptx` into `lesson/lesson.html`, `lesson/media/`, `lesson/conversion.txt` and `lesson/deck_map.json` (stdlib only—never use `python-pptx` or hand-rewrite!) |
-| `scripts/direct.py` | Applies a JSON direction plan (`data-*` attributes, `wrap` spans, and `<aside data-narration>`) while mathematically guarding the design |
-| `scripts/design.py` | Design fingerprint verifier used by `direct.py` and `check_lesson.py` |
-| `references/pptx-directing.md` | Specialist playbook for creating studio-grade motion (charts, tables, wraps, camera tours, Magic Move, ambient) on converted decks |
+| `scripts/direct.py` | Compiles Named Beats (`[beat:name]`), visual clusters (`C0`, `C1`, …), and `chain` (`data-after`) from `plan.json` onto `lesson-skeleton.html` or `lesson.html`, checks `DESIGN KEPT` and `ORDER OK` |
+| `scripts/design.py` | Design fingerprint guard used by `direct.py` and `check_lesson.py` |
+| `scripts/pptx_to_lesson.py` | Fallback standalone `.pptx` (+ `--pdf` hybrid) converter + Direction Pack builder |
+| `scripts/pdf_to_lesson.py` | Fallback standalone `.pdf` Guided Cinema converter + Direction Pack builder |
+| `scripts/analyze.py` | Spatial clustering, reading-order + connector DAG sorting, annotated map generator |
+| `references/pptx-directing.md` | Specialist playbook for Named Beats, clusters, causal chains, charts, tables, `wrap` pointing, Magic Move, and PDF Guided Cinema |
 
-## Step 1: Convert the deck
+## Step 1: Unpack & inspect the Direction Pack + PDF
 
-If the user attached an old `.ppt` (or `.pps`/`.odp`/`.key`), ask them to save it as `.pptx` in PowerPoint (**File → Save As → PowerPoint Presentation**) and attach that.
-
-Run the converter in the code interpreter:
+Unpack `direction-pack.zip` in the code interpreter:
 ```python
-import subprocess, sys
-pptx_skill = "<this skill's folder>"
-cmd = [sys.executable, f"{pptx_skill}/scripts/pptx_to_lesson.py", "deck.pptx", "--out", "lesson"]
-# If the user also attached .ttf/.otf/.woff font files, put them in a folder and add: "--fonts", "user_fonts"
-r = subprocess.run(cmd, capture_output=True, text=True)
-print(r.stdout, r.stderr)
+import json, zipfile
+from pathlib import Path
+
+pack_dir = Path("pack")
+with zipfile.ZipFile("direction-pack.zip") as z:
+    z.extractall(pack_dir)
+brief = json.loads((pack_dir / "deck-brief.json").read_text(encoding="utf-8"))
+print("Source:", brief["source_kind"], "Slides:", len(brief["slides"]),
+      "PDF attached:", brief.get("pdf_attached"),
+      "PDF fallback slides:", brief.get("pdf_fallback_slides"))
+print("Fonts:", brief.get("fonts"), "Warnings:", brief.get("warnings"))
+for s in brief["slides"]:
+    print(f"\n=== Slide {s['number']}: {s['title']} ({s.get('source', 'pptx')}) ===")
+    print("  Recommended flow:", s["recommended_flow"])
+    for c in s["clusters"]:
+        print(f"  {c['id']} [{c['role']}] member_ids={c['member_ids']} rect={c['rect']} text={c['text'][:100]!r}")
+    if s["connections"]:
+        print("  Connections:", s["connections"])
+    if s["anim_steps"]:
+        print("  PPTX animations:", s["anim_steps"])
+    if s["comments"]:
+        print("  Comments:", s["comments"])
+    if s["notes"]:
+        print("  Notes:", s["notes"][:200])
 ```
 
-Read the **entire** `lesson/conversion.txt` report carefully (and `lesson/deck_map.json` when inspecting complex diagrams):
-- **FONTS:** Any font marked `NOT AVAILABLE` changes letter widths and may shift line wraps. Report those font names to the user and offer to re-convert if they attach the `.ttf`/`.otf` files. (Arial, Calibri, Cambria, Times New Roman, and Courier New already have metric-identical stand-ins.)
-- **NOT CONVERTED EXACTLY:** Tell the user every item in plain words (e.g., EMF/WMF graphics, 3D/glow effects, SmartArt without saved drawing, newer chart types, embedded video/audio).
-- **SLIDES:** Every addressable element ID with its `[x,y w×h]` stage box (`#s2-title-1`, paragraphs `-p1`, `-p2`, table rows `-r1`, `-r2`, chart series `-s1`, `-s2`, SmartArt/group parts), **connector topology** (`connects #s3-box-1 [right] -> #s3-box-2 [left]`), PowerPoint's own animations (with `≈` Eumolpus effect suggestions), transitions, **PowerPoint review comments** (`Comment:`), and speaker notes.
+**Inspect visually before deciding order!**
+- View `pack/slides-annotated.png` (and `pack/maps/slide-NN.png` for complex diagrams) AND the attached `.pdf` pages.
+- Green boxes (`C0`, `C1`, `C2`, …) show visual groups (e.g., an ungrouped card background + its icon + its heading + its body text are already merged into ONE cluster ID `C1` so text never floats in mid-air before its card!).
+- Cyan order badges (`1`, `2`, `3`, …) and arrows show the topological reading / connector DAG order.
+- Check `pdf_fallback_slides`: if a slide fell back to PDF Guided Cinema (`source == "pdf"`), its clusters are transparent spotlight regions (`#sN-region-1`, …) over the high-resolution PDF page — direct those with `[pan]`, `[focus]`, and `[mark]`, NOT entrance animations!
 
-### Two modes for collaborative PowerPoint decks
-1. **Keep Exact Deck (default — `DESIGN KEPT`):** Best for finished corporate slides. Use `pptx_to_lesson.py` output untouched and direct strictly via `direct.py`. Never hand-edit layout/CSS unless asked.
-2. **Clean Diagram / Redesign Mode (only when the user asks to redesign/clean up a rough working deck or specific wireframe diagram slides):** Use `lesson/deck_map.json` (elements, `connections` graph, `comments`, `notes`) as the structured source of truth, then generate clean animated 2D box-and-connector diagrams with `eumolpus-motion`'s `svg_helpers.diagram_graph()`—**never** hand-type SVG box or connector coordinates! (If upgrading only specific diagram slides inside an otherwise preserved deck, pass `--accept-design` after user approval.)
+## Step 2: Propose the Direction Storyboard (and wait for approval)
 
-## Step 2: Inspect & compare with the original deck
+Read `references/pptx-directing.md` before proposing the storyboard.
+Show a compact storyboard table listing exact cluster reveal order and wait for user approval:
 
-Using **`eumolpus-verify`**, run:
-```python
-r = subprocess.run([sys.executable, f"{verify_skill}/scripts/check_lesson.py", "lesson/lesson.html",
-                    "--preview", "preview"], capture_output=True, text=True)
-```
-If the user also attached a **PDF export** (or PNG slides) of the deck, add `"--reference", "deck.pdf"`! Every slide is placed side by side against PowerPoint's own picture (`preview/compare.png` + `DIFFERS` lines). Report any differing slides and the likely cause (usually a missing font or minor chart rendering difference). If no PDF was given, politely offer that attaching a PDF export enables visual side-by-side comparison.
-
-## Step 3: Propose the direction storyboard (and wait for approval)
-
-Read `references/pptx-directing.md` (and optionally `eumolpus-motion/references/DIRECTION.md` strictly for motion & timing—**never** for layout, colors, or fonts).
-
-Show the user a compact storyboard table and wait for approval before running `direct.py`:
-
-| Slide | PowerPoint Animation | Proposed Motion & Pointing | Narration (1 line) | Est. Sec |
+| Slide | Visual Clusters & Reveal Order | Motion & Pointing | Narration (1 line) | Est. Sec |
 |---|---|---|---|---|
 
-Also include right under the table:
-- Any missing fonts (`NOT AVAILABLE`) or `NOT CONVERTED EXACTLY` notes.
-- Whether speaker notes and/or **PowerPoint review comments** were present (and how reviewer comments were incorporated into the animation or narration plan; translate non-English notes/comments into English narration).
+Include directly under the table:
+- Missing fonts (`NOT AVAILABLE` / non-standard fonts in `brief["fonts"]`) and any `warnings`.
+- Any `pdf_fallback_slides` (explain they use crisp PDF Guided Cinema with `[pan]`/`[focus]`/`[mark]`).
+- Whether speaker notes and PowerPoint review comments were found (and how they shaped the narration; translate non-English notes/comments into English narration).
 
-### Direction strategy for converted decks
-- Start from the deck's existing animations listed in `conversion.txt` (keep their order unless it fights spoken logic) and unify each slide onto **one primary motion family plus at most one accent**.
-- **Follow the connector graph on diagram slides:** `conversion.txt` lists `connects #box-a [right] -> #box-b [left]` for glued connectors. Animate diagrams in causal flow order (`#box-a` `slide-up` → `#connector` `draw` with short `data-delay` → `#box-b` `slide-up`) rather than guessing connector order. Always use `data-enter="draw"` (not `grow-right`) on elbow/curved/rotated connectors so bent paths trace smoothly along their exact route!
-- **Honor PowerPoint comments:** Treat unresolved `Comment:` lines from colleagues as direct review/direction guidance (e.g., emphasis requests, pacing notes, explanations to include in narration), while keeping the visible slide text untouched unless asked.
-- **Leave master/layout elements untouched** (logos, footers, page numbers, background shapes stay visible from slide start).
-- Bring paragraphs (`-p1`, `-p2`), table rows (`-r1`, `-r2`), and chart series (`-s1`, `-s2`) in on their own `[click]` right before the words that name them.
-- Upgrade static dense slides using `wrap` + `[mark]`, `[focus]`/`[pan]` camera tours (at most 1/3 of slides), chart `grow-up` + `spring`, line `draw`, KPI `count`, and Magic Move `data-morph-id` across consecutive slides sharing a recurring shape/header!
+## Step 3: Author `plan.json` using Named Beats, Clusters & Chains
 
-## Step 4: Write spoken English narration
+**Never** hand-edit HTML or count manual `data-step="1"`, `data-step="2"`, `data-step="3"` numbers across dozens of shapes!
+Use `direct.py`'s **Named Beats + Clusters + Chains** format (or refine `pack/starter-plan.json`):
 
-- Base narration on each slide's speaker notes—**always in English** (translate German or other-language notes; the Kokoro voice is English). Keep the visible slide text untouched!
-- Rewrite terse bulleted notes into crisp, natural spoken English: active voice, `"you"`, 40–120 words per slide. Where a slide has no notes, explain what the slide *means* rather than reading every bullet mechanically.
-- Place cues immediately before the words that name each element; leave 6–14 words (2–5 s) between `[click]`s; add `[pause 0.5]` at major turns and `[speed 0.9] … [/speed]` around the key rule (at sentence boundaries only).
-
-## Step 5: Apply direction strictly via `direct.py`
-
-**Never** edit `lesson/lesson.html` by hand or rewrite it from scratch. Write `plan.json` and run `direct.py`:
-
-```python
-import json, subprocess, sys
-
-plan = {
-    "lesson": {"data-transition": "fade", "data-fps": "60", "data-voice": "af_heart"},
-    "slides": {
-        "1": {
-            "elements": {
-                "s1-title-1": {"data-enter": "blur-up"},
-                "s1-subtitle-2": {"data-enter": "fade", "data-delay": "0.4"},
-                "s1-picture-3": {"data-ambient": "ken-burns"}
-            },
-            "narration": "Welcome to our quarterly operations review. Today we walk through three priorities."
-        },
-        "2": {
-            "attrs": {"data-transition": "dip", "data-lead-in": "1"},
-            "elements": {
-                "s2-content-2-p1": {"data-step": "1", "data-enter": "slide-up"},
-                "s2-content-2-p2": {"data-step": "2", "data-enter": "slide-up"},
-                "s2-chart-3-s1": {"data-step": "3", "data-enter": "grow-up", "data-ease": "spring"}
-            },
-            "wrap": [
-                {"in": "s2-content-2-p2", "text": "40 %", "id": "s2-forty", "attrs": {"data-mark": "circle"}}
-            ],
-            "narration": "Two drivers shaped the quarter. [click] First, throughput climbed steadily. [click] Second, rework dropped by [mark s2-forty] forty percent. [click] Look at the chart to see how each site contributed."
-        }
+```json
+{
+  "lesson": {"data-transition": "fade", "data-fps": "60", "data-voice": "af_heart"},
+  "slides": {
+    "1": {
+      "start": [
+        {"target": "C0", "enter": "blur-up"},
+        {"target": "C1", "after": "C0", "enter": "fade", "delay": 0.2}
+      ],
+      "narration": "Welcome to our quarterly safety briefing. Let us review three workflow updates."
+    },
+    "2": {
+      "attrs": {"data-transition": "dip", "data-lead-in": "1"},
+      "beats": {
+        "step1": {"show": ["C1"], "enter": "slide-up"},
+        "flow":  {"chain": ["s2-connector-4", "C2"], "enter": "slide-up"},
+        "step3": {"show": ["C3"], "enter": "slide-up"},
+        "chart": {"show": ["s2-chart-5-s1"], "enter": "grow-up", "ease": "spring"}
+      },
+      "wrap": [
+        {"in": "s2-body-2-p2", "text": "40%", "id": "s2-forty", "attrs": {"data-mark": "circle"}}
+      ],
+      "narration": "Three stages drive the rollout. [beat:step1] First, intake verifies every order. [beat:flow] That feeds straight into staging, where delays fell [mark s2-forty] forty percent. [beat:step3] Finally, dispatch confirms release, [beat:chart] shown in the weekly trend."
     }
+  }
 }
-open("plan.json", "w", encoding="utf-8").write(json.dumps(plan, ensure_ascii=False, indent=1))
-r = subprocess.run([sys.executable, f"{pptx_skill}/scripts/direct.py", "lesson/lesson.html", "plan.json"],
-                   capture_output=True, text=True)
-print(r.stdout, r.stderr)
 ```
 
-To revise any slide, simply update `plan.json` (remember: set an attribute to `null` to remove a previously added `data-*` attribute) and re-run `direct.py`—or re-convert cleanly and re-apply `plan.json`.
+### Why this eliminates wrong element order
+1. **`[beat:name]` binds directly to `"beats": {"name": {...}}`:** `direct.py` assigns `data-step="1..N"` in the exact order `[beat:...]` markers appear in narration and rewrites `[beat:name]` to `[click]`. You can never miscount steps or mismatch click 3 with step 4!
+2. **Cluster IDs (`C1`, `C2`, …) expand atomically:** Targeting `"C1"` applies the beat to every shape inside that visual card (card rect + icon + heading + body), preventing orphan text floating over an empty canvas! You can also pass cluster IDs to `[mark C1]` or `[focus C2 1.6 dim=0.5]` — `direct.py` resolves them to the cluster's bounding anchor element automatically.
+3. **`"chain": ["s2-connector-4", "C2"]` compiles to `data-after`:** Element 1 runs on the beat (connectors automatically use `data-enter="draw"`); Element 2 automatically gets `data-after="<elem1-id>"` and waits until Element 1 finishes—zero manual `data-delay` arithmetic, zero overlapping animations!
+4. **Automatic reset on every run:** Every slide using `"beats"` clears stale `data-step` / `data-enter` / `data-after` before applying your beats, so iterating `plan.json` is 100% idempotent.
 
-## Step 6: Verify `DESIGN KEPT` + `CHECK OK` and package
+## Step 4: Compile & Verify against `lesson-skeleton.html` (`DESIGN KEPT` + `ORDER OK` + `CHECK OK`)
 
-Switch to **`eumolpus-verify`** and run:
+Run BOTH `direct.py` and `eumolpus-verify`'s `check_lesson.py` against `pack/lesson-skeleton.html` and `pack/deck-brief.json`:
+
 ```python
-r = subprocess.run([sys.executable, f"{verify_skill}/scripts/check_lesson.py", "lesson/lesson.html",
-                    "--storyboard", "--preview", "preview"], capture_output=True, text=True)
+import subprocess, sys
+pptx_skill = "<eumolpus-pptx skill folder>"
+verify_skill = "<eumolpus-verify skill folder>"
+
+r1 = subprocess.run([
+    sys.executable, f"{pptx_skill}/scripts/direct.py",
+    "pack/lesson-skeleton.html", "plan.json",
+    "--brief", "pack/deck-brief.json",
+    "--out", "directed-skeleton.html", "--check"
+], capture_output=True, text=True)
+print(r1.stdout, r1.stderr)
+
+r2 = subprocess.run([
+    sys.executable, f"{verify_skill}/scripts/check_lesson.py",
+    "directed-skeleton.html", "--skeleton",
+    "--brief", "pack/deck-brief.json", "--storyboard"
+], capture_output=True, text=True)
+print(r2.stdout, r2.stderr)
 ```
-- The output **must** print both **`DESIGN KEPT`** and **`CHECK OK`**.
-- If it prints `DESIGN CHANGED`, something touched HTML/CSS outside `data-*`/narration: re-run `pptx_to_lesson.py` and re-apply `plan.json` with `direct.py`. Use `--accept-design` **only** if the user explicitly requested a visual design edit.
-- Converted decks print any original PowerPoint layout quirks as a single `NOTE`—leave them alone (do not alter the deck's layout).
-- Fix review tips until clean, then package with `--zip lesson.zip` (converted lessons nearly always have `media/` files, so deliver `lesson.zip`) and remind the user to download right away.
+
+Iterate `plan.json` until ALL THREE verdicts pass:
+- **`DESIGN KEPT`** (zero unintended edits to layout/CSS/text)
+- **`ORDER OK`** (zero orphan floating text/icons, zero connectors appearing before their source/after their target)
+- **`CHECK OK`** (zero cue/step/`data-after` errors, clean storyboard timing, resolved review tips)
+
+## Step 5: Deliver compact `plan.json` for Eumolpus Studio
+
+Offer **`plan.json`** as a download (tiny ~10 KB file, no multi-megabyte media zip needed!). Give a concise summary (slide count, estimated duration, cluster reveal flow, any font/fallback notes) and tell the user:
+1. Download **`plan.json`** right away (session files are temporary).
+2. In Eumolpus Studio, open the lesson's **Copilot Pack** dialog (or click **Upload** / drop `plan.json` onto the editor) to preview the slide-by-slide diff, confirm **Design kept + Order OK**, and apply it onto the full lesson with media and Kokoro narration.
+
+## Optional: Motion-First Redesign Mode (Only If Explicitly Requested)
+
+If the user explicitly asks to **redesign / rebuild** a rough deck into bespoke Eumolpus motion slides instead of keeping PowerPoint's visuals, extract `theme_colors`, `clusters`, `connections`, chart data, `notes`, and `comments` from `deck-brief.json`, then switch to **`eumolpus-author`** + **`eumolpus-motion`** (`svg_helpers.diagram_graph`, `bar_chart`, `line_chart`, `donut_gauge`) to author a fresh `lesson.html` and verify with `eumolpus-verify`.
+
+## Standalone Fallback (Only If User Explicitly Confirms No Studio Access)
+
+If the user says they cannot run Eumolpus Studio right now and still wants a complete `lesson.zip`:
+- For `.pptx` (+ optional `.pdf` + optional fonts): run
+  `python scripts/pptx_to_lesson.py deck.pptx --out lesson --pdf deck.pdf` (omit `--pdf` only if unavailable). This creates `lesson/lesson.html` AND `lesson/direction-pack/` (`deck-brief.json`, `slides-annotated.png`, `starter-plan.json`).
+- For `.pdf` only: run
+  `python scripts/pdf_to_lesson.py deck.pdf --out lesson`.
+- Proceed through Steps 1–4 using `lesson/lesson.html` and `lesson/direction-pack/deck-brief.json`, verify with `check_lesson.py lesson/lesson.html --brief lesson/direction-pack/deck-brief.json --storyboard --preview preview`, and package with `--zip lesson.zip`.

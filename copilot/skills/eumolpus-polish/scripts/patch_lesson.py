@@ -32,7 +32,7 @@ STUDIO_OFFSET_RE = re.compile(r"\[[a-z]+\b[^\]]*[+-]\d+(?:\.\d+)?\s*\]", re.I)
 STUDIO_CUE_RE = re.compile(r"\[(pause|voice|speed|mark|unmark|focus|pan|unfocus|read|pulse|shake|flash|move|turn|scale|travel|morph)\b", re.I)
 PHONEME_RE = re.compile(r"\[[^\[\]]+\]\(/[^/\n]+/\)")
 STUDIO_ATTRS = (
-    "data-duration", "data-delay", "data-lead-in", "data-tail", "data-transition",
+    "data-duration", "data-delay", "data-after", "data-lead-in", "data-tail", "data-transition",
     "data-transition-duration", "data-mark", "data-mark-color", "data-mark-fit",
     "data-ambient", "data-morph-id", "data-fps", "data-decimal", "data-skip",
 )
@@ -123,8 +123,8 @@ def cmd_inspect(path: Path) -> int:
         for m in ATTR_PAIR_RE.finditer(html_m.group(0)):
             val = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else (m.group(4) or ""))
             html_attrs.append(f"{m.group(1)}={val}")
-    pptx = bool(re.search(r'<meta\s+name="generator"\s+content="Eumolpus PowerPoint import', source, re.I))
-    print(f"LESSON: {path} · {len(slides)} slide(s)" + (" · PowerPoint import (keep design!)" if pptx else ""))
+    pptx = bool(re.search(r'<meta\s+name="generator"\s+content="Eumolpus (?:PowerPoint|PDF) import', source, re.I))
+    print(f"LESSON: {path} · {len(slides)} slide(s)" + (" · Deck import (keep design!)" if pptx else ""))
     if html_attrs:
         print("HTML:   " + ", ".join(html_attrs))
     for s in slides:

@@ -118,6 +118,37 @@ def test_spoken_text_says_the_math():
     assert spoken == "It is one third of x squared."
     assert [(spoken[a:b], (c, d)) for a, b, c, d in spans] == [("one third", (6, 9)), ("x squared", (13, 15))]
     assert len(cmap) == len(spoken) and all(6 <= cmap[k] < 9 for k in range(spans[0][0], spans[0][1]))
+
+
+def test_data_after_chains_and_stagger_anchor():
+    src = lesson_html(
+        '<div id="a" data-step="1" data-enter="slide-up" data-duration="0.6">A</div>'
+        '<svg id="conn" data-after="a" data-delay="0.1" data-enter="draw" data-duration="0.5"><path d="M0 0L10 0"/></svg>'
+        '<div id="b" data-after="conn" data-enter="slide-up" data-duration="0.4">B</div>'
+        '<ul id="grp" data-step="2" data-stagger="0.2" data-duration="0.5"><li>1</li><li>2</li><li>3</li></ul>'
+        '<p id="after-grp" data-after="grp" data-enter="fade">After list</p>'
+        '<h1 id="hero" data-enter="fade" data-duration="0.4">Title</h1>'
+        '<p id="sub" data-after="hero" data-delay="0.1" data-enter="fade">Sub</p>'
+        '<aside data-narration>Intro words here. [click] First step flow now. [click] List items arrive.</aside>'
+    )
+    tl = narrated(src).timeline
+    s = tl["slides"][0]
+    els = {e["id"]: e for e in s["elements"] if e["id"]}
+    ea = els["a"]["events"][0]
+    ec = els["conn"]["events"][0]
+    eb = els["b"]["events"][0]
+    assert ec["start"] == pytest.approx(ea["start"] + ea["duration"] + 0.1, abs=1e-4)
+    assert eb["start"] == pytest.approx(ec["start"] + ec["duration"], abs=1e-4)
+    assert ec["cue"] == ea["cue"] and eb["cue"] == ea["cue"]
+    # Chaining after a data-stagger group waits for the whole stagger span, not just 1 child's duration
+    eg = els["grp"]["events"][0]
+    eag = els["after-grp"]["events"][0]
+    assert eg["span"] > eg["duration"]
+    assert eag["start"] == pytest.approx(eg["start"] + eg["span"], abs=1e-4)
+    # Chaining after a slide-start element works with cue=None
+    eh = els["hero"]["events"][0]
+    es = els["sub"]["events"][0]
+    assert es["cue"] is None and es["start"] == pytest.approx(eh["start"] + eh["duration"] + 0.1, abs=1e-4)
     # Lexicon entries win over the rules; one-letter entries only match their own case.
     assert speech("Take 1/3 now.", {"1/3": "a third"})[0] == "Take a third now."
     assert speech("A cat and a dog, plan A.", {"A": "ay"})[0] == "ay cat and a dog, plan ay."

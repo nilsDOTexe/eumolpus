@@ -10,9 +10,9 @@ Instead of one overloaded skill file, the agent uses **five focused, progressive
 |---|---|---|
 | `eumolpus-author.zip` | **Plan, script & format** | Authoring workflow, `FORMAT.md`, 28 Kokoro voice pairings (`voices.md`), 5 curated 1920 × 1080 color palettes & brand-mapping guide (`themes.md`), complete example lesson |
 | `eumolpus-motion.zip` | **Broadcast motion & visuals** | 3-layer choreography playbook, `DIRECTION.md`, advanced choreography cookbook (Magic Move, UI walkthroughs, restrained CSS `@keyframes`, camera tours), inline SVG craft guide, **6 split pattern modules** (26 directed patterns total—loaded selectively per storyboard), and `svg_helpers.py` (exact bar charts, trend lines, donut gauges, flow diagrams & pace estimator) |
-| `eumolpus-pptx.zip` | **PowerPoint → video (exact design)** | Stdlib-only OOXML converter (`pptx_to_lesson.py`, `pptximport/`), safe JSON direction applicator (`direct.py`), design fingerprint guard (`design.py`), and `pptx-directing.md` (animating paragraphs, table rows, chart series, `wrap` highlights, camera tours & Magic Move while keeping `DESIGN KEPT`) |
+| `eumolpus-pptx.zip` | **PowerPoint & PDF → video (Studio Direction Pack + exact order)** | Strict 3-input Studio Direction Pack workflow, Named Beats (`[beat:name]`), visual cluster expansion (`C0`, `C1`, …), causal `chain`/`data-after` compiler & `ORDER OK` validator (`direct.py`), design guard (`design.py`), spatial clustering & annotated map analyzer (`analyze.py`), OOXML + PDF Guided Cinema converters (`pptx_to_lesson.py`, `pdf_to_lesson.py`, `pdfimport.py`, `pptximport/`), and `pptx-directing.md` |
 | `eumolpus-polish.zip` | **Studio round-trip & upgrades** | Surgical slide editor & Studio-tweak preservation auditor (`patch_lesson.py`: `inspect`, `get`, `replace`, `insert`, `delete`, `audit-preserved`), Review Mode note handling, and `upgrade-playbook.md` ("Make it better") |
-| `eumolpus-verify.zip` | **Check, review, preview & zip** | Eumolpus's own checker, pacing review, **Motion Profile** craft audit (`60 fps`, `tabular-nums`, visual density, Magic Move pairs, ambient restraint), storyboard estimator, browser preview & PDF reference comparison (`check_lesson.py`), and `.zip` packager |
+| `eumolpus-verify.zip` | **Check, review, order, preview & zip** | Eumolpus's own checker (including `data-after` chains), `DESIGN KEPT` + `ORDER OK` guards (`--skeleton`, `--brief`), pacing review, **Motion Profile** craft audit (`60 fps`, `tabular-nums`, visual density, Magic Move pairs, ambient restraint), storyboard estimator, browser preview & PDF reference comparison (`check_lesson.py`), and `.zip` packager |
 
 > **Core vs. optional:** Upload all 5 for the complete workflow. If you never convert PowerPoints or never round-trip from Studio, `eumolpus-author.zip`, `eumolpus-motion.zip` and `eumolpus-verify.zip` form the minimal 3-skill core.
 
@@ -24,14 +24,19 @@ Instead of one overloaded skill file, the agent uses **five focused, progressive
 - **Self-auditing quality loop.** `eumolpus-verify/scripts/check_lesson.py` validates structure & cues (`CHECK OK`), checks pacing (`REVIEW OK`), inspects animation richness & FPS (`MOTION PROFILE` + `CRAFT` notes), prints a second-by-second `--storyboard`, and captures key frames + layout warnings via `--preview` where a sandbox browser is present.
 - **Zero lost Studio edits.** `eumolpus-polish/scripts/patch_lesson.py` edits only the targeted slide(s) and audits that untouched slides keep every manual Studio tweak (`PRESERVED OK`: cue offsets, pauses, voices, marks, `data-ambient`, `data-morph-id`, `data-fps`, etc.) while resolving Studio Review Mode timestamped notes.
 
-## Your PowerPoint, faithfully preserved
+## PowerPoint & PDF decks with exact reveal order (3-input Studio Direction Pack workflow)
 
-Attach a `.pptx` and `eumolpus-pptx` converts every slide into HTML with each shape, picture, text box, table, chart and master element at its exact position, colors and fonts. Speaker notes become the first draft of English narration. Copilot directs animations, pointing (`wrap` + `[mark]`), camera tours (`[pan]`/`[focus]`), chart reveals and even Magic Move strictly via `direct.py`, while `check_lesson.py` verifies **`DESIGN KEPT`**.
+For PowerPoint decks, **Eumolpus Studio** does the heavy visual parsing locally and builds a **Direction Pack** (`direction-pack.zip`) containing:
+- `slides-annotated.png` + `maps/slide-NN.png`: real rendered slides overlaid with green visual cluster boxes (`C0`, `C1`, … — grouping ungrouped cards, icons, headings, and body text) and cyan reading/connector order badges (`1`, `2`, `3`, …).
+- `deck-brief.json`: full text per paragraph/row/series, chart types & values, theme colors, connector DAG topology, PowerPoint build animations (`click`/`with`/`after`), comments, notes, and recommended order.
+- `lesson-skeleton.html` + `starter-plan.json`: lightweight validation target so Copilot validates **`DESIGN KEPT`**, **`ORDER OK`**, and **`CHECK OK`** locally without passing multi-megabyte media zips back and forth.
 
-For best PowerPoint results, attach:
-- **The `.pptx`** (for an old `.ppt`, save as `.pptx` first in PowerPoint).
-- **A PDF export of the deck** (PowerPoint: File → Export → PDF), if available—enables visual side-by-side comparison (`--reference`).
-- **Your company fonts** (`.ttf`/`.otf`/`.woff`), if the deck uses non-standard fonts. Arial, Calibri, Cambria, Times New Roman and Courier New already have metric-matched stand-ins.
+The Copilot agent **requires all 3 files** for PowerPoint decks (and stops with a checklist if any is missing):
+1. **Your `.pptx`** (save legacy `.ppt` as `.pptx` in PowerPoint first).
+2. **PowerPoint's `.pdf` export** (**File → Save as PDF** — visual ground truth + automatic fallback for SmartArt/3D/degraded slides).
+3. **Studio's `direction-pack.zip`** (via Studio → **Import PPTX / PDF** → **Copilot Pack → Download**). *(For PDF-only slide decks: attach `.pdf` + Studio's `direction-pack.zip`.)*
+
+Copilot inspects the annotated slide maps + PDF, agrees the storyboard, writes a compact **`plan.json`** using Named Beats (`[beat:name]`), clusters (`C0`, `C1`, …), and causal `chain` (`data-after`), verifies `DESIGN KEPT` + `ORDER OK` + `CHECK OK`, and hands you **`plan.json`** (~10 KB) to paste or drop right back into Studio!
 
 ## Setup (once, ~5 minutes)
 
@@ -51,7 +56,7 @@ For best PowerPoint results, attach:
 ## Using it
 
 1. **New lesson:** Name topic, audience, target length, optional company colors/fonts, and attach any source docs. Approve or refine the storyboard table, then download the finished lesson right away (Copilot keeps generated files only for the chat session) and drop it into Eumolpus Studio.
-2. **From PowerPoint:** Attach your `.pptx` (plus optional PDF export and font files). Approve the motion plan, confirm `DESIGN KEPT`, and download `lesson.zip`.
+2. **From PowerPoint or PDF:** Export your PowerPoint as `.pdf` (**File → Save as PDF**), click **Import PPTX / PDF** in Eumolpus Studio to import both (plus any brand fonts) and download **`direction-pack.zip`**, then attach **all 3 files** (`.pptx`, `.pdf`, `direction-pack.zip`) in Copilot with the copied prompt. Approve the storyboard, download Copilot's compact **`plan.json`**, and paste/drop it into Studio's **Copilot Pack** or **Upload** button!
 3. **Round-trip from Studio:** Click **Export** in Eumolpus Studio (with your Check items and Review Mode notes), attach the exported file in Copilot, and paste the copied prompt. Upload Copilot's revision back in Studio with **Upload** to inspect the diff before applying.
 
 ## Rebuilding the skill packages (developers)

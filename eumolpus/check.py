@@ -268,6 +268,7 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
                 elif c.kind == "travel" and other.tag not in SVG_GEOMETRY:
                     add("error", f"{what}: the element travels along an SVG shape (<path>, <line>, <circle>, …), "
                                  f"not a <{other.tag}>.", n, pos)
+        _check_after_chains(s, narr, n, add)
         if narr is not None:
             _check_focus_targets(s, narr, by_key, css_rules, add)
         for el in s.elements:  # a step on something the page never displays plays to nobody
@@ -280,7 +281,7 @@ def check(lesson: Lesson, folder: Optional[Path] = None) -> CheckResult:
         if up_slide and GREEK_RE.search(s.text):
             add("warning", _GREEK_MSG.format(what="This slide"), n, s.start)
         for el in s.elements:
-            _check_nesting(el, by_key, n, add)
+            _check_nesting(el, s, narr, by_key, n, add)
             if not up_slide and GREEK_RE.search(el.text) and _uppercased(el, css_rules) and \
                     not any(_uppercased(by_key[k], css_rules) for k in _ancestors(el, by_key)):
                 add("warning", _GREEK_MSG.format(what=f"<{el.tag}>"), n, el.start, el.key)
@@ -485,26 +486,126 @@ def _check_magic_move(lesson: Lesson, prev_slide, s, narr, add) -> None:
             el = seen[mid]
             enter = (el.attr("data-enter") or "").strip().lower()
             has_enter = bool(enter and enter not in in_place)
-            if el.attr("data-step") is not None or has_enter or (el.id and el.id in shows):
-                add("warning", f'<{el.tag}> data-morph-id="{mid}" is hidden at slide start (data-step, data-enter or [show]): '
+            if el.attr("data-step") is not None or el.attr("data-after") is not None or has_enter or (el.id and el.id in shows):
+                add("warning", f'<{el.tag}> data-morph-id="{mid}" is hidden at slide start (data-step, data-enter, data-after or [show]): '
                                "remove those on the incoming morph target so it is visible during the transition.",
                     n, el.start, el.key)
 
 
-def _check_nesting(el, by_key, n, add) -> None:
-    """A child can't appear before the parent it sits in, or after the parent has left."""
-    step = el.attr("data-step")
+def _after_target(el) -> Optional[str]:
+    v = (el.attr("data-after") or "").strip().lstrip("#")
+    return v or None
+
+
+def _after_root(s, el):
+    """Walk data-after links safely, returning the root anchor element (or None if broken/cyclic)."""
+    seen = {el.key}
+    cur = el
+    while True:
+        tid = _after_target(cur)
+        if not tid:
+            return cur
+        nxt = s.by_id(tid)
+        if nxt is None or nxt.key in seen:
+            return None
+        seen.add(nxt.key)
+        cur = nxt
+
+
+def _check_after_chains(s, narr, n, add) -> None:
+    """Validate data-after="id" references: target exists, no self/cycle, no double-trigger, anchor animates."""
+    shows = {c.target for c in (narr.cues if narr else []) if c.kind == "show" and c.target}
+    reported_cycles = set()
+    for el in s.elements:
+        tid = _after_target(el)
+        if tid is None:
+            if "data-after" in el.attrs and el.attrs["data-after"] is not None:
+                add("error", f'<{el.tag}> data-after="{el.attrs["data-after"]}": name the id of an element on this slide.',
+                    n, el.start, el.key)
+            continue
+        if el.id and tid == el.id:
+            add("error", f'<{el.tag}> data-after="{tid}": an element cannot appear after itself.', n, el.start, el.key)
+            continue
+        target = s.by_id(tid)
+        if target is None:
+            add("error", f'<{el.tag}> data-after="{tid}": no element with id="{tid}" on this slide.',
+                n, el.start, el.key)
+            continue
+        if el.attr("data-step") is not None or (el.id and el.id in shows):
+            other = "data-step" if el.attr("data-step") is not None else "a [show] cue"
+            add("warning", f'<{el.tag}> has both data-after="{tid}" and {other}: use only one to avoid conflicting triggers.',
+                n, el.start, el.key)
+        # Cycle check
+        seen = {el.key}
+        cur = target
+        cyclic = False
+        while cur is not None:
+            if cur.key in seen:
+                cyclic = True
+                break
+            seen.add(cur.key)
+            nxt_id = _after_target(cur)
+            cur = s.by_id(nxt_id) if nxt_id else None
+        if cyclic:
+            if el.key not in reported_cycles:
+                reported_cycles.update(seen)
+                add("error", f'<{el.tag}> data-after="{tid}": circular dependency (elements cannot wait on each other).',
+                    n, el.start, el.key)
+            continue
+        has_enter = (
+            target.attr("data-step") is not None
+            or target.attr("data-enter") is not None
+            or target.attr("data-each") is not None
+            or _after_target(target) is not None
+            or (target.id and target.id in shows)
+        )
+        if not has_enter:
+            add("warning", f'<{el.tag}> data-after="{tid}": #{tid} is already visible from slide start (has no entrance); '
+                           "give #{tid} a data-step/data-enter or move this element onto a step.".replace("#{tid}", f"#{tid}"),
+                n, el.start, el.key)
+
+
+def _effective_step(s, el) -> Optional[int]:
+    root = _after_root(s, el) if _after_target(el) else el
+    if root is None:
+        return None
+    v = root.attr("data-step")
+    return int(v) if v and v.strip().isdigit() else None
+
+
+def _check_nesting(el, s, narr, by_key, n, add) -> None:
+    """A child can't appear before the parent it sits in, after the parent has left, or fight a parent stagger."""
+    shows = {c.target for c in (narr.cues if narr else []) if c.kind == "show" and c.target}
+    step_num = _effective_step(s, el)
+    el_has_trigger = (el.attr("data-step") is not None or _after_target(el) is not None
+                      or (el.id and el.id in shows))
+    el_enter_only = not el_has_trigger and (el.attr("data-enter") is not None or el.attr("data-each") is not None)
     for k in _ancestors(el, by_key):
         anc = by_key[k]
-        a_step, a_out = anc.attr("data-step"), anc.attr("data-out")
-        if step and step.strip().isdigit() and a_step and a_step.strip().isdigit() and int(step) < int(a_step):
-            add("warning", f"<{el.tag}> data-step={step} is earlier than its parent <{anc.tag}> (data-step={a_step}): "
+        a_step_num = _effective_step(s, anc)
+        a_out = anc.attr("data-out")
+        anc_enters_later = (a_step_num is not None or (anc.id and anc.id in shows) or _after_target(anc) is not None)
+        if step_num is not None and a_step_num is not None and step_num < a_step_num:
+            add("warning", f"<{el.tag}> data-step={step_num} is earlier than its parent <{anc.tag}> (data-step={a_step_num}): "
                            "it only appears with the parent.", n, el.start, el.key)
             break
-        if a_out and a_out.strip().isdigit() and step and step.strip().isdigit() and int(step) >= int(a_out):
-            add("warning", f"<{el.tag}> data-step={step} comes after its parent <{anc.tag}> has left "
+        if a_out and a_out.strip().isdigit() and step_num is not None and step_num >= int(a_out):
+            add("warning", f"<{el.tag}> data-step={step_num} comes after its parent <{anc.tag}> has left "
                            f"(data-out={a_out}): it never shows.", n, el.start, el.key)
             break
+        if el_enter_only and anc_enters_later:
+            add("warning", f"<{el.tag}> has data-enter without data-step/data-after inside a stepped parent <{anc.tag}>: "
+                           "it animates invisibly at slide start. Remove data-enter here or chain it with data-after.",
+                n, el.start, el.key)
+            break
+        if el_has_trigger and anc.attr("data-stagger") is not None:
+            sel = (anc.attr("data-stagger-of") or "").strip().lower()
+            is_staggered_child = (el.parent == anc.key and not sel) or (sel and sel == el.tag)
+            if is_staggered_child:
+                add("warning", f"<{el.tag}> has its own step/cue inside a data-stagger parent <{anc.tag}>: "
+                               "both animations compete on the same element. Use either data-stagger or per-child steps.",
+                    n, el.start, el.key)
+                break
 
 
 def _check_passage_breaks(narr, s, n, add) -> None:
@@ -528,7 +629,7 @@ def _check_passage_breaks(narr, s, n, add) -> None:
 
 
 def _check_focus_targets(s, narr, by_key, css_rules, add) -> None:
-    """[focus]/[mark] on a target that is hidden, or not on the slide yet / any more when the cue fires."""
+    """Cues on a target that is hidden, or not on the slide yet / any more when the cue fires."""
     clicks = 0
     items = narr.items
     for i, it in enumerate(items):
@@ -537,9 +638,9 @@ def _check_focus_targets(s, narr, by_key, css_rules, add) -> None:
         if it.kind == "click":
             clicks += 1
             continue
-        only_hidden = it.kind in ("show", "hide", "pulse", "shake", "flash")  # these: just "is it displayed at all"
+        only_hidden = it.kind == "show"  # [show] itself reveals the element
         if it.target is None or (it.kind not in ("focus", "pan", "mark", "move", "morph", "travel", "turn", "scale",
-                                                  "read") and not only_hidden):
+                                                  "read", "pulse", "shake", "flash", "hide") and not only_hidden):
             continue
         el = s.by_id(it.target)
         if el is None:
@@ -555,12 +656,19 @@ def _check_focus_targets(s, narr, by_key, css_rules, add) -> None:
             continue
         if only_hidden:
             continue
-        step = max((int(e.attr("data-step")) for e in chain if (e.attr("data-step") or "").strip().isdigit()),
+        # Follow data-after chains on the element and its ancestors to find when it actually becomes visible
+        roots = []
+        for e in chain:
+            r = _after_root(s, e) if _after_target(e) else e
+            if r is not None:
+                roots.append(r)
+        step = max((int(e.attr("data-step")) for e in roots if (e.attr("data-step") or "").strip().isdigit()),
                    default=0)
         out = min((int(e.attr("data-out")) for e in chain if (e.attr("data-out") or "").strip().isdigit()),
                   default=None)
-        shown_later = any(isinstance(c, Cue) and c.kind == "show" and c.target == it.target for c in items[i + 1:])
-        shown_before = any(isinstance(c, Cue) and c.kind == "show" and c.target == it.target for c in items[:i])
+        root_ids = {r.id for r in roots if r.id} | {it.target}
+        shown_later = any(isinstance(c, Cue) and c.kind == "show" and c.target in root_ids for c in items[i + 1:])
+        shown_before = any(isinstance(c, Cue) and c.kind == "show" and c.target in root_ids for c in items[:i])
         if step > clicks or (shown_later and not shown_before and not step):
             add("warning", f"{what} comes before the element appears (it enters at "
                            f"{'click ' + str(step) if step > clicks else 'its [show] cue'}). Move the cue after it.",

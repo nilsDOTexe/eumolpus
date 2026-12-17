@@ -183,6 +183,36 @@ def cmd_models(a) -> int:
     return 0 if st.ok else 1
 
 
+def cmd_import_deck(a) -> int:
+    if a.deck.suffix.lower() == ".pdf":
+        from .deck.pdf_to_lesson import main as pdf_main
+
+        return pdf_main([str(a.deck), "--out", str(a.out)])
+    from .deck.pptx_to_lesson import main as pptx_main
+
+    args = [str(a.deck), "--out", str(a.out)]
+    if a.pdf:
+        args += ["--pdf", str(a.pdf)]
+    if a.fonts:
+        args += ["--fonts", str(a.fonts)]
+    if a.no_fallback:
+        args.append("--no-fallback")
+    return pptx_main(args)
+
+
+def cmd_direct(a) -> int:
+    from .deck.direct import main as direct_main
+
+    args = [str(a.lesson), str(a.plan)]
+    if a.brief:
+        args += ["--brief", str(a.brief)]
+    if a.check:
+        args.append("--check")
+    if a.validate_only:
+        args.append("--validate-only")
+    return direct_main(args)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="eumolpus", description="Narrated training videos from HTML lessons.")
     ap.add_argument("--version", action="version", version=f"eumolpus {__version__}")
@@ -223,6 +253,20 @@ def main(argv=None) -> int:
     p = sub.add_parser("models", help="voice model status")
     p.add_argument("--download", action="store_true")
     p.set_defaults(fn=cmd_models)
+    p = sub.add_parser("import-deck", help="convert a .pptx (with optional .pdf) or .pdf deck and build its Direction Pack")
+    p.add_argument("deck", type=Path, help="source .pptx or .pdf file")
+    p.add_argument("--pdf", type=Path, help="companion PowerPoint PDF export (for exact renders & hybrid fallback)")
+    p.add_argument("--fonts", type=Path, help="folder with custom .ttf/.otf/.woff font files")
+    p.add_argument("--no-fallback", action="store_true", help="keep OOXML on all slides even if --pdf is given")
+    p.add_argument("-o", "--out", type=Path, default=Path("lesson"), help="output folder (default: lesson)")
+    p.set_defaults(fn=cmd_import_deck)
+    p = sub.add_parser("direct", help="apply a Copilot beat/cluster plan.json to a lesson and validate reveal order")
+    p.add_argument("lesson", type=Path)
+    p.add_argument("plan", type=Path)
+    p.add_argument("--brief", type=Path, help="deck-brief.json (auto-detected next to lesson/plan)")
+    p.add_argument("--check", action="store_true", help="also run Eumolpus structural check")
+    p.add_argument("--validate-only", action="store_true", help="validate without overwriting lesson")
+    p.set_defaults(fn=cmd_direct)
     a = ap.parse_args(argv)
     if getattr(a, "lesson", None) is not None and not a.lesson.is_file():
         print(f"ERROR: {a.lesson} not found")
